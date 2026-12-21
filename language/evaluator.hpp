@@ -1,8 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -25,11 +27,14 @@ namespace lang {
         Value value;
         std::map<std::string, Value, std::less<>> assigned; // "x = ..." in this line, stored only if no error came
         std::vector<dLanguage::Loss> losses;                // Where exactness was lost, each place once
+        std::mt19937_64 random;                             // The generator after the line (Random moves it on)
     };
 
     // Calculates a tree. Does not change the variables: assignments are returned, so a line with an error
     // changes nothing. Throws a Language_error that points at the node where the error happened.
-    Evaluation Evaluate(const dLanguage::Node& tree, const Variables& variables, const dNumber::Precision& precision);
+    // When "cancel" becomes true (from another thread), it stops soon with a Cancelled_error.
+    Evaluation Evaluate(const dLanguage::Node& tree, const Variables& variables, const dNumber::Precision& precision,
+                        const std::mt19937_64& random, const std::atomic<bool>* cancel = nullptr);
 
     // "= 0.25" or "≈ 0.3333333333…": "=" when the value is exact, "≈" when something was rounded
     std::string Result_to_text(const Value& value, const dNumber::Output_settings& output, const dNumber::Precision& precision);

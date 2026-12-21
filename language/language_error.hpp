@@ -25,4 +25,6 @@ namespace lang {
     // Two lines: the input, and below it "^" under the span, followed by the message.
     // Counts characters, not bytes, so the marks stay in place after "π" or other UTF-8 characters.
     std::string Mark_in_input(std::string_view input, const dLanguage::Span& span, std::string_view message);
+    // Only the second line: "    ^^^ message"
+    std::string Make_mark_line(std::string_view input, const dLanguage::Span& span, std::string_view message);
 }

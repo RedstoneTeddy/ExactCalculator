@@ -204,8 +204,9 @@ tiny one is far below the rounding position and replaces it with a single `1` fa
 | `Asin`, `Acos`, `Atan` | Series or Newton's method on the forward function |
 | `x ^ y` with decimal y | `Exp(y * Ln(x))`, but exact when possible (`4 ^ 0.5 = 2`, `8 ^ (1/3) = 2`) |
 
-Long loops (multiplying huge numbers, series) check the cancel flag of the session (section 6). This comes with
-milestone 3, when there is a worker thread to cancel.
+The evaluator checks the cancel flag of the session at every node of the tree (section 6). A single huge
+multiplication can not be stopped in the middle, but Cancel does not wait for it either (section 6). The series of
+milestone 5 will check the flag in their loops.
 
 Speed (`make benchmark`, school method, one core):
 
@@ -300,7 +301,7 @@ Every tree node knows its position in the input, so an error can point at the ex
 | Assignment | `x = 5` shows `= 5` and sets `ans` too. `ans` itself can not be assigned. `x = y = 3` sets both. |
 | A line with an error | Changes nothing: no variable, no `ans`. Assignments are stored only after the whole line worked. |
 | Limits | 200 brackets, signs or `^` inside each other, and 1000 levels in the tree (`1+1+...+1` with 1000 ones). Both keep the recursive parser and evaluator far away from a stack overflow. |
-| Commands | Lines that start with `/` are commands: `/help`, `/func`, `/clear`, `/save`, `/load`, `/why`, ... The GUI also has menu buttons for them. |
+| Commands | Lines that start with `/` are commands, in any case. See the table below. The GUI also has menu buttons for some of them. |
 
 Order of operators, from strongest to weakest: `( ) [ ]` and calls → `^` → unary `-` and `!` → `* / %` → `+ -` →
 `< > <= >=` → `== !=` → `&` → `|` → `=` and `:=`.
@@ -346,6 +347,31 @@ The full list from the old project, now with `( )`:
 | Random | `RandomInt(n)` (0 to n), `RandomInt(a, b)` (a to b), `Random()` (0 to 1 with N digits) |
 | Constants | `Pi`, `E`, `G`, `C`, `U` |
 | Lists | `Len`, `Sum`, `Avg`, `Median`, `Sort` |
+
+**How the functions work (milestone 4):**
+
+- **Where:** `functions/` (namespace `fn`). `builtins.cpp` holds the table: name, argument count, usage and
+  description. `/func` lists it. Names work in any case (`fac(5)` = `Fac(5)`). A user variable with the same name
+  hides the function: `fac = 3` and then `fac(5)` gives "fac is a variable, not a function".
+- **Errors** point at the bad argument: `Choose(5, 1/2)` marks `1/2` ("Choose needs a whole number here"). A wrong
+  number of arguments marks the whole call.
+- **Exactness:** exact inputs give an exact result where the math allows it (`Fac`, `Gcd`, `Choose`, ...). A decimal
+  input gives a decimal result. Where a result is rounded although the inputs were exact, `/why` marks the call.
+  - `Round`, `Floor`, `Ceil` of a rounded value are rounded too: `Floor(2^70 / 3^40)` gives `≈ 97`, because the
+    value might be just below or above a whole number. `Round(x, d)` rounds to d digits after the point.
+  - `Min` and `Max` give the chosen argument, but only exact when *all* arguments are exact (with a rounded
+    argument we can not be sure which is bigger). They need at least 2 arguments for now; lists come in milestone 7.
+  - `If(cond, a, b)` only calculates the branch it takes. The result is exact only if the condition is exact.
+- **Loops:** `Sum(i=a, b, f)` and `Prod(i=a, b, f)` with whole limits; `i` is only visible inside `f` and hides a
+  variable `i`. `ans` can not be the loop variable. `a > b` gives 0 (Sum) or 1 (Prod). The same goes for the loops
+  inside `Fac`, `Choose`, `Perm`: they calculate with W + (number of digits of the step count) + 2 digits and round
+  to W at the end, so rounding errors from many steps do not reach the shown digits.
+- **Limits** (for now, so a typo does not run for hours): `Fac(n)` and the k of `Choose`/`Perm` up to 10^7,
+  `Nthprime(n)` up to 10^7, loops up to 10^9 steps, `Round(x, d)` with |d| up to 10^6. `Choose(n, k)` and
+  `Perm(n, k)` with k > n give 0. All loops check Cancel, so a long calculation can always be stopped.
+- **Random:** `Random()` gives m / 10^N with a random whole m, which is exact. Each session has its own generator
+  (`std::mt19937_64`). A calculation works on a copy; the session takes the new state only when the line worked, so
+  an error does not use up random numbers. Tests give the session a fixed seed.
 
 ### 5.5 Why is a result not exact?
 
@@ -430,8 +456,35 @@ namespace lang {
   affects the next calculation, so the worker thread never reads settings that change under it.
 
 Every session has a **worker thread**. The UI thread sends it the input; the worker parses and calculates, and gives
-the result back. While it runs, the window stays responsive and shows a **Cancel** button. Cancel sets an
-`std::atomic<bool>` that long loops check; they then stop with an error "Cancelled".
+the result back. While it runs, the window stays responsive and shows a **Cancel** button (or Escape).
+
+- The worker gets a *snapshot* of the variables: a `shared_ptr` to variables that never change. A finished line makes
+  a new copy with its assignments. So the worker never reads data that changes under it.
+- Cancel sets an `std::atomic<bool>` that the evaluator checks at every node, and the console is free again at once.
+  The cancelled thread ends at its next check (or after the big multiplication it is in) and its result is thrown
+  away. When the program closes, it waits up to 2 seconds for such threads.
+- Commands run at once in the UI thread; only calculations go to the worker. While a calculation runs, Enter does
+  nothing (the typed text stays).
+- A result is turned into text in the worker too, because that can be slow for very many digits.
+- The console keeps at most 20000 lines.
+- Typing always goes into the input line of the focused console (also after Escape or a click on the lines).
+  Escape clears the input line, and cancels a running calculation.
+
+Commands (milestone 3):
+
+| Command | What it does |
+|---|---|
+| `/help`, `/func` | The commands, and what you can type |
+| `/why` | Where the last result lost its exactness |
+| `/vars` (`/get_all`) | All variables and `ans` |
+| `/delete x y` (`/del`) | Deletes variables |
+| `/reset` | Deletes all variables and `ans` |
+| `/clear` | Clears the console |
+| `/settings` | All settings of this tab, and where they come from |
+| `/digits`, `/guard`, `/shown`, `/sci_from`, `/sci_below` | N, G (in %), D, a and b of this tab: no value shows it, a number sets it, `default` uses the default again |
+| `/notation auto\|plain\|scientific`, `/fraction on\|off` | The same for the notation and the fraction behind a number |
+| `/exit` (`/quit`) | Closes the program |
+| `/save`, `/load`, `/graph` | Later milestones; for now they say so |
 
 Sessions never share mutable data, so several tabs can calculate at the same time.
 
@@ -490,8 +543,8 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 | 0 | Setup (done) | Makefile, test framework, empty benchmark, this plan, README |
 | 1 | Number core (done) | First `BigInt` (the digit math), then the two systems on top of it: `Fraction` and `Decimal`, and the wrapper `Number` with exact flag and precision. Read and print, compare, `+ - * / %`, integer `^`, rounding. Tests and benchmark. |
 | 2 | Language (done) | Tokenizer, parser, tree, evaluator, variables, `ans`, booleans, error messages with position, the places where exactness was lost (for `/why`). All tested without a window. |
-| 3 | App shell | Window, console tab, several tabs with their own sessions, worker thread with Cancel, settings for N, G and the output, `settings.json`, `/commands` (including `/why`) and menu |
-| 4 | Simple functions | `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`, `Nthprime`, `Random…`, `If`, `Sum`, `Prod` |
+| 3 | App shell (done) | Window, console tab, several tabs with their own sessions, worker thread with Cancel, settings for N, G and the output, `settings.json`, `/commands` (including `/why`) and menu |
+| 4 | Simple functions (done) | `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`, `Nthprime`, `Random…`, `If`, `Sum`, `Prod` |
 | 5 | Hard functions | `Sqrt`, `Root`, `^` with decimal exponents, `Exp`, `Ln`, `Log`, `Pi` and `E` with N digits, trigonometry, other constants |
 | 6 | User functions and saving | `f(x, y) := ...`, saving and loading sessions |
 | 7 | Lists | `[...]`, indexing, element-wise math, list functions |

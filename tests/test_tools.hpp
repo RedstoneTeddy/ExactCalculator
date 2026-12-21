@@ -36,6 +36,8 @@ std::vector<Test> Get_number_text_tests(); // See number_text_tests.cpp
 std::vector<Test> Get_tokenizer_tests();   // See tokenizer_tests.cpp
 std::vector<Test> Get_parser_tests();      // See parser_tests.cpp
 std::vector<Test> Get_evaluator_tests();   // See evaluator_tests.cpp (also the session)
+std::vector<Test> Get_console_tests();     // See console_tests.cpp (also settings, commands and the worker)
+std::vector<Test> Get_functions_tests();   // See functions_tests.cpp (also If, Sum and Prod)
 
 inline void Check(const std::string& what, bool is_true) {
     if (!is_true) {

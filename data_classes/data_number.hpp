@@ -49,10 +49,11 @@ namespace dNumber {
 
     // How a result is shown. Independent of the precision it was calculated with.
     struct Output_settings {
-        std::int32_t output_digits = 10;      // D: shown significant digits (decimals never show more than N)
+        std::int32_t output_digits = 10;      // D: shown significant digits (rounded values never show more than N)
         Notation notation = Notation::AUTO;
         std::int32_t scientific_from = 9;     // a: in AUTO, scientific from 10^a
         std::int32_t scientific_below = 9;    // b: in AUTO, scientific below 10^-b
         bool show_fraction = true;            // "0.3333333333… (1/3)"
+        bool operator==(const Output_settings& other) const = default;
     };
 }

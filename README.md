@@ -10,6 +10,16 @@ calculated with as many digits as you choose (for example 100 or 1000), and the 
 > **Status:** being rewritten from scratch in C++ (Windows and Linux). The plan is in [docs/PLAN.md](docs/PLAN.md).
 > The older version (Python with a C++ backend) is on the `main` branch.
 
+## Using it
+
+Type a calculation and press Enter. Up and Down go through older inputs; a double-click on an old input puts it into
+the input line again. `/help` lists the commands, for example `/digits 500` for 500 significant digits in this tab.
+`Ctrl+T` opens a new console tab, `Ctrl+,` the settings and `F1` the help. A long calculation can be stopped with
+Cancel or Escape. The settings are saved in `settings.json` next to the program.
+
+Functions that work already: `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`,
+`Nthprime`, `RandomInt`, `Random`, `If`, `Sum` and `Prod`. `/func` lists them with a short description.
+
 ## Planned features
 
 - `+ - * / % ^`, roots, variables, `ans`
@@ -68,3 +78,6 @@ g++ 13 or newer is needed (C++23, `std::format`).
 In `include/`: [Dear ImGui](https://github.com/ocornut/imgui) (docking branch), [glad](https://glad.dav1d.de/),
 [nlohmann/json](https://github.com/nlohmann/json), [stb_image](https://github.com/nothings/stb) and
 [miniaudio](https://miniaud.io/). Each has its own license.
+
+The console font is [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) in `assets/fonts/`, under the SIL Open
+Font License (see `assets/fonts/LICENSE.txt`). A monospace font keeps the `^` marks of errors under the right characters.
