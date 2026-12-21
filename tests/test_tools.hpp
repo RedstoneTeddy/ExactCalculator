@@ -29,6 +29,10 @@ inline Test Make_random_test(const std::string& name, std::function<void(std::mt
 }
 
 std::vector<Test> Get_framework_tests(); // See framework_tests.cpp
+std::vector<Test> Get_big_int_tests();   // See big_int_tests.cpp
+std::vector<Test> Get_decimal_tests();   // See decimal_tests.cpp (also fractions)
+std::vector<Test> Get_number_tests();    // See number_tests.cpp
+std::vector<Test> Get_number_text_tests(); // See number_text_tests.cpp
 
 inline void Check(const std::string& what, bool is_true) {
     if (!is_true) {

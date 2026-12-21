@@ -96,6 +96,9 @@ exact results and `≈` for rounded ones. The command `/why` shows where a resul
 | Exact special cases | Functions return a fraction when the result is exact: `Sqrt(16/9) = 4/3`, `Root(3, 27) = 3`, `Ln(1) = 0`, `Sin(0) = 0`. |
 | Input | Numbers typed by the user are read as fractions: `0.1` is exactly `1/10`. So `0.1 + 0.2 == 0.3` is true. |
 | Measured constants | Constants like `G` (gravitation) are measured values, so their exact flag is false. `C` (speed of light) is exact by definition. |
+| Rounding | Half away from zero, like in school: `2.5 -> 3`, `-2.5 -> -3`. With this rule the first removed digit decides alone, so a division only needs one digit more than it keeps. |
+| Exponent limit | The first digit of a decimal must be between `10^-(10^15)` and `10^(10^15)`. Beyond that: error "The number is too big" or "too small". |
+| Setting limits | N and D at most 1,000,000, G at most 1000 %. A typo like 10000000000 digits must not make the program hang or run out of memory. |
 
 ### 4.2 Types
 
@@ -113,15 +116,35 @@ the exact flag.
             BigInt  (digits, 9 per element)
 ```
 
+The settings are plain data in `data_classes/data_number.hpp`:
+
 ```cpp
-namespace num {
+namespace dNumber {
 
 // Precision of one calculation. Passed to every operation, never global.
 struct Precision {
-    int32_t significant_digits;  // N: what the user sees
-    int32_t guard_digits;        // G: extra hidden digits (already worked out from the percentage)
-    int32_t Working_digits() const { return this->significant_digits + this->guard_digits; }
+    int32_t significant_digits = 100;  // N: digits the user can trust
+    int32_t guard_digits = 20;         // G: extra hidden digits (worked out from the percentage by Make_precision)
+    int64_t Working_digits() const;    // N + G
 };
+
+enum class Notation { AUTO, PLAIN, SCIENTIFIC, COUNT };
+
+struct Output_settings {
+    int32_t output_digits = 10;        // D
+    Notation notation = Notation::AUTO;
+    int32_t scientific_from = 9;       // a
+    int32_t scientific_below = 9;      // b
+    bool show_fraction = true;
+};
+
+}
+```
+
+The number types are in `number/` (namespace `num`):
+
+```cpp
+namespace num {
 
 // Integer of any size. Sign and magnitude, base 10^9, lowest limb first.
 class BigInt {
@@ -135,7 +158,8 @@ struct Fraction {
     BigInt denominator;
 };
 
-// value = mantissa * 10^exponent, with at most Working_digits() digits in the mantissa
+// value = mantissa * 10^exponent, with at most Working_digits() digits in the mantissa.
+// Normalized: no zeros at the end of the mantissa, so equal values look the same.
 struct Decimal {
     BigInt mantissa;
     int64_t exponent;
@@ -153,6 +177,17 @@ class Number {
 Rules for mixing: `Fraction op Fraction` stays a fraction (if it fits). As soon as one side is a decimal, the result is
 a decimal.
 
+| File | What is in it |
+|---|---|
+| `number/big_int` | `BigInt`, `Divide` (like C++), `Divide_floor` (like Python), `Gcd`, `Power` |
+| `number/fraction` | `Fraction`, `Make_fraction` (reduces), `+ - * /`, `Compare`, `Floor` |
+| `number/decimal` | `Decimal`, `Make_decimal` (rounds), `+ - * /` with a number of digits, `Fraction_to_decimal`, `Decimal_to_fraction` |
+| `number/number` | `Number`, `From_text`, `+ - * / %`, `Power` (whole exponents), `Compare` (exact, also fraction with decimal) |
+| `number/number_text` | `To_text(number, output settings, precision)` |
+
+A decimal like `1e1000` plus a tiny `1e-1000` would need 2000 digits when added digit by digit. `Add` sees that the
+tiny one is far below the rounding position and replaces it with a single `1` far down, which rounds the same way.
+
 ### 4.3 Algorithms
 
 | Operation | Plan |
@@ -160,7 +195,7 @@ a decimal.
 | `+ -` | Digit by digit, limbs with carry |
 | `*` | School method first. Karatsuba later, if the benchmark shows that big numbers are too slow. |
 | `/` | Long division on limbs (Knuth's algorithm D) |
-| Fractions | Reduce with gcd after each step |
+| Fractions | Reduce with gcd after each step. Euclid's gcd is slow for very long numbers (82 ms at 10000 digits); Lehmer's gcd would help if that matters. |
 | Integer powers | Square and multiply |
 | `Sqrt`, `Root` | Newton's method; first check whether the result is an exact fraction |
 | `Exp`, `Ln` | Series with argument reduction |
@@ -169,7 +204,17 @@ a decimal.
 | `Asin`, `Acos`, `Atan` | Series or Newton's method on the forward function |
 | `x ^ y` with decimal y | `Exp(y * Ln(x))`, but exact when possible (`4 ^ 0.5 = 2`, `8 ^ (1/3) = 2`) |
 
-Long loops (multiplying huge numbers, series) check the cancel flag of the session (section 6).
+Long loops (multiplying huge numbers, series) check the cancel flag of the session (section 6). This comes with
+milestone 3, when there is a worker thread to cancel.
+
+Speed (`make benchmark`, school method, one core):
+
+| Operation | 100 digits | 1000 digits | 10000 digits |
+|---|---|---|---|
+| `BigInt *` | 0.2 µs | 17 µs | 1.7 ms |
+| `BigInt /` (2n by n digits) | 0.4 µs | 19 µs | 1.7 ms |
+| `BigInt` gcd | 24 µs | 1 ms | 82 ms |
+| `Number`: decimal `/` with N digits | 1.3 µs | 28 µs | 2.5 ms |
 
 ### 4.4 Text of numbers
 
@@ -184,16 +229,22 @@ optionally per session, see section 6.1):
 
 Rules:
 
-- **No fake zeros.** Trailing zeros are not shown: `1/4` is `0.25`, even with D = 100. A number shows fewer than D
-  digits when it has fewer.
-- **Decimals never show more than N digits.** Digits after N are guard digits and not reliable. With D = 100 and
-  N = 50, a decimal shows 50 digits.
-- **Exact fractions can show any number of digits,** because every digit can be calculated exactly: `1/3` with D = 100
-  shows 100 threes, even when N = 50.
+- **No fake zeros.** Trailing zeros are not shown when the number really ends there: `1/4` is `0.25`, even with
+  D = 100. A number shows fewer than D digits when it has fewer. But when digits were cut off, zeros up to D are real
+  digits and are shown: `2^100 = 1.267650600…e+30`, `99999999.999 = 100000000.0…`.
+- **Rounded values never show more than N digits.** Digits after N are guard digits and not reliable. With D = 100
+  and N = 50, a rounded decimal shows 50 digits.
+- **Exact values can show more than N digits,** because every digit is right: `1/3` with D = 100 shows 100 threes,
+  even when N = 50, and an exact decimal shows all the digits it has.
 - **Two different marks:** `=` or `≈` says whether the *value* is exact. `…` at the end says that the *display* cut off
   digits. So `1/3` with D = 10 is `= 0.3333333333… (1/3)`: the value is exact, only the display is cut.
 - Fractions that are not a short decimal also show the fraction, like `(1/3)` above. A setting can switch this off.
 - In `Plain` notation a very big or small number can get long. It wraps in the console.
+- When digits were cut off in front of the point, plain text would need zeros that are not known
+  (`1267650600000…`), so such a number is always shown in scientific notation, also in `Plain`.
+- Plain text never gets more than 1000 zeros; beyond that it is scientific too (an exact `1e1000000000000` would
+  need a trillion zeros).
+- Rounding for the display is half away from zero too: `2/3 = 0.6666666667…`.
 
 Examples with the defaults (D = 10, `Auto`, `a = b = 9`):
 
@@ -429,7 +480,7 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 | # | Milestone | Result |
 |---|---|---|
 | 0 | Setup (done) | Makefile, test framework, empty benchmark, this plan, README |
-| 1 | Number core | First `BigInt` (the digit math), then the two systems on top of it: `Fraction` and `Decimal`, and the wrapper `Number` with exact flag and precision. Read and print, compare, `+ - * / %`, integer `^`, rounding. Tests and benchmark. |
+| 1 | Number core (done) | First `BigInt` (the digit math), then the two systems on top of it: `Fraction` and `Decimal`, and the wrapper `Number` with exact flag and precision. Read and print, compare, `+ - * / %`, integer `^`, rounding. Tests and benchmark. |
 | 2 | Language | Tokenizer, parser, tree, evaluator, variables, `ans`, booleans, error messages with position, the places where exactness was lost (for `/why`). All tested without a window. |
 | 3 | App shell | Window, console tab, several tabs with their own sessions, worker thread with Cancel, settings for N, G and the output, `settings.json`, `/commands` (including `/why`) and menu |
 | 4 | Simple functions | `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`, `Nthprime`, `Random…`, `If`, `Sum`, `Prod` |
