@@ -1,4 +1,0 @@
-.mypy_cache/
-build/
-frontend/__pycache__/
-session.json
