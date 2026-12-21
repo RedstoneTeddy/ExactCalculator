@@ -294,6 +294,12 @@ Every tree node knows its position in the input, so an error can point at the ex
 | If | `If(cond, a, b)` evaluates only the branch it needs. This makes recursive user functions possible. |
 | Last result | `ans` |
 | Names | Built-in functions and constants work in any case: `sqrt`, `Sqrt` and `SQRT` are the same. User names are case-sensitive. A user variable or function hides a built-in one with the same name in that session (like in Python), until it is deleted. |
+| Chained comparisons | `1 < x < 3` is an error with a hint to write `(1 < x) & (x < 3)`. In C it would silently mean `(1 < x) < 3`. |
+| Other spellings | `&&` and `||` work like `&` and `|`. `**` gives the hint "Use ^ for powers", `{ }` the hint to use `( )`. A unary `+` is allowed (`+5`). |
+| `&` and `|` | Only calculate the right side when needed, like C: `0 & 1/0 = 0`. |
+| Assignment | `x = 5` shows `= 5` and sets `ans` too. `ans` itself can not be assigned. `x = y = 3` sets both. |
+| A line with an error | Changes nothing: no variable, no `ans`. Assignments are stored only after the whole line worked. |
+| Limits | 200 brackets, signs or `^` inside each other, and 1000 levels in the tree (`1+1+...+1` with 1000 ones). Both keep the recursive parser and evaluator far away from a stack overflow. |
 | Commands | Lines that start with `/` are commands: `/help`, `/func`, `/clear`, `/save`, `/load`, `/why`, ... The GUI also has menu buttons for them. |
 
 Order of operators, from strongest to weakest: `( ) [ ]` and calls → `^` → unary `-` and `!` → `* / %` → `+ -` →
@@ -368,6 +374,8 @@ happens at the few places where exactness is lost. The list is kept with the las
   `Sqrt(2)` is marked.
 - A node that loses exactness many times (inside `Sum`, a user function or a list) is marked once.
 - Inside a user function, the mark points at the call (`f(2)`), with the place inside the function as extra line.
+- A comparison or `!` of a rounded value is not exact either (a rounded `0.000…1` might really be 0), but it is
+  not marked: the rounded value was already marked where it was rounded.
 - Reasons: measured constant, irrational result (`Sqrt`, `Ln`, `Pi`, ...), fraction too long (more than N + G
   digits), and a rounded value from a variable (`x` was already rounded when it was stored).
 
@@ -481,7 +489,7 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 |---|---|---|
 | 0 | Setup (done) | Makefile, test framework, empty benchmark, this plan, README |
 | 1 | Number core (done) | First `BigInt` (the digit math), then the two systems on top of it: `Fraction` and `Decimal`, and the wrapper `Number` with exact flag and precision. Read and print, compare, `+ - * / %`, integer `^`, rounding. Tests and benchmark. |
-| 2 | Language | Tokenizer, parser, tree, evaluator, variables, `ans`, booleans, error messages with position, the places where exactness was lost (for `/why`). All tested without a window. |
+| 2 | Language (done) | Tokenizer, parser, tree, evaluator, variables, `ans`, booleans, error messages with position, the places where exactness was lost (for `/why`). All tested without a window. |
 | 3 | App shell | Window, console tab, several tabs with their own sessions, worker thread with Cancel, settings for N, G and the output, `settings.json`, `/commands` (including `/why`) and menu |
 | 4 | Simple functions | `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`, `Nthprime`, `Random…`, `If`, `Sum`, `Prod` |
 | 5 | Hard functions | `Sqrt`, `Root`, `^` with decimal exponents, `Exp`, `Ln`, `Log`, `Pi` and `E` with N digits, trigonometry, other constants |

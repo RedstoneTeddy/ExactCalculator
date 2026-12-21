@@ -61,7 +61,8 @@ int main(int argc, char** argv) {
 
     std::vector<Test> tests;
     for (const std::vector<Test>& more_tests : {
-        Get_framework_tests(), Get_big_int_tests(), Get_decimal_tests(), Get_number_tests(), Get_number_text_tests()
+        Get_framework_tests(), Get_big_int_tests(), Get_decimal_tests(), Get_number_tests(), Get_number_text_tests(),
+        Get_tokenizer_tests(), Get_parser_tests(), Get_evaluator_tests()
     }) {
         tests.insert(tests.end(), more_tests.begin(), more_tests.end());
     }
