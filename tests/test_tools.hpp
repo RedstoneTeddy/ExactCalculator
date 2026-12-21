@@ -1,0 +1,85 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <concepts>
+#include <cstdint>
+#include <format>
+#include <functional>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// A test is a function that throws an exception if something is wrong.
+// Random tests get a random generator instead. main.cpp seeds it and prints the seed when the test fails,
+// so the same numbers can be tested again with "--seed".
+struct Test {
+    std::string name;
+    std::function<void()> function;
+    std::function<void(std::mt19937_64& random)> random_function;
+};
+
+inline Test Make_test(const std::string& name, std::function<void()> function) {
+    return Test{name, std::move(function), nullptr};
+}
+
+inline Test Make_random_test(const std::string& name, std::function<void(std::mt19937_64& random)> function) {
+    return Test{name, nullptr, std::move(function)};
+}
+
+std::vector<Test> Get_framework_tests(); // See framework_tests.cpp
+
+inline void Check(const std::string& what, bool is_true) {
+    if (!is_true) {
+        throw std::runtime_error("This is not true: " + what);
+    }
+}
+
+// For whole numbers, bools and texts: everything std::format can print.
+// Two types, so that "Check_equal("Count", some_int64, 5)" works without a cast.
+template <typename Actual, typename Expected>
+    requires std::equality_comparable_with<Actual, Expected>
+void Check_equal(const std::string& what, const Actual& actual, const Expected& expected) {
+    if (!(actual == expected)) {
+        throw std::runtime_error(std::format("{} is {}, expected {}", what, actual, expected));
+    }
+}
+
+inline void Check_text(const std::string& what, const std::string& actual, const std::string& expected) {
+    if (actual != expected) {
+        throw std::runtime_error(what + " is \"" + actual + "\", expected \"" + expected + "\"");
+    }
+}
+
+// For comparing with double results. relative_error = how far apart they may be, relative to the bigger one.
+// A double has about 16 digits, so 1e-12 leaves room for the rounding of a few operations.
+inline void Check_near(const std::string& what, double actual, double expected, double relative_error = 1e-12) {
+    const double allowed = relative_error * std::max(std::abs(actual), std::abs(expected));
+    if (!(std::abs(actual - expected) <= allowed)) { // "!(<=)" so that NaN fails too
+        throw std::runtime_error(std::format("{} is {:.17g}, expected {:.17g}", what, actual, expected));
+    }
+}
+
+// Returns the error message, or an empty string if there was no error
+inline std::string Get_error(const std::function<void()>& function) {
+    try {
+        function();
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+    return "";
+}
+
+// The function has to throw an exception with this text in its message
+inline void Check_error(const std::string& what, const std::string& expected_text, const std::function<void()>& function) {
+    const std::string error = Get_error(function);
+    if (error.empty() || !error.contains(expected_text)) {
+        throw std::runtime_error(what + ": the error is \"" + error + "\", expected \"" + expected_text + "\"");
+    }
+}
+
+// Random whole number from minimum to maximum (both included)
+inline std::int64_t Random_int(std::mt19937_64& random, std::int64_t minimum, std::int64_t maximum) {
+    return std::uniform_int_distribution<std::int64_t>(minimum, maximum)(random);
+}

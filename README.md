@@ -1,0 +1,70 @@
+# ExactCalculator
+
+A calculator that works with as many digits as you want, and tells you when a result is exact.
+
+You type a calculation like in a Python console and get the result. Numbers stay exact fractions as long as possible,
+so `1/3 * 3` is exactly `1`. When a function can not give an exact result (`Sqrt(2)`, `Pi`, `Sin(1)`), it is
+calculated with as many digits as you choose (for example 100 or 1000), and the result is marked with `≈`.
+`/why` shows which part of the calculation was rounded.
+
+> **Status:** being rewritten from scratch in C++ (Windows and Linux). The plan is in [docs/PLAN.md](docs/PLAN.md).
+> The older version (Python with a C++ backend) is on the `main` branch.
+
+## Planned features
+
+- `+ - * / % ^`, roots, variables, `ans`
+- Booleans like in C (`0` is false), comparisons, `& | !`, `If(cond, a, b)`
+- Combinatorics, `Gcd`, `Lcm`, `Nthprime`, logarithms, trigonometry, rounding, random numbers, constants
+- Loops: `Sum(i=1, 5, i^2)`, `Prod(i=1, 5, i)`
+- Your own functions: `f(x, y) := x*y + 2`
+- Lists that work like numpy arrays: `[1, 2, 3] * 2 = [2, 4, 6]`, `Avg`, `Median`, ...
+- Tabs like in VS Code: every console has its own variables; graphs open in their own tabs
+- Settings for calculated digits, guard digits, shown digits and scientific notation, per tab or as default
+
+## Building
+
+ExactCalculator is built with `make` and g++ (C++23). Typing `make` alone only shows the help text.
+
+```
+make windows      # output/ExactCalculator.exe
+make linux        # output/ExactCalculator
+make tests        # build and run all tests (no window or graphics card needed)
+make benchmark    # speed test of the number core
+make clean        # delete build/ and output/
+```
+
+Compiling runs in parallel with one job per CPU core. Use `JOBS=4` to change that.
+
+The test program can run only some tests, and repeat random tests with the same numbers:
+
+```
+./build/tests Framework          # only tests with "Framework" in their name
+./build/tests --seed 12345       # random tests use this seed (printed when a random test fails)
+```
+
+### Windows (MSYS2 / MinGW-w64)
+
+Install [MSYS2](https://www.msys2.org/) in `C:\msys64`. Then install the compiler, GLFW and FreeType in the MinGW64 shell:
+
+```
+pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-glfw mingw-w64-x86_64-freetype mingw-w64-x86_64-make
+```
+
+Put `C:\msys64\mingw64\bin` first in your `PATH` (the VS Code settings of this project do that for the built-in
+terminal). `make windows` copies the needed DLLs from `C:\msys64\mingw64\bin` into `output/`. If MSYS2 is installed
+somewhere else, change `WIN_FT_CFLAGS`, `WIN_FT_LIBS` and `WINDOWS_RUNTIME_DLL_DIR` in the [Makefile](Makefile).
+
+### Linux
+
+```
+sudo apt install g++ make pkg-config libglfw3-dev libgl-dev libfreetype-dev
+make linux
+```
+
+g++ 13 or newer is needed (C++23, `std::format`).
+
+## Third-party code
+
+In `include/`: [Dear ImGui](https://github.com/ocornut/imgui) (docking branch), [glad](https://glad.dav1d.de/),
+[nlohmann/json](https://github.com/nlohmann/json), [stb_image](https://github.com/nothings/stb) and
+[miniaudio](https://miniaud.io/). Each has its own license.

@@ -81,13 +81,15 @@ The core idea of the old project stays: numbers are stored digit by digit, so th
    result is a decimal number with N significant digits, like in the old project.
 
 Every number carries an **exact flag**. It is true when nothing was rounded on the way. The console shows `=` for
-exact results and `≈` for rounded ones.
+exact results and `≈` for rounded ones. The command `/why` shows where a result stopped being exact (section 5.5).
 
 | Topic | Decision |
 |---|---|
 | Digits per element | 9 decimal digits per `uint32_t` (base 1,000,000,000). Still decimal, so rounding and printing stay exact. 9x less memory than one digit per `int`, and multiplying is about 81x faster. |
-| Significance N | Set by the user (per session). How many significant digits a decimal result has. |
-| Guard digits G | Set by the user (per session). Extra hidden digits used while calculating, so rounding errors do not reach the N digits that are shown. Decimals are calculated with N + G digits and rounded to N for display. |
+| Significance N | Set by the user (default, and optionally per session: section 6.1). How many significant digits a decimal result has. |
+| Guard digits G | Set like N, as a percentage of N. Extra hidden digits used while calculating, so rounding errors do not reach the N digits that are shown. Decimals are calculated with N + G digits; only N of them are trusted. At least 5 guard digits, so a small N still has some. |
+| Defaults | N = 100, G = 20 % (so 20 guard digits), D = 10 |
+| Output digits D | Set like N. How many digits are shown. See section 4.4. |
 | Fraction to decimal | A fraction becomes a decimal (with N + G digits) when a function can not stay exact, or when its numerator or denominator gets longer than N + G digits. Then the exact flag becomes false. |
 | Large integers | Use the same system: an integer with more than N + G digits is rounded like any other number (exact flag false). |
 | Decimal to fraction | Never automatically. Once a value was rounded, it stays a decimal. |
@@ -97,13 +99,27 @@ exact results and `≈` for rounded ones.
 
 ### 4.2 Types
 
+There are only **two number systems**: `Fraction` (exact) and `Decimal` (N + G digits, the old system). Both are
+built from `BigInt`, an integer stored digit by digit, so the digit math (`+ - * /` on digits) is written and tested
+only once. `Number` is the wrapper the rest of the program uses: it holds either a `Fraction` or a `Decimal`, plus
+the exact flag.
+
+```
+            Number  (+ exact flag)
+           /       \
+   Fraction         Decimal
+   2 BigInts        1 BigInt + exponent
+           \       /
+            BigInt  (digits, 9 per element)
+```
+
 ```cpp
 namespace num {
 
 // Precision of one calculation. Passed to every operation, never global.
 struct Precision {
     int32_t significant_digits;  // N: what the user sees
-    int32_t guard_digits;        // G: extra hidden digits
+    int32_t guard_digits;        // G: extra hidden digits (already worked out from the percentage)
     int32_t Working_digits() const { return this->significant_digits + this->guard_digits; }
 };
 
@@ -157,11 +173,39 @@ Long loops (multiplying huge numbers, series) check the cancel flag of the sessi
 
 ### 4.4 Text of numbers
 
-- Plain text when the number is not too big or too small: `123.456`, `0.000123`.
-- Scientific otherwise: `1.2345…e+150`.
-- A rounded result ends with `…` if digits were cut off.
-- Fractions are shown as decimals. When a fraction is not a short decimal (like `1/3`), the fraction is shown too:
-  `≈ 0.3333333333 (= 1/3)`. See open questions.
+How a result is shown is separate from how it is calculated. The user sets (as a default in `settings.json`, and
+optionally per session, see section 6.1):
+
+| Setting | Meaning |
+|---|---|
+| Output digits D | How many significant digits are shown. Independent of N, so you can calculate with 1000 digits and look at 20, or set D = 100 to check 100 digits by eye. |
+| Notation | `Auto`, `Plain` or `Scientific` |
+| Scientific from | In `Auto`: scientific when the number is at least `10^a` or smaller than `10^-b`. `a` and `b` are set by the user. Default: `a = b = 9`. |
+
+Rules:
+
+- **No fake zeros.** Trailing zeros are not shown: `1/4` is `0.25`, even with D = 100. A number shows fewer than D
+  digits when it has fewer.
+- **Decimals never show more than N digits.** Digits after N are guard digits and not reliable. With D = 100 and
+  N = 50, a decimal shows 50 digits.
+- **Exact fractions can show any number of digits,** because every digit can be calculated exactly: `1/3` with D = 100
+  shows 100 threes, even when N = 50.
+- **Two different marks:** `=` or `≈` says whether the *value* is exact. `…` at the end says that the *display* cut off
+  digits. So `1/3` with D = 10 is `= 0.3333333333… (1/3)`: the value is exact, only the display is cut.
+- Fractions that are not a short decimal also show the fraction, like `(1/3)` above. A setting can switch this off.
+- In `Plain` notation a very big or small number can get long. It wraps in the console.
+
+Examples with the defaults (D = 10, `Auto`, `a = b = 9`):
+
+```
+> 2^10                 > 2^100                       > 1/8000000
+= 1024                 = 1.267650600…e+30            = 0.000000125
+> 1/3                  > Sqrt(2)                     > 1/8000000000
+= 0.3333333333… (1/3)  ≈ 1.414213562…                = 1.25e-10
+```
+
+Results in the history are the past: they keep the text they were shown with. Changing D or the notation only
+affects new results. Running an old input again (arrow up, Enter) uses the current settings.
 
 
 ## 5. The language
@@ -189,14 +233,17 @@ Every tree node knows its position in the input, so an error can point at the ex
 | Power | `^`, right to left: `2^3^2 = 2^9`. `-2^2 = -4` (like in math). |
 | Variables | `x = 5^3` |
 | User functions | `f(x, y) := x*y + 2`, then `f(3, 5)` |
-| Lists | `x = [5, 1, 2, 8]`, index from 0: `x[0] = 5` |
+| Numbers | `12`, `3.25`, and scientific input directly after digits: `1.5e10`, `2e-3`. No clash with a variable `e`, because `2e` alone is not allowed. |
+| Lists | `x = [5, 1, 2, 8]`, index from 0: `x[0] = 5`. Negative indices count from the end, like Python: `x[-1] = 8`. |
+| Power of zero | `0^0 = 1` |
+| Modulo | Like Python: the result has the sign of the divisor b, so `a = q·b + r` with a whole q. `-7 % 3 = 2`, `7 % -3 = -2`, `-7 % -3 = -1`. With a positive b the result is always between 0 and b, so `x % 2 == 1` finds odd numbers also for negative x. Works for fractions and decimals too: `5.5 % 2 = 1.5`. `a % 0` is an error, like division by zero. |
 | Booleans | Like C: `0` is false, everything else is true. Results of comparisons are `1` or `0`. |
 | Boolean operators | `>  <  >=  <=  ==  !=  &  |  !`. `&` and `|` are logical, not bitwise. `!` is "not". |
 | Factorial | Only `Fac(n)`. `!` always means "not". |
 | If | `If(cond, a, b)` evaluates only the branch it needs. This makes recursive user functions possible. |
 | Last result | `ans` |
 | Names | Built-in functions and constants work in any case: `sqrt`, `Sqrt` and `SQRT` are the same. User names are case-sensitive. A user variable or function hides a built-in one with the same name in that session (like in Python), until it is deleted. |
-| Commands | Lines that start with `/` are commands: `/help`, `/func`, `/clear`, `/save`, `/load`, ... The GUI also has menu buttons for them. |
+| Commands | Lines that start with `/` are commands: `/help`, `/func`, `/clear`, `/save`, `/load`, `/why`, ... The GUI also has menu buttons for them. |
 
 Order of operators, from strongest to weakest: `( ) [ ]` and calls → `^` → unary `-` and `!` → `* / %` → `+ -` →
 `< > <= >=` → `== !=` → `&` → `|` → `=` and `:=`.
@@ -213,6 +260,8 @@ A value is either a number or a list. Lists work like numpy arrays:
 | Comparisons | Element by element, give a list of 0 and 1 |
 | List functions | `Len`, `Sum`, `Avg`, `Median`, `Min`, `Max`, `Sort` |
 | Same name, other use | Functions can have several versions with a different number of arguments: `Sum(list)` adds a list, `Sum(i=1, 5, i^2)` is the loop. |
+| If with a list | Element by element, like numpy's `where`: `If([1, 0, 1], 5, 7) = [5, 7, 5]` |
+| Lists in lists | Allowed: `[[1, 2], [3, 4]]`. Element-wise math goes into the inner lists. No matrix math for now, but the `Value` type leaves room for it later. |
 
 ```cpp
 namespace lang {
@@ -237,9 +286,39 @@ The full list from the old project, now with `( )`:
 | Rounding | `Round`, `Floor`, `Ceil` |
 | Min and max | `Min`, `Max` (two numbers or a list) |
 | Loops | `Sum(i=a, b, f)`, `Prod(i=a, b, f)` |
-| Random | `RandomInt(n)` and more (see open questions) |
+| Random | `RandomInt(n)` (0 to n), `RandomInt(a, b)` (a to b), `Random()` (0 to 1 with N digits) |
 | Constants | `Pi`, `E`, `G`, `C`, `U` |
 | Lists | `Len`, `Sum`, `Avg`, `Median`, `Sort` |
+
+### 5.5 Why is a result not exact?
+
+The user can ask why the last result was rounded. It is not shown by default; the command `/why` (or a button next to
+a `≈` result) shows it for the last calculation:
+
+```
+> 5 + 3 - G
+≈ 7.99999999993325…
+> /why
+  5 + 3 - G
+          ^ G is a measured constant (not exact)
+
+> Sqrt(1+1) + 1
+≈ 2.41421356237309…
+> /why
+  Sqrt(1+1) + 1
+  ^^^^^^^^^ The square root of 2 is not a fraction, rounded to 60 digits
+```
+
+How it works: while evaluating, the evaluator watches every tree node. When a node gets only exact inputs but gives a
+rounded result, it writes down the node's position in the input and a short reason. That is cheap, because it only
+happens at the few places where exactness is lost. The list is kept with the last result of the session.
+
+- Only the place where exactness is *lost* is marked, not everything that follows from it. In `Sqrt(2) * 3` only
+  `Sqrt(2)` is marked.
+- A node that loses exactness many times (inside `Sum`, a user function or a list) is marked once.
+- Inside a user function, the mark points at the call (`f(2)`), with the place inside the function as extra line.
+- Reasons: measured constant, irrational result (`Sqrt`, `Ln`, `Pi`, ...), fraction too long (more than N + G
+  digits), and a rounded value from a variable (`x` was already rounded when it was stored).
 
 
 ## 6. Sessions and threads
@@ -248,9 +327,48 @@ A **session** belongs to one console tab. It owns:
 
 - the variables, user functions and `ans`
 - the history of inputs and results
-- its precision (N and G)
+- its own settings, if the user set any (section 6.1)
 - caches (for example Pi with the current number of digits)
 - its random number generator
+
+### 6.1 Default settings and session settings
+
+Precision and output settings exist on two levels:
+
+| Level | Where it is set | Saved in |
+|---|---|---|
+| Default | Settings window, tab "Default" | `settings.json` |
+| Session | Settings window, tab "This session", or commands like `/digits 100` | the session file (`/save`) |
+
+Every session setting is empty at first, so the default is used. When the user sets it, the session setting wins for
+that tab. All settings work this way: N, G, D, notation, `a` and `b`.
+
+```cpp
+namespace lang {
+    // One setting of a session: empty means "use the default"
+    struct Session_settings {
+        std::optional<int32_t> significant_digits;  // N
+        std::optional<int32_t> guard_percent;       // G, in percent of N
+        std::optional<int32_t> output_digits;       // D
+        std::optional<dNumber::Notation> notation;
+        std::optional<int32_t> scientific_from;     // a
+        std::optional<int32_t> scientific_below;    // b
+    };
+
+    // The values a calculation really uses: session setting if set, otherwise the default
+    Effective_settings Get_effective_settings(const Default_settings& defaults, const Session_settings& session);
+}
+```
+
+- Changing a default changes every tab that did not set that value itself.
+- `/digits default` (or a "Reset" button next to the value) empties the session setting again, so the default is
+  used again.
+- The console shows which values come from the session, for example a small line `N = 100 (this tab)` at the top,
+  or the value in another color in the settings window.
+- A saved session stores only its own settings, not the defaults. Loaded on another computer, it keeps its own
+  values and uses that computer's defaults for the rest.
+- A calculation gets a copy of the effective settings when it starts. Changing a setting while it runs only
+  affects the next calculation, so the worker thread never reads settings that change under it.
 
 Every session has a **worker thread**. The UI thread sends it the input; the worker parses and calculates, and gives
 the result back. While it runs, the window stays responsive and shows a **Cancel** button. Cancel sets an
@@ -266,8 +384,25 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
   own windows.
 - **Console tab:** looks like the old console (see the screenshots of the old version): history above, input line at
   the bottom. Up and down arrows go through older inputs. Results can be copied. Long results wrap.
-- **Menu bar:** new tab, save and load, settings (N and G), help (the text of `/help` and `/func`).
-- **Settings** are saved in `settings.json` next to the executable: default N and G, font size, window size.
+- **Syntax highlighting** in the input line and in the history. It uses the tokens of the tokenizer, so the colors
+  always match how the calculator reads the input. Calm, with few colors, no rainbow:
+
+  | Part | Look |
+  |---|---|
+  | Numbers | one soft color |
+  | Built-in functions and constants | one second color |
+  | User variables and functions | normal text color |
+  | Operators and brackets | normal text color; the bracket that matches the one at the cursor is highlighted |
+  | `/commands` | dimmed |
+  | Errors | red underline at the position of the error |
+  | Results | normal text, `≈` slightly dimmed |
+
+  ImGui's input field can not color text, so the input line is our own small widget (or ImGui's field with the
+  colored text drawn over it). Colors are in one place, so they can be changed later (and a light theme is possible).
+- **Menu bar:** new tab, save and load, settings (N, G and output), help (the text of `/help` and `/func`).
+- **Settings** are saved in `settings.json` next to the executable: default N and G, output digits D, notation and
+  its limits `a` and `b`, font size, window size. A session can set its own N, G and output settings, which
+  override the defaults for that tab (section 6.1).
 
 
 ## 8. Graphs
@@ -293,16 +428,16 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 
 | # | Milestone | Result |
 |---|---|---|
-| 0 | Setup | Makefile, test framework, this plan, README |
-| 1 | Number core | `BigInt`, `Fraction`, `Decimal`, `Number` with exact flag and precision: read and print, compare, `+ - * / %`, integer `^`, rounding. Tests and benchmark. |
-| 2 | Language | Tokenizer, parser, tree, evaluator, variables, `ans`, booleans, error messages with position. All tested without a window. |
-| 3 | App shell | Window, console tab, several tabs with their own sessions, worker thread with Cancel, settings for N and G, `settings.json`, `/commands` and menu |
+| 0 | Setup (done) | Makefile, test framework, empty benchmark, this plan, README |
+| 1 | Number core | First `BigInt` (the digit math), then the two systems on top of it: `Fraction` and `Decimal`, and the wrapper `Number` with exact flag and precision. Read and print, compare, `+ - * / %`, integer `^`, rounding. Tests and benchmark. |
+| 2 | Language | Tokenizer, parser, tree, evaluator, variables, `ans`, booleans, error messages with position, the places where exactness was lost (for `/why`). All tested without a window. |
+| 3 | App shell | Window, console tab, several tabs with their own sessions, worker thread with Cancel, settings for N, G and the output, `settings.json`, `/commands` (including `/why`) and menu |
 | 4 | Simple functions | `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`, `Nthprime`, `Random…`, `If`, `Sum`, `Prod` |
 | 5 | Hard functions | `Sqrt`, `Root`, `^` with decimal exponents, `Exp`, `Ln`, `Log`, `Pi` and `E` with N digits, trigonometry, other constants |
 | 6 | User functions and saving | `f(x, y) := ...`, saving and loading sessions |
 | 7 | Lists | `[...]`, indexing, element-wise math, list functions |
 | 8 | Graphs | Graph tabs, background calculation, caching, zoom and move |
-| 9 | Polish | Build and test on Linux, README, help window, maybe colored input text |
+| 9 | Polish | Syntax highlighting (section 7), build and test on Linux, README, help window |
 
 After milestones 2 and 3 there is a working calculator again. Everything after that adds features.
 
@@ -316,7 +451,9 @@ After milestones 2 and 3 there is a working calculator again. Everything after t
    very small exponents, rounding exactly on `…5`, division by zero, `0^0`, empty lists, wrong input, deep brackets.
 2. **Random tests against `double`:** for example 100 times two random numbers, added (subtracted, multiplied,
    divided, ...) with our numbers and with C++ `double`. The results must be the same within the accuracy of a
-   `double` (relative error about 1e-12). The random seed is printed, so a failing test can be repeated.
+   `double` (relative error about 1e-12, `Check_near`). A random test is made with `Make_random_test` and gets a
+   random generator from `tests/main.cpp`. When it fails, the seed is printed, and `./build/tests --seed 12345`
+   gives the same numbers again.
 3. **Exact checks:** results that are known to every digit: `1/3*3 == 1`, `Fac(25)`, `2^200`, the first 1000 digits
    of Pi and E, `Sqrt(2)^2 ≈ 2` to N digits, `Sin(x)^2 + Cos(x)^2 = 1` to N digits, reading and printing a number gives
    the same text.
@@ -332,15 +469,4 @@ Rules:
 
 ## 12. Open questions
 
-| Question | Proposal |
-|---|---|
-| Default N and G? | N = 50, G = 10 |
-| How to show fractions like `1/3`? | `≈ 0.3333333333 (= 1/3)`, with a setting to switch the fraction display off |
-| When to switch to scientific display? | When the plain number would need more than N digits |
-| Sign of `%` with negative numbers? | Like Python: the result has the sign of the divisor (`-7 % 3 = 2`). C does it the other way (`-7 % 3 = -1`). |
-| `0^0`? | `1`, like most calculators |
-| Can the user type `1.5e10`? | Yes, directly after digits. This does not clash with a variable `e`, because `2e` alone is not allowed. |
-| Negative list indices (`x[-1]` = last)? | Yes, like Python |
-| Which random functions? | `RandomInt(n)` (0 to n), `Random()` (0 to 1 with N digits), `RandomInt(a, b)` |
-| Is `If` with a list as condition element-wise? | Yes, like numpy's `where` |
-| Lists inside lists? | Allowed by the `Value` type, but no matrix math for now |
+None right now. New questions go here as a table: question and proposal.
