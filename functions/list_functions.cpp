@@ -27,8 +27,18 @@ namespace {
     }
 
     std::vector<Number> Sorted(const fn::Arguments& numbers) {
-        std::vector<Number> sorted = numbers;
-        std::ranges::stable_sort(sorted, [](const Number& a, const Number& b) { return num::Compare(a, b) < 0; });
+        // The positions are sorted, not the numbers: then no number is moved around while sorting
+        // (and g++ 13 does not warn about moving a Number in std::stable_sort, which is a false alarm)
+        std::vector<std::size_t> order(numbers.size());
+        for (std::size_t i = 0; i < order.size(); i++) {
+            order[i] = i;
+        }
+        std::ranges::stable_sort(order, [&](std::size_t a, std::size_t b) { return num::Compare(numbers[a], numbers[b]) < 0; });
+        std::vector<Number> sorted;
+        sorted.reserve(numbers.size());
+        for (std::size_t i : order) {
+            sorted.push_back(numbers[i]);
+        }
         return sorted;
     }
 }

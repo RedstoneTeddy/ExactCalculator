@@ -1,5 +1,6 @@
 #include "window.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <thread>
 
@@ -118,5 +119,34 @@ namespace engine {
 
     bool Window::Is_minimized() const {
         return glfwGetWindowAttrib(this->window, GLFW_ICONIFIED) != 0;
+    }
+
+    std::vector<std::uint8_t> Window::Read_pixels(int& left, int& top, int& width, int& height) const {
+        int frame_width = 0;
+        int frame_height = 0;
+        glfwGetFramebufferSize(this->window, &frame_width, &frame_height);
+        const int right = std::min(left + width, frame_width);
+        const int bottom = std::min(top + height, frame_height);
+        left = std::max(left, 0);
+        top = std::max(top, 0);
+        width = std::max(right - left, 0);
+        height = std::max(bottom - top, 0);
+        if (width == 0 || height == 0) {
+            width = 0;
+            height = 0;
+            return {};
+        }
+        const std::size_t row = static_cast<std::size_t>(width) * 3;
+        std::vector<std::uint8_t> pixels(row * static_cast<std::size_t>(height));
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadBuffer(GL_BACK);
+        // OpenGL counts rows from the bottom
+        glReadPixels(left, frame_height - top - height, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+        for (int y = 0; y < height / 2; y++) {
+            std::swap_ranges(pixels.begin() + static_cast<std::ptrdiff_t>(row) * y,
+                             pixels.begin() + static_cast<std::ptrdiff_t>(row) * (y + 1),
+                             pixels.begin() + static_cast<std::ptrdiff_t>(row) * (height - 1 - y));
+        }
+        return pixels;
     }
 }

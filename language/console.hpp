@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../data_classes/data_console.hpp"
+#include "../data_classes/data_graph.hpp"
 #include "../data_classes/data_settings.hpp"
 #include "session.hpp"
 #include "worker.hpp"
@@ -59,6 +60,13 @@ namespace lang {
         const std::string& Get_name() const { return this->name; }
         void Set_name(std::string_view new_name);
 
+        // The graphs of this tab (/graph). The window shows a graph tab for each one and changes it there.
+        // They are saved with /save; /load replaces them (with new ids).
+        const std::vector<dGraph::Graph>& Get_graphs() const { return this->graphs; }
+        dGraph::Graph* Find_graph(int id); // Null if there is none (any more)
+        int Add_graph(std::vector<dGraph::Function> functions); // Returns its id
+        void Remove_graph(int id);
+
         // /save and /load. The file is empty until the tab was saved or loaded once.
         const std::filesystem::path& Get_file() const { return this->file; }
         const std::filesystem::path& Get_sessions_folder() const { return this->sessions_folder; }
@@ -75,6 +83,8 @@ namespace lang {
         bool exit_requested = false;
         std::filesystem::path file;
         std::string name;
+        std::vector<dGraph::Graph> graphs;
+        int next_graph_id = 1;
         std::filesystem::path sessions_folder = Get_default_sessions_folder();
 
         void Add_line(dConsole::Line_kind kind, std::string text);

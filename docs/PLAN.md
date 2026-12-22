@@ -43,15 +43,16 @@ data_classes/       Plain data: enums and structs, almost no logic
 number/             Big integers, fractions, decimals, the Number type, rounding, text of numbers
 functions/          Built-in functions: Sqrt, Ln, Sin, Fac, Gcd, Nthprime, ... and the constants
 language/           Tokenizer, parser, tree, evaluator, values (number or list), sessions, /commands
+graph/              Graphs without drawing: the visible area, grid, points in a background thread, curves
 engine/             Window (GLFW and OpenGL), fonts
 ui/                 ImGui: console tabs, graph tabs, menu bar, settings window
-utilities/          Log, files, JSON helpers
+utilities/          Log, files, JSON helpers, PNG writer
 benchmark/          Own program: measures the speed of the number core (make benchmark)
 tests/              Own program: checks everything (make tests)
 assets/             Fonts, icon
 ```
 
-**The most important rule:** `number/`, `functions/` and `language/` never include OpenGL, GLFW or ImGui. Only then can
+**The most important rule:** `number/`, `functions/`, `language/` and `graph/` never include OpenGL, GLFW or ImGui. Only then can
 the tests and the benchmark run without a window. The Makefile already builds them that way: everything outside
 `engine/`, `renderer/`, `ui/`, `include/` and `main.cpp` goes into the tests.
 
@@ -641,7 +642,7 @@ Commands (milestone 3):
 | `/settings` | All settings of this tab, and where they come from. They are changed in the settings window (Ctrl+,), not with commands. |
 | `/exit` (`/quit`) | Closes the program |
 | `/save [name]`, `/load [name]` | Save this tab to a session file, load one into this tab (section 9). `/save` alone uses the file of the tab, `/load` alone lists the saved sessions. |
-| `/graph` | Milestone 8; for now it says so |
+| `/graph f(x); g(x)` | Opens a graph tab with these functions of x (section 8) |
 
 Sessions never share mutable data, so several tabs can calculate at the same time.
 
@@ -667,21 +668,26 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
     and lists are skipped, so `Max((1 + |` is in `Max`. `lang::Get_signature_help` (`language/input_help`) finds
     it without the tokenizer, because the input is unfinished. The box is drawn in front of everything and takes no
     clicks or focus.
-- **Syntax highlighting** in the input line and in the history. It uses the tokens of the tokenizer, so the colors
-  always match how the calculator reads the input. Calm, with few colors, no rainbow:
+- **Syntax highlighting** in the input line, in the older inputs and in the function fields of a graph tab
+  (`lang::Get_highlights` in `language/highlight`, drawn by `ui/highlighted_text`). The input is often unfinished
+  (`Round(Sqrt(2), `), so it does not use the tokenizer, which would throw, but it follows the same rules (numbers like
+  `1.5e-3`, names). Calm, with few colors, no rainbow:
 
   | Part | Look |
   |---|---|
   | Numbers | one soft color |
   | Built-in functions and constants | one second color |
   | User variables and functions | normal text color |
-  | Operators and brackets | normal text color; the bracket that matches the one at the cursor is highlighted |
-  | `/commands` | dimmed |
-  | Errors | red underline at the position of the error |
-  | Results | normal text, `≈` slightly dimmed |
+  | Operators and brackets | normal text color; the bracket right after the cursor (or else right before it) and its partner get a light box |
+  | `/commands` | dimmed, with their words; the functions after `/graph` are colored like a calculation |
+  | Errors | red underline under text that can never be read (`2x`, `@`, `1.2.3`; `lang::Find_token_error`). Unfinished input like `2 +` is normal while typing, so it is not marked; after Enter the error line shows it with `^` |
+  | Results | normal text; a rounded result (`≈`) slightly dimmed |
 
-  ImGui's input field can not color text, so the input line is our own small widget (or ImGui's field with the
-  colored text drawn over it). Colors are in one place, so they can be changed later (and a light theme is possible).
+  A built-in name is colored only if the user has no variable or function with that name (`E = 5` makes `E` plain).
+  ImGui's input field can not color text, so it draws its text invisible, and the colored text is drawn at the same
+  place, moved by the field's own sideways scroll (`ImGuiInputTextState::Scroll`). Older inputs are wrapped with
+  ImGui's own word wrap, so they look like before. Colors are in `ui/colors.hpp`, so they can be changed later (and
+  a light theme is possible).
 - **Menu bar:** new tab, save and load, settings (N, G and output), help. "Save session" (Ctrl+S) saves into the
   file of the tab, or asks for a name first; "Save session as ..." always asks. "Load session ..." (Ctrl+O) lists the
   saved sessions and loads one into the current tab if it is empty, otherwise into a new tab. Both send `/save name`
@@ -700,19 +706,64 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
     `/func Name`. The search also looks in the details, and opens them when only they match. The categories come from the builtin table (`fn::Function_category`), so
     `/func` lists them the same way.
 - **Settings** are saved in `settings.json` next to the executable: default N and G, output digits D, notation and
-  its limits `a` and `b`, font size, window size. A session can set its own N, G and output settings, which
+  its limits `a` and `b`, font size, window size. `Ctrl` + mouse wheel changes the font size by one pixel per step
+  (`lang::Font_size_after_wheel`: touchpad steps add up, turning the other way starts from 0), except over a graph,
+  where it zooms only y. The size is used from the next frame on and saved like a change in the settings window. A session can set its own N, G and output settings, which
   override the defaults for that tab (section 6.1).
 
 
 ## 8. Graphs
 
-- `/graph f(x)` or a menu button opens a graph tab.
-- The graph uses **the same number system** as the console, just with fewer digits (for example N = 8). There is no
-  separate `double` path, so a graph shows exactly what the calculator calculates.
-- The expression is parsed once; then the tree is evaluated for every x.
-- Points are calculated in a background thread, in pieces. The pieces are cached, so moving the view only calculates
-  the new part. Zooming calculates again.
-- Drawn with ImGui's draw lists, so no own OpenGL code is needed for it.
+**Opening:** `/graph x^2; Sin(x); a*Cos(x)` opens a graph tab with these functions, split at `;` outside brackets.
+Each text is parsed first: a parse error, or a definition like `f(x) := x`, gives an error line and no graph. The
+console says "Opened a graph of x^2, Sin(x), a*Cos(x)".
+
+**Belongs to its console:** a graph is part of the console it was opened from (`lang::Console::Get_graphs`), like
+its variables. So it:
+
+- uses the variables and user functions of that console, **live**: after `a = 3` in the console, the curve of
+  `a*Cos(x)` is drawn again. Only a change of a value the functions use starts over (also a value inside a user
+  function they call, and `ans`), so other lines in the console keep the points (`graph::Plotter::Set_input`).
+- is saved with the session (section 9) and comes back with `/load`. `/load` replaces the graphs of the tab.
+- closes when its console closes. Closing the graph tab deletes the graph.
+
+`x` is the variable of the graph. A user variable called `x` is hidden inside the graph.
+
+**The tab** (`ui/graph_tab`): on the left the list of functions, each with its color (a click picks one of 8), a box
+to show or hide it, the text field (changes draw at once) and a button to remove it. A parse error is shown in red
+under its row. "+ Add function" adds an empty row with an unused color. Below: "Reset view" and "Export PNG ...".
+On the right the graph: grid, axes with labels (`1, 2 or 5 × 10^n` steps, `graph::Nice_step`, labels like `0.5`,
+`-3`, `1.5e6`), the curves, the mouse position in plane units, and "Calculating ... 45 %" while points are missing.
+Drag to move, the mouse wheel zooms at the mouse (with Shift only x, with Ctrl only y). The title of the tab is the
+visible functions and the console: "x^2, Sin(x) - Console 1".
+
+**Numbers:** the graph uses **the same number system** as the console, with 16 digits (`graph::Graph_precision`:
+N = 16, G = 3). A double has about 16 digits, so more would not change the picture, only make it slower. There is
+no separate `double` path, so a graph shows what the calculator calculates; only the finished y is turned into a
+double for drawing.
+
+**Points** (`graph/plotter`):
+
+- Every function is parsed once; the tree is evaluated for every x in a background thread (one per graph tab, with
+  Cancel). Points are handed over in groups, so the curve grows while it is calculated, from the middle of the
+  screen outwards.
+- The points are at `x = i · 2^level` for whole `i`, with the level that gives at least one point per pixel
+  (`graph::Get_sample_range`). x is exact (a fraction with a power of 2 below). After moving, the same points are
+  needed again, so they are kept: moving only calculates the new part. Zooming uses another level; the last 6 levels
+  are kept, so zooming back is quick.
+- No value (an error like `1/0` or `Sqrt(-1)`) leaves a gap. A list gives one curve per item: `[Sin(x), Cos(x)]`.
+- `Random()` gives the same value at the same x (its seed comes from the point), so the curve does not jump on
+  every redraw.
+
+**Drawing** (`graph/curves`, `ui/graph_tab`): ImGui's draw lists, no own OpenGL code. A curve is broken where there is
+no value, and where it jumps across the whole area against the way it went (a pole of `Tan` or `1/x`); a steep
+line like `10^6 * x` is not broken. Values far outside the area are clamped, so they still draw a steep line.
+
+**Export PNG:** asks for a name. A name goes into the folder `graphs` next to the program, `.png` is added; a full
+path is used as it is. When all points are calculated, one frame is drawn without the mouse position, and the
+pixels of the graph area are read from that frame (`engine::Window::Read_pixels`) and written with our own PNG
+writer (`util::Write_png`: no extra library; a few filters and deflate with fixed Huffman codes). The panel says
+where the picture was saved.
 
 
 ## 9. Files
@@ -721,8 +772,10 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
   - A name goes into the folder `sessions` next to the program, and `.json` is added: `/save my test` writes
     `sessions/my test.json`. A full path is used as it is.
   - Saved: the variables, the user functions (as their text, parsed and checked again when loaded), `ans`, what
-    `/why` needs, the own settings of the tab (not the defaults, see 6.1), the console lines, the older inputs and
-    the name of the tab, if it has one.
+    `/why` needs, the own settings of the tab (not the defaults, see 6.1), the console lines, the older inputs,
+    the name of the tab, if it has one, and its graphs: `"graphs": [{"functions": [{"text": "x^2", "color": 0,
+    "visible": true}], "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}}]`. A graph that
+    can not be read is left out with an error line; a broken view shows the usual area.
     Not saved: the state of the random generator.
   - Values keep every digit and their exact flag: `{"fraction": "1/3", "exact": true}`,
     `{"decimal": "14142135623730950488e-19", "exact": false}`, and lists as `{"list": [values]}`. Loading never
@@ -750,8 +803,8 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 | 6 | User functions and saving (done) | `f(x, y) := ...` with recursion, `/save` and `/load` with the File menu |
 | 6.5 | Fixes after using it (done) | Details and parameters for every function (`/func Name`, Help window), the arguments while typing a call, settings only in the settings window, selecting and copying older lines with `Ctrl+C`, naming a console with a right-click on its tab |
 | 7 | Lists (done) | `[...]`, indexing, element-wise math, list functions (`Len`, `Avg`, `Median`, `Sort`, `Range`, `Sum(list)`, `Prod(list)`). The functions with any number of arguments (`Min`, `Max`, `Gcd`, `Lcm`) also take a single list: `Max([4, -1, 7])`. |
-| 8 | Graphs | Graph tabs, background calculation, caching, zoom and move |
-| 9 | Polish | Syntax highlighting (section 7), build and test on Linux, README, help window |
+| 8 | Graphs (done) | `/graph f(x); g(x)`, graph tabs with a list of functions and colors, live from the variables of the console, background calculation, caching, zoom and move, saved with the session, export as PNG |
+| 9 | Polish (done) | Syntax highlighting (section 7), build and test on Linux (Ubuntu 24.04, g++ 13: app, tests and benchmark without warnings), README, help window |
 
 After milestones 2 and 3 there is a working calculator again. Everything after that adds features.
 

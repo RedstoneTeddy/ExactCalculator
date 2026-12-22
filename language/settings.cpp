@@ -149,4 +149,18 @@ namespace lang {
     void Save_app_settings(const dSettings::App_settings& settings, const std::filesystem::path& path) {
         util::Write_file(path, App_settings_to_json(settings));
     }
+
+    std::int32_t Font_size_after_wheel(std::int32_t font_size, float wheel, float& rest) {
+        if ((rest > 0.0f && wheel < 0.0f) || (rest < 0.0f && wheel > 0.0f)) {
+            rest = 0.0f; // The other way: what was left of the old way does not count
+        }
+        rest += wheel;
+        const auto steps = static_cast<std::int32_t>(rest); // Toward 0, so -0.4 is no step yet
+        rest -= static_cast<float>(steps);
+        const std::int32_t new_size = std::clamp(font_size + steps, FONT_SIZE_RANGE.minimum, FONT_SIZE_RANGE.maximum);
+        if (new_size != font_size + steps) {
+            rest = 0.0f; // At the limit: what is left would only delay the way back
+        }
+        return new_size;
+    }
 }

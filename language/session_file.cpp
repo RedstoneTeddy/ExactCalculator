@@ -289,6 +289,90 @@ namespace {
         }
     }
 
+    // ---- Graphs ----
+    //   {"functions": [{"text": "x^2", "color": 0, "visible": true}],
+    //    "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}}
+
+    ordered_json Graph_to_json(const dGraph::Graph& graph) {
+        ordered_json functions = ordered_json::array();
+        for (const dGraph::Function& function : graph.functions) {
+            functions.push_back({{"text", function.text}, {"color", function.color}, {"visible", function.visible}});
+        }
+        ordered_json object;
+        object["functions"] = std::move(functions);
+        object["view"] = {{"center_x", graph.view.center_x}, {"center_y", graph.view.center_y},
+                          {"scale_x", graph.view.scale_x}, {"scale_y", graph.view.scale_y}};
+        return object;
+    }
+
+    double Read_view_value(const json& view, const char* key, double minimum, double maximum, double fallback, bool& broken) {
+        const auto found = view.find(key);
+        if (found == view.end() || !found->is_number() || !(found->get<double>() >= minimum && found->get<double>() <= maximum)) {
+            broken = true;
+            return fallback;
+        }
+        return found->get<double>();
+    }
+
+    // Throws std::runtime_error when nothing of the graph can be used. A broken view gives the usual view.
+    dGraph::Graph Graph_from_json(const json& object, std::vector<std::string>& problems) {
+        if (!object.is_object()) {
+            throw std::runtime_error("it is not an object");
+        }
+        const auto functions = object.find("functions");
+        if (functions == object.end() || !functions->is_array()) {
+            throw std::runtime_error("\"functions\" must be a list");
+        }
+        dGraph::Graph graph;
+        for (const json& function : *functions) {
+            if (!function.is_object() || !function.contains("text") || !function["text"].is_string()) {
+                throw std::runtime_error("a function has no text");
+            }
+            dGraph::Function loaded{function["text"].get<std::string>()};
+            const auto color = function.find("color");
+            loaded.color = color != function.end() && color->is_number_integer()
+                         ? static_cast<int>(std::clamp<std::int64_t>(color->get<std::int64_t>(), 0, dGraph::COLOR_COUNT - 1))
+                         : static_cast<int>(graph.functions.size() % dGraph::COLOR_COUNT);
+            const auto visible = function.find("visible");
+            loaded.visible = visible == function.end() || !visible->is_boolean() || visible->get<bool>();
+            graph.functions.push_back(std::move(loaded));
+        }
+        const dGraph::View usual;
+        bool broken = false;
+        if (const auto view = object.find("view"); view != object.end() && view->is_object()) {
+            constexpr double FAR = 1e300;
+            graph.view.center_x = Read_view_value(*view, "center_x", -FAR, FAR, usual.center_x, broken);
+            graph.view.center_y = Read_view_value(*view, "center_y", -FAR, FAR, usual.center_y, broken);
+            graph.view.scale_x = Read_view_value(*view, "scale_x", 1e-12, 1e12, usual.scale_x, broken);
+            graph.view.scale_y = Read_view_value(*view, "scale_y", 1e-12, 1e12, usual.scale_y, broken);
+        } else {
+            broken = true;
+        }
+        if (broken) {
+            graph.view = usual;
+            problems.emplace_back("The visible area of a graph could not be read, it shows the usual area");
+        }
+        return graph;
+    }
+
+    void Read_graphs(const json& file, lang::Session_state& state, std::vector<std::string>& problems) {
+        const auto graphs = file.find("graphs");
+        if (graphs == file.end()) {
+            return;
+        }
+        if (!graphs->is_array()) {
+            problems.emplace_back("\"graphs\" is not a list, no graphs were loaded");
+            return;
+        }
+        for (const json& graph : *graphs) {
+            try {
+                state.graphs.push_back(Graph_from_json(graph, problems));
+            } catch (const std::exception& e) {
+                problems.push_back(std::string("A graph was left out: ") + e.what());
+            }
+        }
+    }
+
     void Read_why(const json& file, lang::Session_state& state, std::vector<std::string>& problems) {
         const auto why = file.find("why");
         if (why == file.end()) {
@@ -400,6 +484,13 @@ namespace lang {
             lines.push_back(std::move(object));
         }
         file["lines"] = std::move(lines);
+        if (!state.graphs.empty()) {
+            ordered_json graphs = ordered_json::array();
+            for (const dGraph::Graph& graph : state.graphs) {
+                graphs.push_back(Graph_to_json(graph));
+            }
+            file["graphs"] = std::move(graphs);
+        }
         // Invalid UTF-8 (it can only come from pasted text) is replaced instead of throwing
         return file.dump(2, ' ', false, json::error_handler_t::replace) + "\n";
     }
@@ -446,6 +537,7 @@ namespace lang {
         }
         Read_why(file, state, problems);
         Read_inputs_and_lines(file, state, problems);
+        Read_graphs(file, state, problems);
         return state;
     }
 

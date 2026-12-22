@@ -23,6 +23,10 @@ namespace lang {
     constexpr Setting_range FONT_SIZE_RANGE{dSettings::MIN_FONT_SIZE, dSettings::MAX_FONT_SIZE};
     constexpr Setting_range UI_SCALE_RANGE{dSettings::MIN_UI_SCALE, dSettings::MAX_UI_SCALE};
 
+    // Ctrl + mouse wheel: one step of the wheel is one pixel of font size, within FONT_SIZE_RANGE. A touchpad gives
+    // small steps; they are added up in "rest" until they make a whole step. Turning the other way starts from 0.
+    std::int32_t Font_size_after_wheel(std::int32_t font_size, float wheel, float& rest);
+
     // The session value where it is set, the default everywhere else
     dSettings::Effective_settings Get_effective_settings(const dSettings::Calculation_settings& defaults,
                                                          const dSettings::Session_settings& session);

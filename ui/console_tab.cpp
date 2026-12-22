@@ -8,6 +8,7 @@
 #include "../language/input_help.hpp"
 #include "../utilities/file_handler.hpp"
 #include "colors.hpp"
+#include "highlighted_text.hpp"
 
 // "Library-private" functions
 namespace {
@@ -162,10 +163,14 @@ namespace ui {
             const float right = left + ImGui::GetContentRegionAvail().x;
             ImGui::BeginGroup(); // The line and its note, so a click on either is a click on the line
             // "> " before an input, two spaces before everything else, so "^" marks are under the input
-            const std::string text = (line.kind == dConsole::Line_kind::INPUT ? "> " : "  ") + line.text;
-            ImGui::PushStyleColor(ImGuiCol_Text, Color_of(line.kind));
-            ImGui::TextUnformatted(text.c_str(), text.c_str() + text.size());
-            ImGui::PopStyleColor();
+            if (line.kind == dConsole::Line_kind::INPUT) {
+                Highlighted_text("> ", line.text, this->console.Get_session().Get_variables(), Color_of(line.kind));
+            } else {
+                const std::string text = "  " + line.text;
+                ImGui::PushStyleColor(ImGuiCol_Text, Color_of(line.kind));
+                ImGui::TextUnformatted(text.c_str(), text.c_str() + text.size());
+                ImGui::PopStyleColor();
+            }
             if (!line.note.empty()) {
                 Draw_note(line.note);
             }
@@ -316,8 +321,8 @@ namespace ui {
                                         | ImGuiInputTextFlags_CallbackHistory | ImGuiInputTextFlags_EscapeClearsAll
                                         | ImGuiInputTextFlags_CallbackAlways;
         // The text field has the same font, so the "> " of older lines lines up with it
-        const bool entered = ImGui::InputTextWithHint("##input", "Type a calculation or /help", this->input.data(),
-                                                      this->input.capacity() + 1, flags, Input_callback, this);
+        const bool entered = Highlighted_input("##input", "Type a calculation or /help", this->input, flags, Input_callback, this,
+                                               this->console.Get_session().Get_variables(), this->input_cursor);
         if (ImGui::IsItemActive()) {
             this->Draw_signature_help(ImGui::GetItemRectMin(), ImGui::GetItemRectSize().x);
         } else {

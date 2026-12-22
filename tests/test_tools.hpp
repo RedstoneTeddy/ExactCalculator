@@ -44,6 +44,8 @@ std::vector<Test> Get_session_file_tests();  // See session_file_tests.cpp (/sav
 std::vector<Test> Get_trig_tests();        // See trig_tests.cpp (Sin, Cos, Tan, Asin, Acos, Atan and the constants)
 std::vector<Test> Get_input_help_tests();    // See input_help_tests.cpp (/func Name and the help while typing)
 std::vector<Test> Get_list_tests();          // See list_tests.cpp ([...], indexing, item by item math, list functions)
+std::vector<Test> Get_graph_tests();         // See graph_tests.cpp (the view, the points, /graph, saving, PNG)
+std::vector<Test> Get_highlight_tests();     // See highlight_tests.cpp (colors of the input)
 
 inline void Check(const std::string& what, bool is_true) {
     if (!is_true) {

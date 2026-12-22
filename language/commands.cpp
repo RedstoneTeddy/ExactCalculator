@@ -12,6 +12,8 @@
 #include "../functions/constants.hpp"
 #include "../functions/function_help.hpp"
 #include "../utilities/file_handler.hpp"
+#include "language_error.hpp"
+#include "parser.hpp"
 #include "session_file.hpp"
 #include "settings.hpp"
 
@@ -193,6 +195,7 @@ namespace {
             context.session_settings, std::vector<Line>(context.lines.begin(), context.lines.end()),
             std::vector<std::string>(context.inputs.begin(), context.inputs.end()),
             context.tab_name == nullptr ? std::string() : *context.tab_name,
+            std::vector<dGraph::Graph>(context.graphs.begin(), context.graphs.end()),
         };
         std::error_code ignored;
         const bool replaced = path != *context.file && std::filesystem::exists(path, ignored);
@@ -252,6 +255,7 @@ namespace {
         }
         result.loaded_lines = std::move(state.lines);
         result.loaded_inputs = std::move(state.inputs);
+        result.loaded_graphs = std::move(state.graphs);
         Add_info(result, "Loaded " + util::Path_to_text(path) + ": " + Count_text(variable_count, "variable", "variables")
                          + ", " + Count_text(function_count, "function", "functions"));
         for (const std::string& problem : problems) {
@@ -261,6 +265,39 @@ namespace {
 
     void Run_clear(const Arguments&, Command_context&, Command_result& result) {
         result.clear_console = true;
+    }
+
+    void Run_graph(const Arguments& arguments, Command_context&, Command_result& result) {
+        const std::vector<std::string> texts = lang::Split_functions(Join_words(arguments));
+        if (texts.empty()) {
+            Add_error(result, "Write the functions of x, like /graph x^2; Sin(x)");
+            return;
+        }
+        // Checked here, so a typo shows up in the console at once
+        bool all_fine = true;
+        for (const std::string& text : texts) {
+            try {
+                if (lang::Parse(text)->kind == dLanguage::Node_kind::DEFINE) {
+                    Add_error(result, text + ": define functions first, then draw them: /graph f(x)");
+                    all_fine = false;
+                }
+            } catch (const lang::Language_error& e) {
+                Add_error(result, "In " + text + ":");
+                Add_error(result, lang::Mark_in_input(text, e.Get_span(), e.what()));
+                all_fine = false;
+            }
+        }
+        if (!all_fine) {
+            return;
+        }
+        std::vector<dGraph::Function> functions;
+        std::string list;
+        for (std::size_t i = 0; i < texts.size(); i++) {
+            functions.push_back(dGraph::Function{texts[i], static_cast<int>(i % dGraph::COLOR_COUNT), true});
+            list += (i == 0 ? "" : ", ") + texts[i];
+        }
+        result.new_graph = std::move(functions);
+        Add_info(result, "Opened a graph of " + list);
     }
 
     void Run_exit(const Arguments&, Command_context&, Command_result& result) {
@@ -312,9 +349,8 @@ namespace {
         {"settings", "", "", "Show the settings of this tab (change them with Ctrl+,)", Run_settings},
         {"save", "", "[name]", "Save this tab: variables, functions, settings, lines", Run_save},
         {"load", "", "[name]", "Load a saved session into this tab; without a name: list them", Run_load},
+        {"graph", "", "f(x); g(x)", "Draw functions of x in a graph tab: /graph x^2; Sin(x)", Run_graph},
         {"exit", "quit", "", "Close the program", Run_exit},
-        // Planned, so the help can say when they come
-        {"graph", "", "f(x)", "Draw a graph (comes in a later version)", nullptr},
     }};
 }
 
@@ -433,7 +469,23 @@ namespace lang {
                                 constant.description);
         }
         text += "\n" + std::string(CONSTANTS_NOTE);
-        text += "\n" + std::string(LATER_NOTE);
         return text;
+    }
+
+    std::vector<std::string> Split_functions(std::string_view text) {
+        std::vector<std::string> parts;
+        while (true) {
+            const std::size_t end = std::min(text.find(';'), text.size());
+            const std::string_view part = text.substr(0, end);
+            const std::size_t first = part.find_first_not_of(" \t");
+            if (first != std::string_view::npos) {
+                const std::size_t last = part.find_last_not_of(" \t");
+                parts.emplace_back(part.substr(first, last - first + 1));
+            }
+            if (end == text.size()) {
+                return parts;
+            }
+            text.remove_prefix(end + 1);
+        }
     }
 }

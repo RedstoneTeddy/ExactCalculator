@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../data_classes/data_console.hpp"
+#include "../data_classes/data_graph.hpp"
 #include "../data_classes/data_settings.hpp"
 #include "session.hpp"
 
@@ -24,6 +25,7 @@ namespace lang {
         std::filesystem::path* file = nullptr;           // The session file of the tab; empty when it has none
         std::filesystem::path sessions_folder = {};      // Where "/save name" writes
         std::string* tab_name = nullptr;                 // The name the user gave the tab: saved, and set by /load
+        std::span<const dGraph::Graph> graphs = {};      // The graphs of the tab, for /save
     };
 
     struct Command_result {
@@ -33,7 +35,12 @@ namespace lang {
         // /load: these replace the console lines before the command and the older inputs
         std::optional<std::vector<dConsole::Line>> loaded_lines = {};
         std::optional<std::vector<std::string>> loaded_inputs = {};
+        std::optional<std::vector<dGraph::Graph>> loaded_graphs = {}; // /load: these replace the graphs of the tab
+        std::optional<std::vector<dGraph::Function>> new_graph = {};  // /graph: a new graph with these functions
     };
+
+    // "x^2; Sin(x)" -> {"x^2", "Sin(x)"}: split at ";", without spaces at both ends and without empty parts
+    std::vector<std::string> Split_functions(std::string_view text);
 
     // A line that starts with "/": "/func Round", "/why", ... Never throws; errors are ERROR lines.
     Command_result Run_command(std::string_view line, Command_context& context);
@@ -64,7 +71,6 @@ namespace lang {
                                                "or the tab of one console for only that console.";
     constexpr std::string_view RESULT_NOTE = "\"=\" means exact, \"\xE2\x89\x88\" means rounded (see /why). "
                                              "\"\xE2\x80\xA6\" means more digits follow.";
-    constexpr std::string_view LATER_NOTE = "Graphs come in a later version.";
     constexpr std::string_view CONSTANTS_NOTE = "Pi works in any case. E, G, C and U only as capitals, so e, g, c and u "
                                                 "stay free for variables. A variable with the same name hides a constant.";
 }

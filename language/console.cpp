@@ -79,9 +79,26 @@ namespace lang {
         this->name = std::move(trimmed);
     }
 
+    dGraph::Graph* Console::Find_graph(int id) {
+        const auto found = std::ranges::find(this->graphs, id, &dGraph::Graph::id);
+        return found == this->graphs.end() ? nullptr : &*found;
+    }
+
+    int Console::Add_graph(std::vector<dGraph::Function> functions) {
+        dGraph::Graph graph;
+        graph.id = this->next_graph_id++;
+        graph.functions = std::move(functions);
+        this->graphs.push_back(std::move(graph));
+        return this->graphs.back().id;
+    }
+
+    void Console::Remove_graph(int id) {
+        std::erase_if(this->graphs, [&](const dGraph::Graph& graph) { return graph.id == id; });
+    }
+
     bool Console::Is_empty() const {
         const Variables& variables = this->session.Get_variables();
-        return this->lines.empty() && variables.values.empty() && variables.functions.empty() && !variables.ans;
+        return this->lines.empty() && variables.values.empty() && variables.functions.empty() && !variables.ans && this->graphs.empty();
     }
 
     std::string Format_duration(double seconds) {
@@ -114,7 +131,7 @@ namespace lang {
             // Without the line of this command: a saved file should not end with "> /save"
             const std::span<const dConsole::Line> before(this->lines.data(), this->lines.size() - 1);
             Command_context context{this->session, this->settings, defaults, before, this->inputs, &this->file, this->sessions_folder,
-                                    &this->name};
+                                    &this->name, this->graphs};
             Command_result result = Run_command(line, context);
             if (result.clear_console) {
                 this->lines.clear();
@@ -124,6 +141,16 @@ namespace lang {
                 dConsole::Line command_line = std::move(this->lines.back());
                 this->lines = std::move(*result.loaded_lines);
                 this->lines.push_back(std::move(command_line));
+            }
+            if (result.loaded_graphs) {
+                this->graphs.clear();
+                for (dGraph::Graph& graph : *result.loaded_graphs) {
+                    const int id = this->Add_graph(std::move(graph.functions));
+                    this->Find_graph(id)->view = graph.view;
+                }
+            }
+            if (result.new_graph) {
+                this->Add_graph(std::move(*result.new_graph));
             }
             if (result.loaded_inputs) {
                 this->inputs = std::move(*result.loaded_inputs);

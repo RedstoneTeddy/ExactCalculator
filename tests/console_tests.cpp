@@ -80,6 +80,24 @@ namespace {
         Check_equal("G minimum", effective.precision.guard_digits, dNumber::MINIMUM_GUARD_DIGITS);
     }
 
+    void Test_font_wheel() {
+        float rest = 0.0f;
+        Check_equal("One step up", lang::Font_size_after_wheel(18, 1.0f, rest), 19);
+        Check_equal("Two steps down", lang::Font_size_after_wheel(18, -2.0f, rest), 16);
+        Check_equal("Not past the biggest", lang::Font_size_after_wheel(dSettings::MAX_FONT_SIZE, 3.0f, rest), dSettings::MAX_FONT_SIZE);
+        Check_equal("Not past the smallest", lang::Font_size_after_wheel(dSettings::MIN_FONT_SIZE, -1.0f, rest), dSettings::MIN_FONT_SIZE);
+        // A touchpad: small steps add up
+        rest = 0.0f;
+        Check_equal("A part of a step", lang::Font_size_after_wheel(18, 0.4f, rest), 18);
+        Check_equal("Still a part", lang::Font_size_after_wheel(18, 0.4f, rest), 18);
+        Check_equal("Now a whole step", lang::Font_size_after_wheel(18, 0.4f, rest), 19);
+        Check("The rest is kept", rest > 0.15f && rest < 0.25f);
+        Check_equal("The other way: the old rest does not count", lang::Font_size_after_wheel(19, -0.5f, rest), 19);
+        Check("Only the new part", rest < -0.45f && rest > -0.55f);
+        Check_equal("Then a whole step back", lang::Font_size_after_wheel(19, -0.5f, rest), 18);
+        Check("Clamped: no rest", (lang::Font_size_after_wheel(dSettings::MAX_FONT_SIZE, 1.5f, rest), rest == 0.0f));
+    }
+
     void Test_settings_json() {
         dSettings::App_settings settings;
         settings.defaults.significant_digits = 250;
@@ -303,7 +321,8 @@ namespace {
         Check_text("Why exact", Run(console, "/why"), "info: The last result is exact");
         Check_text("Unknown", Run(console, "/foo"), "error: Unknown command /foo, see /help");
         Check_text("Only /", Run(console, "/"), "error: Write a command after the /, see /help");
-        Check_text("Later", Run(console, "/graph x^2"), "error: /graph comes in a later version");
+        Check_text("Graph", Run(console, "/graph x^2"), "info: Opened a graph of x^2");
+        Check_equal("A graph", console.Get_graphs().size(), std::size_t{1});
         Check("Help", Run(console, "/help").contains("/func [name]"));
         Check("No setting commands in the help", !Run(console, "/help").contains("/digits"));
         Check("Help lines", Run(console, "/HELP").starts_with("info: Commands:\ninfo:   /help"));
@@ -399,6 +418,7 @@ std::vector<Test> Get_console_tests() {
     return {
         Make_test("Settings: session and default", Test_effective_settings),
         Make_test("Settings: settings.json", Test_settings_json),
+        Make_test("Settings: font size with Ctrl and the wheel", Test_font_wheel),
         Make_test("Console: calculations", Test_calculations),
         Make_test("Console: inputs for up and down", Test_inputs),
         Make_test("Console: copy lines", Test_copy_lines),

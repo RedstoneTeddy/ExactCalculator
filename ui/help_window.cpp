@@ -16,7 +16,7 @@
 namespace {
     constexpr ImGuiTableFlags TABLE_FLAGS = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
 
-    const std::array<std::pair<const char*, const char*>, 13> KEYS = {{
+    const std::array<std::pair<const char*, const char*>, 16> KEYS = {{
         {"Enter", "Calculate the line"},
         {"Up, Down", "Older inputs"},
         {"Escape", "Clear the input line and the selected lines, or cancel a running calculation"},
@@ -26,8 +26,11 @@ namespace {
         {"Double-click", "On an older input: use it again"},
         {"Right-click", "On a line: copy it, or the selected lines"},
         {"Right-click a tab", "Give the console a name"},
+        {"Drag a graph", "Move the visible area"},
+        {"Wheel on a graph", "Zoom at the mouse (with Shift only x, with Ctrl only y)"},
         {"Ctrl+T", "New console tab"},
         {"Ctrl+,", "Settings"},
+        {"Ctrl+wheel", "Font size (over a graph: zoom only y)"},
         {"F1", "This help"},
         {"F2", "The functions"},
     }};
@@ -247,8 +250,6 @@ namespace {
         if (!any_shown) {
             Dimmed_text("No function or constant matches the search.");
         }
-        ImGui::Spacing();
-        Dimmed_text(lang::LATER_NOTE);
     }
 
     ImGuiTabItemFlags Tab_flags(const ui::Help_state& state, ui::Help_page page) {

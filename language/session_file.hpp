@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../data_classes/data_console.hpp"
+#include "../data_classes/data_graph.hpp"
 #include "../data_classes/data_language.hpp"
 #include "../data_classes/data_settings.hpp"
 #include "evaluator.hpp"
@@ -25,6 +26,7 @@ namespace lang {
         std::vector<dConsole::Line> lines;         // What the console showed
         std::vector<std::string> inputs;           // For the up and down keys
         std::string name;                          // The name the user gave the tab, or empty
+        std::vector<dGraph::Graph> graphs = {};    // Its graph tabs: functions, colors and the visible area
     };
 
     // JSON. Values keep every digit and their exact flag; functions are saved as their text.
