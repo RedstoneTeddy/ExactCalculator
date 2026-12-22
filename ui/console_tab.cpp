@@ -1,9 +1,12 @@
 #include "console_tab.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <format>
 #include <optional>
+
+#include "imgui/imgui_internal.h" // SetKeyOwner: the open completion list takes Up, Down, Enter and Escape
 
 #include "../language/input_help.hpp"
 #include "../utilities/file_handler.hpp"
@@ -14,6 +17,12 @@
 namespace {
     const char* const LINE_MENU = "line_menu";
     constexpr float LINE_GAP = 0.3f; // Space between two console lines, in font sizes
+    constexpr std::array<const char*, 4> WELCOME = {
+        "Type a calculation and press Enter. Fractions stay exact: 1/3 * 3 = 1. Rounded results get \xE2\x89\x88 and /why says why.",
+        "Try:  Sqrt(2)   2^100   x = 5, then x^2   f(t) := t^2 + 1   [1, 2, 3] * 2   /graph Sin(x)",
+        "Tab completes names. Double-click a result to use it again. Right-click a result for all its digits.",
+        "F1: help   F2: all functions   Ctrl+,: settings (digits, notation)   Ctrl+T: new tab",
+    };
 
     // ImGui only knows char buffers. This lets the input field grow a std::string.
     int Input_callback(ImGuiInputTextCallbackData* data) {
@@ -26,6 +35,10 @@ namespace {
             tab->Move_in_inputs(data);
         } else if (data->EventFlag == ImGuiInputTextFlags_CallbackAlways) {
             tab->Remember_cursor(data);
+        } else if (data->EventFlag == ImGuiInputTextFlags_CallbackCharFilter) {
+            tab->Filter_char(data);
+        } else if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
+            tab->Complete(data);
         }
         return 0;
     }
@@ -43,7 +56,7 @@ namespace {
             ImGui::TextUnformatted("  "); // Under the line, indented like the line itself
             ImGui::SameLine(0.0f, 0.0f);
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, ui::COLOR_NOTE);
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::Colors().note);
         ImGui::TextUnformatted(note.c_str(), note.c_str() + note.size());
         ImGui::PopStyleColor();
     }
@@ -56,11 +69,11 @@ namespace {
 
     ImVec4 Color_of(dConsole::Line_kind kind) {
         switch (kind) {
-            case dConsole::Line_kind::INPUT:   return ui::COLOR_INPUT;
-            case dConsole::Line_kind::RESULT:  return ui::COLOR_RESULT;
-            case dConsole::Line_kind::ROUNDED: return ui::COLOR_ROUNDED;
-            case dConsole::Line_kind::ERROR:   return ui::COLOR_ERROR;
-            default:                           return ui::COLOR_INFO;
+            case dConsole::Line_kind::INPUT:   return ui::Colors().input;
+            case dConsole::Line_kind::RESULT:  return ui::Colors().result;
+            case dConsole::Line_kind::ROUNDED: return ui::Colors().rounded;
+            case dConsole::Line_kind::ERROR:   return ui::Colors().error;
+            default:                           return ui::Colors().info;
         }
     }
 }
@@ -144,6 +157,14 @@ namespace ui {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, ImGui::GetFontSize() * LINE_GAP));
 
         const std::vector<dConsole::Line>& lines = this->console.Get_lines();
+        if (lines.empty()) {
+            // A new console: a few hints, until the first line. Only on the screen, never saved.
+            ImGui::PushStyleColor(ImGuiCol_Text, Colors().note);
+            for (const char* hint : WELCOME) {
+                ImGui::TextUnformatted(hint);
+            }
+            ImGui::PopStyleColor();
+        }
         if (lines.size() != this->drawn_line_count) { // New, removed or loaded lines: the numbers of the selection are wrong
             this->selection_start.reset();
             this->selecting = false;
@@ -166,7 +187,7 @@ namespace ui {
             if (line.kind == dConsole::Line_kind::INPUT) {
                 Highlighted_text("> ", line.text, this->console.Get_session().Get_variables(), Color_of(line.kind));
             } else {
-                const std::string text = "  " + line.text;
+                const std::string text = "  " + line.Shown_text();
                 ImGui::PushStyleColor(ImGuiCol_Text, Color_of(line.kind));
                 ImGui::TextUnformatted(text.c_str(), text.c_str() + text.size());
                 ImGui::PopStyleColor();
@@ -187,8 +208,12 @@ namespace ui {
                 this->menu_line = i;
                 ImGui::OpenPopup(LINE_MENU);
             }
-            if (line.kind == dConsole::Line_kind::INPUT && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                this->Use_input(line.text);
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                if (line.kind == dConsole::Line_kind::INPUT) {
+                    this->Use_input(line.text);
+                } else if (!line.copy_text.empty()) {
+                    this->Insert_in_input(lang::Text_for_insert(line.copy_text)); // A result: its value at the cursor
+                }
             }
         }
         draw_list->ChannelsMerge();
@@ -201,10 +226,24 @@ namespace ui {
                 if (in_selection && ImGui::MenuItem("Copy the selected lines", "Ctrl+C")) {
                     this->Copy_selection();
                 } else if (!in_selection && ImGui::MenuItem("Copy", this->Is_selected(this->menu_line) ? "Ctrl+C" : nullptr)) {
-                    ImGui::SetClipboardText(line.text.c_str());
+                    const std::string text = lang::Lines_to_text(lines, this->menu_line, this->menu_line);
+                    ImGui::SetClipboardText(text.c_str());
                 }
                 if (line.kind == dConsole::Line_kind::INPUT && ImGui::MenuItem("Use again", "double-click")) {
                     this->Use_input(line.text);
+                }
+                if (!line.copy_text.empty()) {
+                    if (ImGui::MenuItem("Copy all digits")) {
+                        ImGui::SetClipboardText(line.copy_text.c_str());
+                    }
+                    ImGui::SetItemTooltip("The exact fraction, or all N digits, so it can be typed in again: %s",
+                                          line.copy_text.size() > 60 ? (line.copy_text.substr(0, 57) + "...").c_str() : line.copy_text.c_str());
+                    if (ImGui::MenuItem("Insert into the input line", "double-click")) {
+                        this->Insert_in_input(lang::Text_for_insert(line.copy_text));
+                    }
+                }
+                if (!line.full_text.empty() && ImGui::MenuItem(line.show_full ? "Show fewer digits" : "Show all digits")) {
+                    this->console.Set_show_full(this->menu_line, !line.show_full);
                 }
             }
             ImGui::EndPopup();
@@ -319,11 +358,16 @@ namespace ui {
         }
         const ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize
                                         | ImGuiInputTextFlags_CallbackHistory | ImGuiInputTextFlags_EscapeClearsAll
-                                        | ImGuiInputTextFlags_CallbackAlways;
+                                        | ImGuiInputTextFlags_CallbackAlways | ImGuiInputTextFlags_CallbackCharFilter
+                                        | ImGuiInputTextFlags_CallbackCompletion;
+        this->Handle_completion_keys();
         // The text field has the same font, so the "> " of older lines lines up with it
         const bool entered = Highlighted_input("##input", "Type a calculation or /help", this->input, flags, Input_callback, this,
                                                this->console.Get_session().Get_variables(), this->input_cursor);
-        if (ImGui::IsItemActive()) {
+        this->Update_completion();
+        if (ImGui::IsItemActive() && this->completion) {
+            this->Draw_completion(ImGui::GetItemRectMin());
+        } else if (ImGui::IsItemActive()) {
             this->Draw_signature_help(ImGui::GetItemRectMin(), ImGui::GetItemRectSize().x);
         } else {
             this->input_has_selection = false;
@@ -384,27 +428,198 @@ namespace ui {
             ImVec2 part_position = position;
             for (const lang::Signature_part& part : form) {
                 const ImVec2 start = part_position;
-                Add_popup_text(draw_list, part_position, part.active ? COLOR_ACTIVE : COLOR_INFO, part.text);
+                Add_popup_text(draw_list, part_position, part.active ? Colors().active : Colors().info, part.text);
                 if (part.active) { // Underlined too, for those who do not see the color well
                     draw_list->AddLine(ImVec2(start.x, start.y + font_size), ImVec2(part_position.x, start.y + font_size),
-                                       ImGui::GetColorU32(COLOR_ACTIVE));
+                                       ImGui::GetColorU32(Colors().active));
                 }
             }
             position.y += line_height;
         }
         if (!help->active_parameter.empty()) {
             position.y += style.ItemSpacing.y;
-            draw_list->AddText(font, font_size, position, ImGui::GetColorU32(COLOR_RESULT), help->active_parameter.c_str(), nullptr,
+            draw_list->AddText(font, font_size, position, ImGui::GetColorU32(Colors().result), help->active_parameter.c_str(), nullptr,
                                wrap_width);
             position.y += parameter_size.y;
         }
         position.y += style.ItemSpacing.y;
-        draw_list->AddText(font, font_size, position, ImGui::GetColorU32(COLOR_NOTE), help->description.c_str(), nullptr, wrap_width);
+        draw_list->AddText(font, font_size, position, ImGui::GetColorU32(Colors().note), help->description.c_str(), nullptr, wrap_width);
     }
 
-    void Console_tab::Remember_cursor(const ImGuiInputTextCallbackData* data) {
+    void Console_tab::Remember_cursor(ImGuiInputTextCallbackData* data) {
+        if (this->insert_ans) {
+            // "*" typed into the empty line: "ans *" (lang::Should_insert_ans)
+            this->insert_ans = false;
+            data->InsertChars(0, "ans ");
+            this->set_cursor = static_cast<std::size_t>(data->BufTextLen);
+        }
+        // Changes from outside (a double-click) go through here: while the field is active, ImGui has its own copy of
+        // the text and would not see a change of this->input
+        if (this->replace_text) {
+            data->DeleteChars(0, data->BufTextLen);
+            data->InsertChars(0, this->replace_text->text.c_str());
+            this->set_cursor = this->replace_text->cursor;
+            this->replace_text.reset();
+        }
+        if (this->insert_text) {
+            const int position = static_cast<int>(std::min(this->input_cursor, static_cast<std::size_t>(data->BufTextLen)));
+            data->InsertChars(position, this->insert_text->c_str());
+            this->set_cursor = static_cast<std::size_t>(position) + this->insert_text->size();
+            this->insert_text.reset();
+        }
+        if (this->set_cursor) {
+            // The cursor behind the new text, nothing selected
+            const int position = static_cast<int>(std::min(*this->set_cursor, static_cast<std::size_t>(data->BufTextLen)));
+            data->CursorPos = position;
+            data->SelectionStart = position;
+            data->SelectionEnd = position;
+            this->set_cursor.reset();
+        }
         this->input_cursor = static_cast<std::size_t>(std::max(data->CursorPos, 0));
         this->input_has_selection = data->HasSelection();
+    }
+
+    void Console_tab::Filter_char(const ImGuiInputTextCallbackData* data) {
+        const bool has_ans = this->console.Get_session().Get_variables().ans.has_value();
+        if (lang::Should_insert_ans(this->input, data->EventChar, has_ans)) {
+            this->insert_ans = true; // Done in the next callback, where text can be inserted
+        }
+    }
+
+    void Console_tab::Complete(ImGuiInputTextCallbackData* data) {
+        const std::string text(data->Buf, static_cast<std::size_t>(data->BufTextLen));
+        const auto cursor = static_cast<std::size_t>(data->CursorPos);
+        const std::optional<lang::Completion_result> result
+            = lang::Get_completions(text, cursor, this->console.Get_session().Get_variables());
+        if (!result) {
+            this->completion.reset();
+            return;
+        }
+        std::optional<lang::Completed> done;
+        if (this->completion || result->items.size() == 1) {
+            // The list is open (Tab takes the chosen item), or there is only one
+            done = lang::Apply_completion(text, *result, this->completion ? std::min(this->completion_index, result->items.size() - 1) : 0);
+            this->completion.reset();
+        } else {
+            // Several: as far as they all agree, then the list
+            const std::string common = lang::Common_start(*result);
+            if (common.size() > cursor - result->start) {
+                done = lang::Completed{text.substr(0, result->start) + common + text.substr(cursor), result->start + common.size()};
+            }
+            this->completion_requested = true;
+        }
+        if (done) {
+            data->DeleteChars(0, data->BufTextLen);
+            data->InsertChars(0, done->text.c_str());
+            data->CursorPos = static_cast<int>(done->cursor);
+            data->SelectionStart = data->CursorPos;
+            data->SelectionEnd = data->CursorPos;
+        }
+    }
+
+    void Console_tab::Handle_completion_keys() {
+        if (!this->completion) {
+            return;
+        }
+        // Taken away from the input field for this frame, so Escape does not clear it and Up does not go to older inputs
+        const ImGuiID owner = ImGui::GetID("completion");
+        const auto take = [&](ImGuiKey key) {
+            if (ImGui::IsKeyPressed(key, true)) {
+                ImGui::SetKeyOwner(key, owner, ImGuiInputFlags_LockThisFrame);
+                return true;
+            }
+            return false;
+        };
+        const std::size_t count = this->completion->items.size();
+        if (take(ImGuiKey_Escape)) {
+            this->completion.reset();
+        } else if (take(ImGuiKey_Enter) || take(ImGuiKey_KeypadEnter)) {
+            const lang::Completed done = lang::Apply_completion(this->input, *this->completion, this->completion_index);
+            this->replace_text = Replacement{done.text, done.cursor};
+            this->completion.reset();
+        } else if (take(ImGuiKey_UpArrow)) {
+            this->completion_index = (this->completion_index + count - 1) % count;
+        } else if (take(ImGuiKey_DownArrow)) {
+            this->completion_index = (this->completion_index + 1) % count;
+        }
+    }
+
+    void Console_tab::Update_completion() {
+        if (!ImGui::IsItemActive()) {
+            this->completion.reset();
+            this->completion_requested = false;
+            return;
+        }
+        if (!this->completion && !this->completion_requested) {
+            return;
+        }
+        // The list follows typing: fewer items, or closed when nothing fits any more
+        const std::optional<lang::Completion_result> result
+            = lang::Get_completions(this->input, this->input_cursor, this->console.Get_session().Get_variables());
+        if (!result) {
+            this->completion.reset();
+        } else {
+            if (this->completion_requested || !this->completion) {
+                this->completion_index = 0;
+            }
+            this->completion = *result;
+            this->completion_index = std::min(this->completion_index, result->items.size() - 1);
+        }
+        this->completion_requested = false;
+    }
+
+    void Console_tab::Draw_completion(ImVec2 input_min) const {
+        constexpr std::size_t MAX_SHOWN = 8;
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const std::vector<lang::Completion>& items = this->completion->items;
+        // At most 8 rows, moved so the chosen one is always visible
+        const std::size_t shown = std::min(items.size(), MAX_SHOWN);
+        const std::size_t first = std::min(this->completion_index >= shown ? this->completion_index - shown + 1 : 0, items.size() - shown);
+        float name_width = 0.0f;
+        float detail_width = 0.0f;
+        for (std::size_t i = first; i < first + shown; i++) {
+            name_width = std::max(name_width, ImGui::CalcTextSize(items[i].text.c_str()).x);
+            detail_width = std::max(detail_width, ImGui::CalcTextSize(items[i].detail.c_str()).x);
+        }
+        const float gap = ImGui::GetFontSize() * 2.0f;
+        const float max_detail = ImGui::GetFontSize() * 30.0f;
+        detail_width = std::min(detail_width, max_detail);
+        const float line_height = ImGui::GetTextLineHeightWithSpacing();
+        const float hint_height = line_height;
+        const ImVec2 size(name_width + gap + detail_width + 2.0f * style.WindowPadding.x,
+                          line_height * static_cast<float>(shown) + hint_height + 2.0f * style.WindowPadding.y);
+        const ImVec2 box_max(input_min.x + size.x, input_min.y - style.ItemSpacing.y);
+        const ImVec2 box_min(input_min.x, box_max.y - size.y);
+        ImDrawList* draw_list = ImGui::GetForegroundDrawList(ImGui::GetWindowViewport());
+        draw_list->AddRectFilled(box_min, box_max, ImGui::GetColorU32(ImGuiCol_PopupBg), style.PopupRounding);
+        draw_list->AddRect(box_min, box_max, ImGui::GetColorU32(ImGuiCol_Border), style.PopupRounding);
+
+        ImVec2 position(box_min.x + style.WindowPadding.x, box_min.y + style.WindowPadding.y);
+        for (std::size_t i = first; i < first + shown; i++) {
+            if (i == this->completion_index) {
+                draw_list->AddRectFilled(ImVec2(box_min.x + 2.0f, position.y - style.ItemSpacing.y * 0.5f),
+                                         ImVec2(box_max.x - 2.0f, position.y + line_height - style.ItemSpacing.y * 0.5f),
+                                         ImGui::GetColorU32(ImGuiCol_Header), style.FrameRounding);
+            }
+            const lang::Completion& item = items[i];
+            const ImVec4 color = item.kind == lang::Completion_kind::BUILTIN || item.kind == lang::Completion_kind::CONSTANT ? Colors().builtin
+                               : item.kind == lang::Completion_kind::COMMAND ? Colors().command : Colors().input;
+            draw_list->AddText(position, ImGui::GetColorU32(color), item.text.c_str());
+            const ImVec2 detail_position(position.x + name_width + gap, position.y);
+            draw_list->PushClipRect(detail_position, ImVec2(detail_position.x + detail_width, detail_position.y + line_height), true);
+            draw_list->AddText(detail_position, ImGui::GetColorU32(Colors().note), item.detail.c_str());
+            draw_list->PopClipRect();
+            position.y += line_height;
+        }
+        const std::string hint = items.size() > shown ? std::format("{} of {}: Up/Down, Tab or Enter to use, Esc to close", this->completion_index + 1, items.size())
+                                                      : std::string("Up/Down, Tab or Enter to use, Esc to close");
+        draw_list->AddText(position, ImGui::GetColorU32(Colors().note), hint.c_str());
+    }
+
+    void Console_tab::Insert_in_input(const std::string& text) {
+        this->insert_text = this->insert_text.value_or("") + text; // Done in the callback of the field (Remember_cursor)
+        this->input_position = this->console.Get_inputs().size();
+        this->focus_input = true;
     }
 
     std::string* Console_tab::Resize_target() {
@@ -412,6 +627,9 @@ namespace ui {
     }
 
     void Console_tab::Move_in_inputs(ImGuiInputTextCallbackData* data) {
+        if (this->completion) {
+            return; // Up and Down choose in the list of completions (Handle_completion_keys)
+        }
         const std::vector<std::string>& inputs = this->console.Get_inputs();
         this->input_position = std::min(this->input_position, inputs.size());
         const std::size_t before = this->input_position;
@@ -432,7 +650,8 @@ namespace ui {
     }
 
     void Console_tab::Use_input(const std::string& text) {
-        this->input = text;
+        this->replace_text = Replacement{text, text.size()}; // Done in the callback of the field (Remember_cursor)
+        this->insert_text.reset();
         this->input_position = this->console.Get_inputs().size();
         this->focus_input = true;
     }

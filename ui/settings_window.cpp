@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <format>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "imgui/imgui.h"
 
@@ -48,6 +51,33 @@ namespace {
         Help_marker("Auto: scientific from 10^a and below 10^-b, otherwise plain");
     }
 
+    // "Fast (16)  Normal (100)  Precise (1000)": buttons that set N. The one that matches N is highlighted.
+    // Returns the chosen N, if a button was clicked.
+    std::optional<std::int32_t> Precision_presets(std::int32_t current, bool enabled = true) {
+        std::optional<std::int32_t> chosen;
+        ImGui::BeginDisabled(!enabled);
+        for (std::size_t i = 0; i < lang::PRECISION_PRESETS.size(); i++) {
+            const lang::Precision_preset& preset = lang::PRECISION_PRESETS[i];
+            if (i > 0) {
+                ImGui::SameLine();
+            }
+            const bool active = preset.significant_digits == current;
+            if (active) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            }
+            const std::string label = std::format("{} ({})", preset.name, preset.significant_digits);
+            if (ImGui::Button(label.c_str())) {
+                chosen = preset.significant_digits;
+            }
+            if (active) {
+                ImGui::PopStyleColor();
+            }
+            ImGui::SetItemTooltip("%s", preset.description);
+        }
+        ImGui::EndDisabled();
+        return chosen;
+    }
+
     const char* const N_HELP = "N: the digits you can trust";
     const char* const G_HELP = "G: extra hidden digits, so rounding errors do not reach the N digits. At least 5.";
     const char* const D_HELP = "D: how many digits a result shows. Rounded results never show more than N.";
@@ -55,10 +85,17 @@ namespace {
     const char* const B_HELP = "b: in Auto notation, numbers below 10^-b are shown in scientific notation";
     const char* const FRACTION_HELP = "Shows a short fraction behind a number that was cut: 0.3333333333... (1/3)";
     const char* const TIME_HELP = "Shows behind every result how long the calculation took";
+    const char* const GROUP_HELP = "Long numbers in groups, so they are easier to read: 1 234 567 and 3.14159 26535 89793. Copying leaves the spaces out.";
+
+    const char* const RESTORE_HELP = "On: at the end, every console is kept as it is (also unsaved work), and the next start "
+                                     "opens them again. Off: closing the window asks about unsaved work.";
 
     void Draw_defaults(dSettings::App_settings& settings) {
         dSettings::Calculation_settings& defaults = settings.defaults;
         ImGui::SeparatorText("Calculation");
+        if (const std::optional<std::int32_t> chosen = Precision_presets(defaults.significant_digits)) {
+            defaults.significant_digits = *chosen;
+        }
         Input_integer("N, significant digits", defaults.significant_digits, lang::SIGNIFICANT_DIGITS_RANGE, N_HELP);
         Input_integer("G, guard digits in %", defaults.guard_percent, lang::GUARD_PERCENT_RANGE, G_HELP);
         const dNumber::Precision precision = dNumber::Make_precision(defaults.significant_digits, defaults.guard_percent);
@@ -71,15 +108,23 @@ namespace {
         Input_integer("b, scientific below 10^-b", defaults.output.scientific_below, lang::SCIENTIFIC_LIMIT_RANGE, B_HELP);
         ImGui::Checkbox("Fraction behind the number", &defaults.output.show_fraction);
         Help_marker(FRACTION_HELP);
+        ImGui::Checkbox("Digits in groups", &defaults.output.group_digits);
+        Help_marker(GROUP_HELP);
         ImGui::Checkbox("Time behind the result", &defaults.show_time);
         Help_marker(TIME_HELP);
 
         ImGui::SeparatorText("Window");
         Input_integer("Font size", settings.font_size, lang::FONT_SIZE_RANGE, "In pixels, before the scale");
         Input_integer("Scale in %", settings.ui_scale, lang::UI_SCALE_RANGE, "On top of the scale of the operating system");
+        ImGui::Checkbox("Light theme", &settings.light_theme);
+        Help_marker("Dark text on a light background. Also for the graphs and their PNG files.");
+        ImGui::Checkbox("Open the last tabs at the start", &settings.restore_tabs);
+        Help_marker(RESTORE_HELP);
         ImGui::Spacing();
         if (ImGui::Button("Reset all to the defaults")) {
+            std::vector<std::string> recent = std::move(settings.recent_sessions); // A list, not a setting
             settings = dSettings::App_settings{};
+            settings.recent_sessions = std::move(recent);
         }
     }
 
@@ -114,6 +159,10 @@ namespace {
     void Draw_session(const dSettings::Calculation_settings& defaults, dSettings::Session_settings& session) {
         ImGui::TextWrapped("Tick a box to give this tab its own value. The others follow the Default tab.");
         ImGui::SeparatorText("Calculation");
+        // A preset gives this tab its own N
+        if (const std::optional<std::int32_t> chosen = Precision_presets(session.significant_digits.value_or(defaults.significant_digits))) {
+            session.significant_digits = *chosen;
+        }
         Optional_integer("N, significant digits", session.significant_digits, defaults.significant_digits,
                          lang::SIGNIFICANT_DIGITS_RANGE, N_HELP);
         Optional_integer("G, guard digits in %", session.guard_percent, defaults.guard_percent, lang::GUARD_PERCENT_RANGE, G_HELP);
@@ -131,6 +180,10 @@ namespace {
         Optional_setting<bool>("Fraction", session.show_fraction, defaults.output.show_fraction, [](bool& value) {
             ImGui::Checkbox("Fraction behind the number", &value);
             Help_marker(FRACTION_HELP);
+        });
+        Optional_setting<bool>("Groups", session.group_digits, defaults.output.group_digits, [](bool& value) {
+            ImGui::Checkbox("Digits in groups", &value);
+            Help_marker(GROUP_HELP);
         });
         Optional_setting<bool>("Time", session.show_time, defaults.show_time, [](bool& value) {
             ImGui::Checkbox("Time behind the result", &value);

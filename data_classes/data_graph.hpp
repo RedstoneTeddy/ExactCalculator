@@ -29,5 +29,6 @@ namespace dGraph {
         int id = 0; // Given by the console, unique in it. Not saved.
         std::vector<Function> functions;
         View view;
+        bool legend = true; // The functions and their colors in a corner of the graph (also in the PNG)
     };
 }

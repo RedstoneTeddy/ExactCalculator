@@ -76,6 +76,8 @@ namespace engine {
             throw std::runtime_error("Failed to initialize GLAD");
         }
         this->Set_vsync(true);
+        glfwSetWindowUserPointer(this->window, this);
+        glfwSetDropCallback(this->window, Drop_callback);
         util::Log_info("engine/window.cpp", "OpenGL " + Get_opengl_text(GL_VERSION) + " on " + Get_opengl_text(GL_RENDERER));
     }
 
@@ -100,6 +102,17 @@ namespace engine {
         const auto now = std::chrono::steady_clock::now();
         if (this->next_frame < now) { // After a slow frame, do not hurry to catch up
             this->next_frame = now;
+        }
+    }
+
+    void Window::Drop_callback(GLFWwindow* glfw_window, int count, const char** paths) {
+        // Called by GLFW (C code), so it must not throw: a failed push_back only loses the dropped file
+        try {
+            auto* self = static_cast<Window*>(glfwGetWindowUserPointer(glfw_window));
+            for (int i = 0; self != nullptr && i < count; i++) {
+                self->dropped_files.emplace_back(paths[i]);
+            }
+        } catch (...) {
         }
     }
 

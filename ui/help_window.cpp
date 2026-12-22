@@ -16,27 +16,32 @@
 namespace {
     constexpr ImGuiTableFlags TABLE_FLAGS = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
 
-    const std::array<std::pair<const char*, const char*>, 16> KEYS = {{
+    const std::array<std::pair<const char*, const char*>, 21> KEYS = {{
         {"Enter", "Calculate the line"},
+        {"Tab", "Complete a name or command (a list when several fit: Up, Down, Enter)"},
+        {"* + ^ % first", "Typed into an empty line, they start with ans: * 2 is ans * 2"},
         {"Up, Down", "Older inputs"},
         {"Escape", "Clear the input line and the selected lines, or cancel a running calculation"},
         {"Click, drag", "Select older lines (Shift+click: up to this line)"},
         {"Ctrl+C", "Copy the selected lines, or the selected text of the input line"},
         {"Ctrl+V", "Paste into the input line"},
-        {"Double-click", "On an older input: use it again"},
-        {"Right-click", "On a line: copy it, or the selected lines"},
+        {"Double-click", "On an older input: use it again. On a result: put it into the input line."},
+        {"Right-click", "On a line: copy it, or the selected lines. On a result: all its digits."},
         {"Right-click a tab", "Give the console a name"},
         {"Drag a graph", "Move the visible area"},
         {"Wheel on a graph", "Zoom at the mouse (with Shift only x, with Ctrl only y)"},
+        {"Mouse on a graph", "The y of every curve. On a mark: the exact zero or crossing."},
+        {"Drop a file", "Load a session file into a tab"},
         {"Ctrl+T", "New console tab"},
         {"Ctrl+,", "Settings"},
         {"Ctrl+wheel", "Font size (over a graph: zoom only y)"},
         {"F1", "This help"},
         {"F2", "The functions"},
+        {"F3", "The variables of the console"},
     }};
 
     void Dimmed_text(std::string_view text) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ui::COLOR_NOTE);
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::Colors().note);
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextUnformatted(text.data(), text.data() + text.size());
         ImGui::PopTextWrapPos();
@@ -130,7 +135,7 @@ namespace {
             for (const fn::Parameter_help& parameter : parameters) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
-                ImGui::PushStyleColor(ImGuiCol_Text, ui::COLOR_NOTE);
+                ImGui::PushStyleColor(ImGuiCol_Text, ui::Colors().note);
                 ImGui::TextUnformatted(parameter.name.data(), parameter.name.data() + parameter.name.size());
                 ImGui::TableSetColumnIndex(1);
                 ImGui::TextUnformatted(parameter.description.data(), parameter.description.data() + parameter.description.size());

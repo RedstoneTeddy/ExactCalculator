@@ -8,6 +8,8 @@
 namespace {
     using dNumber::Notation;
 
+    bool Is_digit(char c) { return c >= '0' && c <= '9'; }
+
     // The shown digits: "12345" with top 2 means 123.45
     struct Shown_digits {
         std::string digits;     // Without sign. Ends with 0 only when digits were cut off.
@@ -109,7 +111,81 @@ namespace num {
                 text += " (" + To_text(fraction) + ")";
             }
         }
-        return text;
+        return output.group_digits ? Group_digits(text) : text;
+    }
+
+    std::string Group_digits(std::string_view text) {
+        std::string grouped;
+        grouped.reserve(text.size() + text.size() / 2);
+        std::size_t i = 0;
+        while (i < text.size()) {
+            if (!Is_digit(text[i])) {
+                grouped += text[i];
+                i++;
+                continue;
+            }
+            std::size_t end = i;
+            while (end < text.size() && Is_digit(text[end])) {
+                end++;
+            }
+            const std::string_view digits = text.substr(i, end - i);
+            const char before = i > 0 ? text[i - 1] : ' ';
+            const char before_that = i > 1 ? text[i - 2] : ' ';
+            const bool exponent = before == 'e' || ((before == '+' || before == '-') && before_that == 'e');
+            if (exponent) {
+                grouped += digits;
+            } else if (before == '.') {
+                for (std::size_t k = 0; k < digits.size(); k++) { // After the point: in fives from the left
+                    if (k > 0 && k % 5 == 0) {
+                        grouped += GROUP_SPACE;
+                    }
+                    grouped += digits[k];
+                }
+            } else {
+                for (std::size_t k = 0; k < digits.size(); k++) { // The whole part: in threes from the right
+                    if (digits.size() > 4 && k > 0 && (digits.size() - k) % 3 == 0) {
+                        grouped += GROUP_SPACE;
+                    }
+                    grouped += digits[k];
+                }
+            }
+            i = end;
+        }
+        return grouped;
+    }
+
+    std::string Remove_digit_groups(std::string_view text) {
+        std::string plain;
+        plain.reserve(text.size());
+        std::size_t i = 0;
+        while (i < text.size()) {
+            if (text.substr(i, GROUP_SPACE.size()) == GROUP_SPACE) {
+                i += GROUP_SPACE.size();
+                continue;
+            }
+            plain += text[i];
+            i++;
+        }
+        return plain;
+    }
+
+    std::string To_input_text(const Number& number, const dNumber::Precision& precision) {
+        if (number.Is_zero()) {
+            return "0";
+        }
+        if (number.Is_exact() && number.Is_fraction()) {
+            return To_text(number.Get_fraction());
+        }
+        // An exact decimal has every digit it shows; a rounded one N
+        const std::int64_t count = number.Is_exact()
+            ? std::max<std::int64_t>(1, static_cast<std::int64_t>(number.Get_decimal().mantissa.Digit_count()))
+            : precision.significant_digits;
+        Shown_digits shown = Get_shown_digits(number, count);
+        dNumber::Output_settings plain;
+        plain.notation = Notation::PLAIN; // Scientific only where plain text would need made-up or very many zeros
+        const bool scientific = Use_scientific(shown, plain, count);
+        shown.cut = false; // No "…": the text is a value to type in, with every digit that is known
+        return (number.Sign() < 0 ? "-" : "") + (scientific ? Scientific_text(shown) : Plain_text(shown));
     }
 
     std::string To_text(const Fraction& value) {

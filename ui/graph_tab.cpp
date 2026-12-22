@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <format>
 
 #include "../graph/curves.hpp"
+#include "../graph/markers.hpp"
 #include "../graph/graph_view.hpp"
 #include "../utilities/file_handler.hpp"
 #include "../utilities/png_file.hpp"
@@ -40,7 +42,7 @@ namespace {
     }
 
     ImVec4 Curve_color(int color) {
-        return ui::CURVE_COLORS[static_cast<std::size_t>(std::clamp(color, 0, dGraph::COLOR_COUNT - 1))];
+        return ui::Colors().curves[static_cast<std::size_t>(std::clamp(color, 0, dGraph::COLOR_COUNT - 1))];
     }
 
     void Draw_grid(ImDrawList* draw_list, const dGraph::View& view, const graph::Screen_area& area) {
@@ -54,9 +56,9 @@ namespace {
         const std::vector<double> lines_x = graph::Grid_lines(left, right, step_x);
         const std::vector<double> lines_y = graph::Grid_lines(bottom, top, step_y);
 
-        const ImU32 grid = ImGui::GetColorU32(ui::COLOR_GRID);
-        const ImU32 axis = ImGui::GetColorU32(ui::COLOR_AXIS);
-        const ImU32 label = ImGui::GetColorU32(ui::COLOR_AXIS_LABEL);
+        const ImU32 grid = ImGui::GetColorU32(ui::Colors().grid);
+        const ImU32 axis = ImGui::GetColorU32(ui::Colors().axis);
+        const ImU32 label = ImGui::GetColorU32(ui::Colors().axis_label);
         const float area_left = static_cast<float>(area.left);
         const float area_top = static_cast<float>(area.top);
         const float area_right = static_cast<float>(area.left + area.width);
@@ -106,14 +108,62 @@ namespace {
         }
     }
 
-    // Text with a dark box behind it, so it can be read over the curves
+    struct Box_line {
+        std::string text;
+        ImVec4 color = ui::Colors().box_text;
+        bool swatch = false; // A short line in the color before the text (the legend)
+    };
+
+    // Lines of text with a dark box behind them, so they can be read over the curves. "corner" is the top left
+    // corner of the text, or its top right corner when "right" is true.
+    void Draw_box_lines(ImDrawList* draw_list, ImVec2 corner, const std::vector<Box_line>& lines, bool right = false) {
+        if (lines.empty()) {
+            return;
+        }
+        const float font = ImGui::GetFontSize();
+        const float swatch_width = font * 1.2f;
+        float width = 0.0f;
+        for (const Box_line& line : lines) {
+            width = std::max(width, ImGui::CalcTextSize(line.text.c_str()).x + (line.swatch ? swatch_width + font * 0.4f : 0.0f));
+        }
+        const float line_height = ImGui::GetTextLineHeightWithSpacing();
+        const float height = line_height * static_cast<float>(lines.size()) - (line_height - font);
+        const ImVec2 position(right ? corner.x - width : corner.x, corner.y);
+        const float pad = font * 0.3f;
+        draw_list->AddRectFilled(ImVec2(position.x - pad, position.y - pad), ImVec2(position.x + width + pad, position.y + height + pad),
+                                 ImGui::GetColorU32(ui::Colors().box_background), 4.0f);
+        float y = position.y;
+        for (const Box_line& line : lines) {
+            float x = position.x;
+            if (line.swatch) {
+                const float middle = std::round(y + font / 2.0f);
+                draw_list->AddLine(ImVec2(x, middle), ImVec2(x + swatch_width, middle), ImGui::GetColorU32(line.color),
+                                   std::max(2.0f, font / 7.0f));
+                x += swatch_width + font * 0.4f;
+            }
+            draw_list->AddText(ImVec2(x, y), ImGui::GetColorU32(line.swatch ? ui::Colors().box_text : line.color), line.text.c_str());
+            y += line_height;
+        }
+    }
+
     void Draw_box_text(ImDrawList* draw_list, ImVec2 position, const std::string& text) {
-        const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-        const float pad = ImGui::GetFontSize() * 0.3f;
-        draw_list->AddRectFilled(ImVec2(position.x - pad, position.y - pad),
-                                 ImVec2(position.x + size.x + pad, position.y + size.y + pad),
-                                 ImGui::GetColorU32(ImVec4(0.0f, 0.0f, 0.0f, 0.6f)), 4.0f);
-        draw_list->AddText(position, ImGui::GetColorU32(ui::COLOR_INPUT), text.c_str());
+        Draw_box_lines(draw_list, position, {Box_line{text}});
+    }
+
+    // The text of a function for the legend and the trace: without spaces at the ends, cut after about 30 letters.
+    // "item": the item of a list, shown as "[1]" when the function gives more than one curve.
+    std::string Function_label(const std::string& text, std::optional<std::size_t> item = std::nullopt) {
+        const std::size_t start = text.find_first_not_of(" \t");
+        std::string label = start == std::string::npos ? "" : text.substr(start, text.find_last_not_of(" \t") + 1 - start);
+        constexpr std::size_t MAX_LENGTH = 30;
+        if (label.size() > MAX_LENGTH) {
+            std::size_t end = MAX_LENGTH - 3;
+            while (end > 0 && (static_cast<unsigned char>(label[end]) & 0xC0) == 0x80) {
+                end--; // Not inside a character that has several bytes
+            }
+            label = label.substr(0, end) + "...";
+        }
+        return item ? label + " [" + std::to_string(*item) + "]" : label;
     }
 }
 
@@ -196,15 +246,17 @@ namespace ui {
         if (ImGui::Button("Export PNG ...")) {
             this->open_export_dialog = true;
         }
+        ImGui::Checkbox("Legend", &graph.legend);
+        ImGui::SetItemTooltip("The functions and their colors at the top right of the graph, also in the PNG");
         if (this->export_step != Export_step::NONE) {
             ImGui::TextDisabled("Saving the picture when the curves are done ...");
         } else if (!this->export_message.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, this->export_failed ? COLOR_ERROR : COLOR_INFO);
+            ImGui::PushStyleColor(ImGuiCol_Text, this->export_failed ? Colors().error : Colors().info);
             ImGui::TextWrapped("%s", this->export_message.c_str());
             ImGui::PopStyleColor();
         }
         ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Text, COLOR_NOTE);
+        ImGui::PushStyleColor(ImGuiCol_Text, Colors().note);
         ImGui::TextWrapped("Drag to move, mouse wheel to zoom (with Shift only x, with Ctrl only y). "
                            "Variables and functions of the console can be used; x is the variable of the graph.");
         ImGui::PopStyleColor();
@@ -255,7 +307,7 @@ namespace ui {
 
         const std::vector<std::string>& errors = this->plotter.Get_errors();
         if (index < errors.size() && !errors[index].empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, COLOR_ERROR);
+            ImGui::PushStyleColor(ImGuiCol_Text, Colors().error);
             ImGui::TextUnformatted(errors[index].c_str());
             ImGui::PopStyleColor();
         }
@@ -329,7 +381,7 @@ namespace ui {
 
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
         draw_list->PushClipRect(min, max, true);
-        draw_list->AddRectFilled(min, max, ImGui::GetColorU32(COLOR_GRAPH_BACKGROUND));
+        draw_list->AddRectFilled(min, max, ImGui::GetColorU32(Colors().graph_background));
         Draw_grid(draw_list, graph.view, area);
 
         const float thickness = std::max(1.0f, ImGui::GetFontSize() / 9.0f);
@@ -348,14 +400,22 @@ namespace ui {
             }
         }
 
+        const bool hovered = ImGui::IsItemHovered();
+        const bool dragged = ImGui::IsItemActive(); // Read before the tooltip of a marker, which is another window
+        this->Draw_markers(graph, range, area, draw_list, hovered && !clean);
+        const float pad = ImGui::GetFontSize() * 0.6f;
+        if (graph.legend) {
+            std::vector<Box_line> legend;
+            for (const dGraph::Function& function : graph.functions) {
+                if (function.visible && function.text.find_first_not_of(" \t") != std::string::npos) {
+                    legend.push_back(Box_line{Function_label(function.text), Curve_color(function.color), true});
+                }
+            }
+            Draw_box_lines(draw_list, ImVec2(max.x - pad, min.y + pad), legend, true);
+        }
         if (!clean) {
-            const float pad = ImGui::GetFontSize() * 0.6f;
-            if (ImGui::IsItemHovered()) {
-                const double x = graph::To_plane_x(graph.view, area, io.MousePos.x);
-                const double y = graph::To_plane_y(graph.view, area, io.MousePos.y);
-                const std::string text = "x = " + graph::Axis_label(x, graph.view.scale_x) + "   y = "
-                                       + graph::Axis_label(y, graph.view.scale_y);
-                Draw_box_text(draw_list, ImVec2(min.x + pad, min.y + pad), text);
+            if (hovered && !dragged) {
+                this->Draw_trace(graph, range, area, draw_list);
             }
             if (this->plotter.Is_busy()) {
                 const std::string text = std::format("Calculating ... {:.0f} %", this->plotter.Get_progress() * 100.0);
@@ -364,6 +424,93 @@ namespace ui {
         }
         draw_list->PopClipRect();
         ImGui::EndChild();
+    }
+
+    void Graph_tab::Draw_markers(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
+                                 ImDrawList* draw_list, bool hovered) {
+        const std::vector<graph::Marker> markers = graph::Find_markers(this->plotter, graph.functions, range, graph.view, area);
+        const float radius = std::max(3.0f, ImGui::GetFontSize() * 0.22f);
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const graph::Marker* under_mouse = nullptr;
+        float best_distance = radius * 2.0f;
+        for (const graph::Marker& marker : markers) {
+            const ImVec2 center(static_cast<float>(marker.point.x), static_cast<float>(marker.point.y));
+            // A zero in the color of its curve, a crossing in gray: both hollow, so the curve stays visible
+            const ImVec4 color = marker.other ? Colors().axis_label : Curve_color(graph.functions[marker.function].color);
+            draw_list->AddCircleFilled(center, radius, ImGui::GetColorU32(Colors().graph_background));
+            draw_list->AddCircle(center, radius, ImGui::GetColorU32(color), 0, std::max(1.5f, radius / 2.5f));
+            const float distance = std::hypot(mouse.x - center.x, mouse.y - center.y);
+            if (hovered && distance <= best_distance) {
+                best_distance = distance;
+                under_mouse = &marker;
+            }
+        }
+        if (under_mouse == nullptr) {
+            return;
+        }
+        const graph::Marker& marker = *under_mouse;
+        const ImVec2 center(static_cast<float>(marker.point.x), static_cast<float>(marker.point.y));
+        draw_list->AddCircle(center, radius * 1.8f, ImGui::GetColorU32(Colors().input), 0, 1.5f);
+
+        // The exact place: calculated once, when the mouse first comes to it
+        if (this->marker_values_version != this->plotter.Get_version()) {
+            this->marker_values.clear();
+            this->marker_values_version = this->plotter.Get_version();
+        }
+        const Marker_key key{marker.function, marker.item, marker.other.value_or(SIZE_MAX), marker.other_item, marker.index,
+                             marker.on_point, range.level};
+        auto found = this->marker_values.find(key);
+        if (found == this->marker_values.end()) {
+            found = this->marker_values.emplace(key, graph::Get_marker_value(this->plotter, marker, range.level)).first;
+        }
+        const auto label = [&](std::size_t function, std::size_t item) {
+            const bool list = std::ranges::any_of(graph::Get_trace(this->plotter, graph.functions, range,
+                                                                   graph::To_plane_x(graph.view, area, marker.point.x)),
+                                                  [&](const graph::Trace_point& point) { return point.function == function && point.item > 0; });
+            return Function_label(graph.functions[function].text, list ? std::optional<std::size_t>(item) : std::nullopt);
+        };
+        ImGui::BeginTooltip();
+        if (marker.other) {
+            ImGui::Text("%s and %s cross", label(marker.function, marker.item).c_str(), label(*marker.other, marker.other_item).c_str());
+        } else {
+            ImGui::Text("Zero of %s", label(marker.function, marker.item).c_str());
+        }
+        if (found->second) {
+            ImGui::TextUnformatted(found->second->x.c_str());
+            ImGui::TextUnformatted(found->second->y.c_str());
+        } else {
+            ImGui::TextDisabled("Could not be found more exactly");
+        }
+        ImGui::EndTooltip();
+    }
+
+    void Graph_tab::Draw_trace(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
+                               ImDrawList* draw_list) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const double x = graph::To_plane_x(graph.view, area, mouse.x);
+        const double y = graph::To_plane_y(graph.view, area, mouse.y);
+        const float top = static_cast<float>(area.top);
+        const float bottom = static_cast<float>(area.top + area.height);
+        draw_list->AddLine(ImVec2(mouse.x, top), ImVec2(mouse.x, bottom), ImGui::GetColorU32(Colors().grid), 1.0f);
+
+        std::vector<Box_line> lines{Box_line{"x = " + graph::Axis_label(x, graph.view.scale_x) + "   y = "
+                                             + graph::Axis_label(y, graph.view.scale_y)}};
+        const std::vector<graph::Trace_point> points = graph::Get_trace(this->plotter, graph.functions, range, x);
+        const float radius = std::max(3.0f, ImGui::GetFontSize() * 0.2f);
+        for (const graph::Trace_point& point : points) {
+            const bool list = std::ranges::any_of(points, [&](const graph::Trace_point& other) {
+                return other.function == point.function && other.item > 0;
+            });
+            const ImVec4 color = Curve_color(graph.functions[point.function].color);
+            const float screen_y = static_cast<float>(graph::To_screen_y(graph.view, area, point.y));
+            if (screen_y >= top && screen_y <= bottom) {
+                draw_list->AddCircleFilled(ImVec2(mouse.x, screen_y), radius, ImGui::GetColorU32(color));
+            }
+            lines.push_back(Box_line{Function_label(graph.functions[point.function].text, list ? std::optional<std::size_t>(point.item) : std::nullopt)
+                                     + " = " + graph::Axis_label(point.y, graph.view.scale_y), color});
+        }
+        const float pad = ImGui::GetFontSize() * 0.6f;
+        Draw_box_lines(draw_list, ImVec2(static_cast<float>(area.left) + pad, top + pad), lines);
     }
 
     void Graph_tab::Save_picture(const engine::Window& window) {

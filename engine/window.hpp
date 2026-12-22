@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glad/glad.h>
@@ -37,6 +38,9 @@ namespace engine {
 
         GLFWwindow* Get_window() const { return this->window; }
 
+        // The files dropped onto the window since the last call (UTF-8 paths), oldest first
+        std::vector<std::string> Take_dropped_files() { return std::exchange(this->dropped_files, {}); }
+
         // The colors of the frame drawn so far (call it before Show_frame), as RGB bytes, row by row from the top.
         // In pixels of the framebuffer, from its top left corner. The part outside the framebuffer is cut off, so
         // width and height may get smaller; both are 0 when nothing is left.
@@ -48,5 +52,8 @@ namespace engine {
         int max_fps = 0;
         std::chrono::steady_clock::time_point next_frame;
         std::string title;
+        std::vector<std::string> dropped_files;
+
+        static void Drop_callback(GLFWwindow* window, int count, const char** paths);
     };
 }

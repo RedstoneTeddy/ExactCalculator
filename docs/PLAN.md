@@ -686,8 +686,47 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
   A built-in name is colored only if the user has no variable or function with that name (`E = 5` makes `E` plain).
   ImGui's input field can not color text, so it draws its text invisible, and the colored text is drawn at the same
   place, moved by the field's own sideways scroll (`ImGuiInputTextState::Scroll`). Older inputs are wrapped with
-  ImGui's own word wrap, so they look like before. Colors are in `ui/colors.hpp`, so they can be changed later (and
-  a light theme is possible).
+  ImGui's own word wrap, so they look like before.
+- **Themes:** dark (the default) and light, a setting. All colors are in `ui/colors.hpp` as two `ui::Palette`s with
+  the same roles; `ui::Colors()` gives the one in use. It is kept in the ImGui context (`io.UserData`) next to the
+  ImGui style it belongs to, so there is no global variable. The light one also changes the graphs and their PNGs.
+- **Help while typing:**
+  - *Tab completes* names (`lang::Get_completions`): the user's variables and functions, `ans`, built-in functions,
+    constants, and `/commands` at the start of a line. One match is put in at once (a function with its `(`), several
+    first complete as far as they agree, then a list opens above the input line (Up, Down, Enter, Escape) with a few
+    words for each (the value of a variable, the definition of a function, the description of a built-in).
+  - *An operator first:* typing `*`, `+`, `^` or `%` into an empty line starts it with `ans ` (not `-`, which starts a
+    negative number, and not `/`, which starts a command).
+  - *A short welcome* (4 dimmed lines with examples and keys) in a console that has no lines yet.
+- **Results:**
+  - A double-click on a result puts it into the input line at the cursor, exactly (`1/3`, all digits of a rounded
+    value), in brackets where it could join with the text around it (`lang::Text_for_insert`).
+  - The right-click menu of a result has "Copy all digits" (the exact fraction, or all N digits), "Insert into the
+    input line" and "Show all digits" / "Show fewer digits" (the line then shows up to max(D, N) digits).
+  - *Digit groups* (a setting, off by default): long numbers in groups, `1 234 567` and `3.14159 26535 89793`, with a
+    no-break space (`num::Group_digits`; the font has no thin space). Copying leaves the spaces out.
+- **Precision presets** in the settings window: Fast (N = 16), Normal (100) and Precise (1000), for all tabs or one.
+- **Variables panel** (F3, or "Variables" in the menu bar): ans, the variables and the functions of the focused
+  console, docked at the right side when it opens. It follows every change (the rows are made again only when the
+  variables of the console change, which always makes a new copy). A click on a row puts the name into the input
+  line (a function with its `(`).
+- **Not losing work:**
+  - A tab has *unsaved changes* when its variables, functions, ans, graphs, own settings or name changed since the
+    last `/save` or `/load` (`lang::Console::Has_unsaved_changes`, which compares the session file text without the
+    lines). Lines alone (like the output of `/help`) are no work, and moving around in a graph is no change.
+  - *Closing a tab* with unsaved changes asks: "Save" (into its file, or asks for a name first), "Don't save" or
+    "Cancel".
+  - *Open the last tabs at the start* (a setting, on by default): at the end every console that is not empty is
+    written to `autosave/` next to the program (`lang::Save_open_tabs`: `tabs.json` with the order, the file of each
+    tab, whether it had unsaved changes and the focused tab, plus one session file per tab), and the next start opens
+    them again. With the setting off, closing the window asks about each tab with unsaved changes, one after the
+    other.
+  - `/undo` brings back what the last `/clear`, `/reset` or `/delete` took away (one step). For `/clear` the old
+    lines come back in front of the new ones. For `/reset` and `/delete` it only works while nothing else changed
+    since; otherwise it says so and changes nothing.
+- **Recent sessions:** the File menu lists the last 8 files that were saved or loaded (`lang::Add_recent`, kept in
+  `settings.json`), with their folder; a file that is gone is grayed out. A session file dropped onto the window is
+  loaded (into the current tab if it is empty, otherwise into a new one), like "Load session".
 - **Menu bar:** new tab, save and load, settings (N, G and output), help. "Save session" (Ctrl+S) saves into the
   file of the tab, or asks for a name first; "Save session as ..." always asks. "Load session ..." (Ctrl+O) lists the
   saved sessions and loads one into the current tab if it is empty, otherwise into a new tab. Both send `/save name`
@@ -706,7 +745,8 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
     `/func Name`. The search also looks in the details, and opens them when only they match. The categories come from the builtin table (`fn::Function_category`), so
     `/func` lists them the same way.
 - **Settings** are saved in `settings.json` next to the executable: default N and G, output digits D, notation and
-  its limits `a` and `b`, font size, window size. `Ctrl` + mouse wheel changes the font size by one pixel per step
+  its limits `a` and `b`, digit groups, font size, scale, theme, "open the last tabs at the start" and the recent
+  sessions. `Ctrl` + mouse wheel changes the font size by one pixel per step
   (`lang::Font_size_after_wheel`: touchpad steps add up, turning the other way starts from 0), except over a graph,
   where it zooms only y. The size is used from the next frame on and saved like a change in the settings window. A session can set its own N, G and output settings, which
   override the defaults for that tab (section 6.1).
@@ -736,6 +776,21 @@ On the right the graph: grid, axes with labels (`1, 2 or 5 × 10^n` steps, `grap
 `-3`, `1.5e6`), the curves, the mouse position in plane units, and "Calculating ... 45 %" while points are missing.
 Drag to move, the mouse wheel zooms at the mouse (with Shift only x, with Ctrl only y). The title of the tab is the
 visible functions and the console: "x^2, Sin(x) - Console 1".
+
+**Legend** (a box in the panel, on by default, saved with the graph as `"legend"`): the visible functions with their
+colors at the top right of the graph, also in the exported PNG.
+
+**Trace:** with the mouse over the graph, a thin line at its x and a dot on every curve, and the box at the top left
+shows the mouse position and the y of every curve there (`graph::Get_trace`: the calculated point nearest to x).
+
+**Zeros and crossings** (`graph/markers`): small rings where a visible curve crosses y = 0 (in its color) and where two
+visible curves cross (gray), found from the calculated points: a value of exactly 0, or a change of sign between two
+points. A change of sign where the values get bigger toward it is a pole (`1/x`, `Tan`), not a zero. More than 100
+marks are not shown. With the mouse on a ring, a tooltip shows the place more exactly
+(`graph::Get_marker_value`): bisection with the number system of the console at the precision of the graph. It is
+exact when the place is a calculated point (`x = 2`) or a simple fraction (denominator up to 1000, checked exactly:
+`x = 1/3`), otherwise rounded to 12 digits (`x ≈ 1.41421356237`). It is calculated once, when the mouse first comes to
+the ring.
 
 **Numbers:** the graph uses **the same number system** as the console, with 16 digits (`graph::Graph_precision`:
 N = 16, G = 3). A double has about 16 digits, so more would not change the picture, only make it slower. There is
@@ -774,7 +829,7 @@ where the picture was saved.
   - Saved: the variables, the user functions (as their text, parsed and checked again when loaded), `ans`, what
     `/why` needs, the own settings of the tab (not the defaults, see 6.1), the console lines, the older inputs,
     the name of the tab, if it has one, and its graphs: `"graphs": [{"functions": [{"text": "x^2", "color": 0,
-    "visible": true}], "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}}]`. A graph that
+    "visible": true}], "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}]`. A graph that
     can not be read is left out with an error line; a broken view shows the usual area.
     Not saved: the state of the random generator.
   - Values keep every digit and their exact flag: `{"fraction": "1/3", "exact": true}`,
@@ -786,6 +841,8 @@ where the picture was saved.
   - A file that is not JSON, or not a session file (it has `"program": "ExactCalculator"` and `"kind": "session"`),
     gives an error and changes nothing. A broken part (one variable, one function, one setting) is left out with an
     error line, and the rest is loaded.
+- **The last tabs** (section 7): `autosave/tabs.json` and `autosave/tab_1.json`, ... (session files) next to the
+  program, written at the end and read at the next start.
 - Files have a version number (now 1). A newer file is read as well as possible, with a note.
 - Saving is safe: write a new file, then replace the old one.
 
@@ -805,6 +862,7 @@ where the picture was saved.
 | 7 | Lists (done) | `[...]`, indexing, element-wise math, list functions (`Len`, `Avg`, `Median`, `Sort`, `Range`, `Sum(list)`, `Prod(list)`). The functions with any number of arguments (`Min`, `Max`, `Gcd`, `Lcm`) also take a single list: `Max([4, -1, 7])`. |
 | 8 | Graphs (done) | `/graph f(x); g(x)`, graph tabs with a list of functions and colors, live from the variables of the console, background calculation, caching, zoom and move, saved with the session, export as PNG |
 | 9 | Polish (done) | Syntax highlighting (section 7), build and test on Linux (Ubuntu 24.04, g++ 13: app, tests and benchmark without warnings), README, help window |
+| 10 | Easier to use (done) | Section 7: Tab completion, ans for an operator, welcome, double-click and all digits of a result, digit groups, precision presets, unsaved changes, the last tabs at the start, recent sessions and dropped files, `/undo`, the variables panel, a light theme. Section 8: legend, trace, zeros and crossings. |
 
 After milestones 2 and 3 there is a working calculator again. Everything after that adds features.
 

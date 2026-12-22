@@ -8,6 +8,7 @@
 
 #include "../functions/builtins.hpp"
 #include "../functions/constants.hpp"
+#include "../number/number_text.hpp"
 #include "../utilities/file_handler.hpp"
 #include "commands.hpp"
 #include "language_error.hpp"
@@ -54,13 +55,13 @@ namespace lang {
         }
         last = std::min(last, lines.size() - 1);
         if (first == last) {
-            return lines[first].text;
+            return num::Remove_digit_groups(lines[first].Shown_text());
         }
         std::string text;
         for (std::size_t i = first; i <= last; i++) {
-            text += (i == first ? "" : "\n") + std::string(lines[i].kind == dConsole::Line_kind::INPUT ? "> " : "  ") + lines[i].text;
+            text += (i == first ? "" : "\n") + std::string(lines[i].kind == dConsole::Line_kind::INPUT ? "> " : "  ") + lines[i].Shown_text();
         }
-        return text;
+        return num::Remove_digit_groups(text); // Digit groups are only for reading
     }
 
     std::filesystem::path Get_default_sessions_folder() {
@@ -101,6 +102,71 @@ namespace lang {
         return this->lines.empty() && variables.values.empty() && variables.functions.empty() && !variables.ans && this->graphs.empty();
     }
 
+    void Console::Undo() {
+        if (!this->undo_step) {
+            this->Add_line(dConsole::Line_kind::INFO,
+                           "Nothing to undo. /undo brings back what the last /clear, /reset or /delete took away.");
+            return;
+        }
+        Undo_step& step = *this->undo_step;
+        if (step.command == "/clear") {
+            // The old lines in front of the new ones. Calculations since then do not matter.
+            std::vector<dConsole::Line> new_lines = std::move(this->lines);
+            this->lines = std::move(step.lines);
+            this->lines.insert(this->lines.end(), std::make_move_iterator(new_lines.begin()), std::make_move_iterator(new_lines.end()));
+            this->Add_line(dConsole::Line_kind::INFO, "Brought back the lines /clear took away");
+        } else if (this->Get_work_text() != step.work_after) {
+            this->Add_line(dConsole::Line_kind::ERROR, "Something changed after " + step.command
+                                                       + ", so /undo would lose it. Nothing was changed.");
+            return; // Kept: it may fit again, for example after deleting the new variable
+        } else {
+            this->session.Restore(std::move(step.variables), std::move(step.last_input), std::move(step.last_losses));
+            this->Add_line(dConsole::Line_kind::INFO, "Brought back what " + step.command + " took away");
+        }
+        this->undo_step.reset();
+    }
+
+    Session_state Console::Get_state() const {
+        return Session_state{this->session.Get_variables(), this->session.Get_last_input(), this->session.Get_last_losses(),
+                             this->settings, this->lines, this->inputs, this->name, this->graphs};
+    }
+
+    void Console::Restore_state(Session_state state, std::filesystem::path new_file, bool unsaved) {
+        this->session.Restore(std::move(state.variables), std::move(state.last_input), std::move(state.last_losses));
+        this->settings = state.settings;
+        this->lines = std::move(state.lines);
+        this->inputs = std::move(state.inputs);
+        this->name = std::move(state.name);
+        this->graphs.clear();
+        for (dGraph::Graph& graph : state.graphs) {
+            const int id = this->Add_graph(std::move(graph.functions));
+            this->Find_graph(id)->view = graph.view;
+            this->Find_graph(id)->legend = graph.legend;
+        }
+        this->file = std::move(new_file);
+        this->undo_step.reset();
+        this->Limit_lines();
+        // "" is never the text of any work, so the tab stays unsaved until the next /save
+        this->saved_work = unsaved ? std::string() : this->Get_work_text();
+    }
+
+    std::string Console::Get_work_text() const {
+        Session_state state{this->session.Get_variables(), this->session.Get_last_input(), this->session.Get_last_losses(),
+                            this->settings, {}, {}, this->name, this->graphs};
+        for (dGraph::Graph& graph : state.graphs) {
+            graph.view = {}; // Moving around in a graph is no work
+        }
+        return Session_to_json(state);
+    }
+
+    bool Console::Has_unsaved_changes() const {
+        if (this->saved_work) {
+            return this->Get_work_text() != *this->saved_work;
+        }
+        static const std::string new_work = Session_to_json(Session_state{}); // A new console
+        return this->Get_work_text() != new_work;
+    }
+
     std::string Format_duration(double seconds) {
         if (seconds < 0.01) {
             return std::format("{:.3f} ms", seconds * 1000.0);
@@ -132,6 +198,14 @@ namespace lang {
             const std::span<const dConsole::Line> before(this->lines.data(), this->lines.size() - 1);
             Command_context context{this->session, this->settings, defaults, before, this->inputs, &this->file, this->sessions_folder,
                                     &this->name, this->graphs};
+            std::optional<Undo_step> step;
+            if (const std::optional<std::string> command = Get_undoable_command(line)) {
+                step = Undo_step{*command, this->session.Get_variables(), this->session.Get_last_input(),
+                                 this->session.Get_last_losses(), {}, {}};
+                if (*command == "/clear") {
+                    step->lines.assign(before.begin(), before.end());
+                }
+            }
             Command_result result = Run_command(line, context);
             if (result.clear_console) {
                 this->lines.clear();
@@ -147,6 +221,7 @@ namespace lang {
                 for (dGraph::Graph& graph : *result.loaded_graphs) {
                     const int id = this->Add_graph(std::move(graph.functions));
                     this->Find_graph(id)->view = graph.view;
+                    this->Find_graph(id)->legend = graph.legend;
                 }
             }
             if (result.new_graph) {
@@ -157,6 +232,19 @@ namespace lang {
                 this->inputs.push_back(line);
             }
             this->exit_requested = this->exit_requested || result.exit;
+            if (result.loaded_lines) {
+                this->undo_step.reset(); // Everything is new: nothing of before fits any more
+            }
+            if (step) {
+                step->work_after = this->Get_work_text();
+                this->undo_step = std::move(step);
+            }
+            if (result.undo) {
+                this->Undo();
+            }
+            if (result.saved_or_loaded) {
+                this->saved_work = this->Get_work_text();
+            }
             for (dConsole::Line& output : result.lines) {
                 this->lines.push_back(std::move(output));
             }
@@ -182,6 +270,8 @@ namespace lang {
             this->session.Commit(result->input, *result->evaluation);
             const bool exact = result->evaluation->value.Is_exact();
             this->Add_line(exact ? dConsole::Line_kind::RESULT : dConsole::Line_kind::ROUNDED, std::move(result->result_text));
+            this->lines.back().full_text = std::move(result->full_text);
+            this->lines.back().copy_text = std::move(result->copy_text);
             if (show_time) {
                 this->lines.back().note = "(" + Format_duration(result->calculation_seconds) + ")";
             }

@@ -140,6 +140,7 @@ namespace {
         put("scientific_from", settings.scientific_from);
         put("scientific_below", settings.scientific_below);
         put("show_fraction", settings.show_fraction);
+        put("group_digits", settings.group_digits);
         put("show_time", settings.show_time);
         return object;
     }
@@ -184,6 +185,7 @@ namespace {
         Read_integer(object, "scientific_from", lang::SCIENTIFIC_LIMIT_RANGE, settings.scientific_from, problems);
         Read_integer(object, "scientific_below", lang::SCIENTIFIC_LIMIT_RANGE, settings.scientific_below, problems);
         Read_bool(object, "show_fraction", settings.show_fraction, problems);
+        Read_bool(object, "group_digits", settings.group_digits, problems);
         Read_bool(object, "show_time", settings.show_time, problems);
         return settings;
     }
@@ -291,7 +293,7 @@ namespace {
 
     // ---- Graphs ----
     //   {"functions": [{"text": "x^2", "color": 0, "visible": true}],
-    //    "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}}
+    //    "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}
 
     ordered_json Graph_to_json(const dGraph::Graph& graph) {
         ordered_json functions = ordered_json::array();
@@ -302,6 +304,7 @@ namespace {
         object["functions"] = std::move(functions);
         object["view"] = {{"center_x", graph.view.center_x}, {"center_y", graph.view.center_y},
                           {"scale_x", graph.view.scale_x}, {"scale_y", graph.view.scale_y}};
+        object["legend"] = graph.legend;
         return object;
     }
 
@@ -337,6 +340,8 @@ namespace {
             loaded.visible = visible == function.end() || !visible->is_boolean() || visible->get<bool>();
             graph.functions.push_back(std::move(loaded));
         }
+        const auto legend = object.find("legend");
+        graph.legend = legend == object.end() || !legend->is_boolean() || legend->get<bool>();
         const dGraph::View usual;
         bool broken = false;
         if (const auto view = object.find("view"); view != object.end() && view->is_object()) {
@@ -430,6 +435,12 @@ namespace {
                 if (line.contains("note")) {
                     read.note = Read_text(line, "note");
                 }
+                if (line.contains("full")) {
+                    read.full_text = Read_text(line, "full");
+                }
+                if (line.contains("copy")) {
+                    read.copy_text = Read_text(line, "copy");
+                }
                 state.lines.push_back(std::move(read));
             } catch (const std::exception&) {
                 broken++;
@@ -480,6 +491,12 @@ namespace lang {
             object["text"] = line.text;
             if (!line.note.empty()) {
                 object["note"] = line.note;
+            }
+            if (!line.full_text.empty()) {
+                object["full"] = line.full_text;
+            }
+            if (!line.copy_text.empty()) {
+                object["copy"] = line.copy_text;
             }
             lines.push_back(std::move(object));
         }

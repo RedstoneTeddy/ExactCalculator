@@ -1,5 +1,7 @@
 #include "worker.hpp"
 
+#include <algorithm>
+
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -46,7 +48,17 @@ namespace {
             result.evaluation = lang::Calculate_line(job->input, *job->variables, job->settings.precision, job->random, &job->cancel);
             result.calculation_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - calculation_start).count();
             if (!result.evaluation->defined) {
-                result.result_text = lang::Result_to_text(result.evaluation->value, job->settings.output, job->settings.precision);
+                const lang::Value& value = result.evaluation->value;
+                result.result_text = lang::Result_to_text(value, job->settings.output, job->settings.precision);
+                dNumber::Output_settings all = job->settings.output; // "Show all digits": D at least N
+                all.output_digits = std::clamp(std::max(all.output_digits, job->settings.significant_digits), 1, dNumber::MAX_OUTPUT_DIGITS);
+                if (all.output_digits != job->settings.output.output_digits) {
+                    result.full_text = lang::Result_to_text(value, all, job->settings.precision);
+                    if (result.full_text == result.result_text) {
+                        result.full_text.clear();
+                    }
+                }
+                result.copy_text = lang::Value_to_input_text(value, job->settings.precision, lang::MAX_COPY_TEXT_BYTES).value_or("");
             }
         } catch (const lang::Language_error& e) {
             result.evaluation.reset();

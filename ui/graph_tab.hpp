@@ -1,13 +1,17 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
+#include <tuple>
 
 #include "imgui/imgui.h"
 
 #include "../engine/window.hpp"
+#include "../graph/markers.hpp"
 #include "../graph/plotter.hpp"
 #include "../language/console.hpp"
 
@@ -58,5 +62,16 @@ namespace ui {
         void Draw_function_row(dGraph::Graph& graph, std::size_t index, const lang::Variables& variables, bool& remove);
         void Draw_export_dialog();
         void Draw_canvas(dGraph::Graph& graph);
+        // The zeros and crossings, and the exact value of the one under the mouse
+        void Draw_markers(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
+                          ImDrawList* draw_list, bool hovered);
+        // The y of each curve at the mouse: dots on the curves, and the values in the box at the top left
+        void Draw_trace(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
+                        ImDrawList* draw_list);
+
+        // The exact values of markers, calculated when the mouse is on one. Made again when the points start over.
+        using Marker_key = std::tuple<std::size_t, std::size_t, std::size_t, std::size_t, std::int64_t, bool, int>;
+        std::map<Marker_key, std::optional<graph::Marker_value>> marker_values;
+        std::uint64_t marker_values_version = 0;
     };
 }

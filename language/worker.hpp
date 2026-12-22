@@ -15,11 +15,16 @@
 
 namespace lang {
 
+    // "Copy all digits" of a result longer than this is not offered (a list of a million numbers)
+    constexpr std::size_t MAX_COPY_TEXT_BYTES = 1000000;
+
     struct Job_result {
         std::string input;
         dSettings::Effective_settings settings;      // The settings it was calculated with
         std::optional<Evaluation> evaluation;        // On success
         std::string result_text;                     // "= 7", made in the worker too, because it can be slow (empty for a definition)
+        std::string full_text;                       // With all N digits, or empty when that is the result text (dConsole::Line)
+        std::string copy_text;                       // The value as it can be typed in again (dConsole::Line)
         std::string error;                           // On failure
         std::optional<dLanguage::Span> error_span;   // When the error has a place in the input
         std::string error_detail;                    // More lines under it, like the user function with the error

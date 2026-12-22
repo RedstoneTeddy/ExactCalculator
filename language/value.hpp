@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <variant>
@@ -54,4 +55,7 @@ namespace lang {
 
     // "0.25" or "[1, 2/3, [4]]", without "=" or "≈". After MAX_SHOWN_ITEMS numbers it stops with "…" and the count.
     std::string Value_to_text(const Value& value, const dNumber::Output_settings& output, const dNumber::Precision& precision);
+    // The value as text that can be typed in again (num::To_input_text, lists as "[1/3, -2]"). Nothing when it would
+    // be longer than "max_bytes" (a list of a million numbers is no text for the clipboard).
+    std::optional<std::string> Value_to_input_text(const Value& value, const dNumber::Precision& precision, std::size_t max_bytes);
 }

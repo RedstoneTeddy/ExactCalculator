@@ -21,11 +21,17 @@ namespace dConsole {
         "Input", "Result", "Rounded", "Error", "Info",
     };
 
-    // One line of the console. Lines are made once and never change, so old results keep the digits and the
-    // settings they were calculated with.
+    // One line of the console. Lines are made once and never change (only "show_full"), so old results keep the
+    // digits and the settings they were calculated with.
     struct Line {
         Line_kind kind = Line_kind::INFO;
         std::string text;
-        std::string note = {}; // Shown dimmed behind the text, like "(2.5 ms)"; "Copy" leaves it out
+        std::string note = {};      // Shown dimmed behind the text, like "(2.5 ms)"; "Copy" leaves it out
+        // Only for results:
+        std::string full_text = {}; // The result with all N digits ("Show all digits"); empty when that is the text
+        std::string copy_text = {}; // The value as it can be typed in again: "1/3", "1.4142135623730950488" ("Copy all digits")
+        bool show_full = false;     // "Show all digits" was chosen. Only on the screen, not saved.
+
+        const std::string& Shown_text() const { return this->show_full && !this->full_text.empty() ? this->full_text : this->text; }
     };
 }

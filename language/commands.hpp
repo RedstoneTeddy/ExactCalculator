@@ -32,6 +32,8 @@ namespace lang {
         std::vector<dConsole::Line> lines;
         bool clear_console = false; // /clear
         bool exit = false;          // /exit
+        bool saved_or_loaded = false; // A /save or /load that worked: the tab has no unsaved changes now
+        bool undo = false;            // /undo: the console brings back what it kept
         // /load: these replace the console lines before the command and the older inputs
         std::optional<std::vector<dConsole::Line>> loaded_lines = {};
         std::optional<std::vector<std::string>> loaded_inputs = {};
@@ -44,6 +46,10 @@ namespace lang {
 
     // A line that starts with "/": "/func Round", "/why", ... Never throws; errors are ERROR lines.
     Command_result Run_command(std::string_view line, Command_context& context);
+
+    // "/clear", "/reset" or "/delete" for a line with one of these commands (also "/del x"), so the console can keep
+    // what it takes away for /undo. Nothing for other lines.
+    std::optional<std::string> Get_undoable_command(std::string_view line);
 
     // The help: /help (commands), /syntax (what you can type) and /func (functions by category).
     // The Help window shows the same, from the lists below.

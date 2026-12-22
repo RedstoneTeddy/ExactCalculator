@@ -2,6 +2,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@
 #include "console_tab.hpp"
 #include "graph_tab.hpp"
 #include "help_window.hpp"
+#include "variables_window.hpp"
 
 namespace ui {
 
@@ -40,6 +42,9 @@ namespace ui {
         int current_tab_number = 0; // The console that was focused last, for the settings window
         bool show_settings = false;
         bool show_help = false;
+        bool show_variables = false;
+        bool dock_variables = false; // Put the panel at the right side when it opens
+        Variables_window variables_window;
         Help_state help;
 
         // The "Save session" and "Load session" dialogs of the File menu. They send /save and /load to the console.
@@ -48,7 +53,24 @@ namespace ui {
         std::array<char, 512> dialog_name = {};      // The typed name
         std::vector<std::string> saved_sessions;     // For the load dialog, read when it opens
 
-        void New_console();
+        // Closing with unsaved work asks first: "Save", "Don't save" or "Cancel". Closing the window asks for
+        // each such tab, one after the other (only when the tabs are not opened again at the next start).
+        std::optional<int> closing_tab;      // The number of the tab the question is about
+        bool open_close_question = false;    // Open the question in this frame
+        bool quitting = false;               // The window closes when no tab with unsaved work is left
+        std::optional<int> close_after_save; // The save dialog was opened by "Save": close this tab when it worked
+        int dialog_tab = 0;                  // The tab the save and load dialogs work on
+
+        Console_tab& New_console();
+        Console_tab* Find_tab(int number);
+        void Restore_tabs();         // The tabs of the last start, if the setting says so
+        void Save_open_tabs();       // For the next start, or nothing (when the setting is off)
+        void Ask_before_closing(int number);
+        void Close_tab(int number);  // At once, without asking
+        void Continue_quitting();    // Asks about the next tab with unsaved work, or closes the window
+        void Draw_close_question();
+        void Load_file(const std::string& path); // Into the current tab if it is empty, otherwise into a new one
+        void Remember_files();       // Adds the files of /save and /load to the recent sessions
         Console_tab* Get_current_tab();
         void Handle_shortcuts();
         void Draw_menu();
@@ -59,10 +81,12 @@ namespace ui {
         void Change_font_size_with_wheel();
         void Draw_settings_window();
         void Draw_help_window();
+        void Toggle_variables();
+        void Draw_variables_window(ImGuiID dock_id);
         // Opens the help on that page. If it is already shown on that page, it closes (F1 and F2 toggle).
         void Toggle_help(Help_page page);
         void Save_session();         // Into its file, or asks for a name
-        void Open_file_dialog(File_dialog dialog);
+        void Open_file_dialog(File_dialog dialog, std::optional<int> tab = std::nullopt); // The current tab by default
         void Draw_file_dialogs();
         void Run_in_tab(Console_tab& tab, const std::string& command);
     };

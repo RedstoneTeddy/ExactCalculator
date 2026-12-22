@@ -68,6 +68,7 @@ namespace {
         Read_integer(object, "scientific_from", lang::SCIENTIFIC_LIMIT_RANGE, settings.output.scientific_from, problems);
         Read_integer(object, "scientific_below", lang::SCIENTIFIC_LIMIT_RANGE, settings.output.scientific_below, problems);
         Read_bool(object, "show_fraction", settings.output.show_fraction, problems);
+        Read_bool(object, "group_digits", settings.output.group_digits, problems);
         Read_bool(object, "show_time", settings.show_time, problems);
     }
 }
@@ -86,6 +87,7 @@ namespace lang {
         effective.output.scientific_from = session.scientific_from.value_or(defaults.output.scientific_from);
         effective.output.scientific_below = session.scientific_below.value_or(defaults.output.scientific_below);
         effective.output.show_fraction = session.show_fraction.value_or(defaults.output.show_fraction);
+        effective.output.group_digits = session.group_digits.value_or(defaults.output.group_digits);
         effective.show_time = session.show_time.value_or(defaults.show_time);
         return effective;
     }
@@ -115,10 +117,14 @@ namespace lang {
             {"scientific_from", defaults.output.scientific_from},
             {"scientific_below", defaults.output.scientific_below},
             {"show_fraction", defaults.output.show_fraction},
+            {"group_digits", defaults.output.group_digits},
             {"show_time", defaults.show_time},
         };
         object["font_size"] = settings.font_size;
         object["ui_scale"] = settings.ui_scale;
+        object["light_theme"] = settings.light_theme;
+        object["restore_tabs"] = settings.restore_tabs;
+        object["recent_sessions"] = settings.recent_sessions;
         return object.dump(4) + "\n";
     }
 
@@ -135,6 +141,24 @@ namespace lang {
         }
         Read_integer(object, "font_size", FONT_SIZE_RANGE, settings.font_size, problems);
         Read_integer(object, "ui_scale", UI_SCALE_RANGE, settings.ui_scale, problems);
+        Read_bool(object, "light_theme", settings.light_theme, problems);
+        Read_bool(object, "restore_tabs", settings.restore_tabs, problems);
+        if (const auto recent = object.find("recent_sessions"); recent != object.end()) {
+            if (!recent->is_array()) {
+                problems.emplace_back("recent_sessions must be a list of paths");
+            } else {
+                for (const json& path : *recent) {
+                    if (path.is_string()) {
+                        settings.recent_sessions.push_back(path.get<std::string>());
+                    } else if (problems.empty() || problems.back() != "recent_sessions must contain only paths, the rest is left out") {
+                        problems.emplace_back("recent_sessions must contain only paths, the rest is left out");
+                    }
+                }
+                if (settings.recent_sessions.size() > MAX_RECENT_SESSIONS) {
+                    settings.recent_sessions.resize(MAX_RECENT_SESSIONS);
+                }
+            }
+        }
         return settings;
     }
 
@@ -148,6 +172,17 @@ namespace lang {
 
     void Save_app_settings(const dSettings::App_settings& settings, const std::filesystem::path& path) {
         util::Write_file(path, App_settings_to_json(settings));
+    }
+
+    void Add_recent(std::vector<std::string>& recent, const std::string& path) {
+        if (path.empty()) {
+            return;
+        }
+        std::erase(recent, path);
+        recent.insert(recent.begin(), path);
+        if (recent.size() > MAX_RECENT_SESSIONS) {
+            recent.resize(MAX_RECENT_SESSIONS);
+        }
     }
 
     std::int32_t Font_size_after_wheel(std::int32_t font_size, float wheel, float& rest) {

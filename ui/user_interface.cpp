@@ -5,9 +5,11 @@
 #include <filesystem>
 
 #include "imgui/imgui.h"
+#include "imgui/imgui_internal.h"
 #include "imgui/imgui_impl_glfw.h"
 #include "imgui/imgui_impl_opengl3.h"
 
+#include "../language/open_tabs.hpp"
 #include "../language/session_file.hpp"
 #include "../language/settings.hpp"
 #include "../utilities/file_handler.hpp"
@@ -21,6 +23,7 @@ namespace {
     const char* const HELP_TITLE = "Help";
     const char* const SAVE_TITLE = "Save session";
     const char* const LOAD_TITLE = "Load session";
+    const char* const CLOSE_TITLE = "Unsaved changes";
 
     std::filesystem::path Get_settings_path() {
         return util::Get_program_folder() / "settings.json";
@@ -30,11 +33,17 @@ namespace {
     void Set_style(float dpi_scale, const dSettings::App_settings& settings) {
         ImGuiStyle& style = ImGui::GetStyle();
         style = ImGuiStyle(); // ScaleAllSizes multiplies, so always start from the normal sizes
-        ImGui::StyleColorsDark(&style);
+        if (settings.light_theme) {
+            ImGui::StyleColorsLight(&style);
+            ui::Set_colors(ui::LIGHT_COLORS);
+        } else {
+            ImGui::StyleColorsDark(&style);
+            ui::Set_colors(ui::DARK_COLORS);
+        }
         style.FontSizeBase = static_cast<float>(settings.font_size);
         style.FrameRounding = 4.0f;
         style.TabRounding = 4.0f;
-        style.Colors[ImGuiCol_WindowBg] = ui::COLOR_BACKGROUND;
+        style.Colors[ImGuiCol_WindowBg] = ui::Colors().background;
         const float ui_scale = static_cast<float>(settings.ui_scale) / 100.0f;
         style.ScaleAllSizes(dpi_scale * ui_scale);
         style.FontScaleDpi = dpi_scale;
@@ -72,10 +81,15 @@ namespace ui {
             util::Log_warning("ui/user_interface.cpp", problem);
         }
         this->saved_settings = this->settings;
-        this->New_console();
+        this->Restore_tabs();
+        if (this->tabs.empty()) {
+            this->New_console();
+        }
     }
 
     User_interface::~User_interface() {
+        this->Save_open_tabs();
+        this->Remember_files();
         this->Save_settings();
         this->tabs.clear(); // The workers stop before ImGui is gone
         ImGui_ImplOpenGL3_Shutdown();
@@ -86,7 +100,8 @@ namespace ui {
     void User_interface::Draw_frame() {
         // Only between two frames, so the font size never changes in the middle of one
         if (!this->style_applied || this->applied_settings.font_size != this->settings.font_size
-            || this->applied_settings.ui_scale != this->settings.ui_scale) {
+            || this->applied_settings.ui_scale != this->settings.ui_scale
+            || this->applied_settings.light_theme != this->settings.light_theme) {
             Set_style(this->dpi_scale, this->settings);
             this->applied_settings = this->settings;
             this->style_applied = true;
@@ -95,14 +110,28 @@ namespace ui {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
+        // The window close button (or Exit, or /exit). With "restore_tabs" everything is kept for the next start.
+        if (this->window.Should_close() && !this->settings.restore_tabs) {
+            this->quitting = true;
+        }
+        if (this->quitting) {
+            this->Continue_quitting();
+        }
+        for (const std::string& path : this->window.Take_dropped_files()) {
+            this->Load_file(path);
+        }
+
         this->Handle_shortcuts();
         this->Draw_menu();
         const ImGuiID dock_id = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None);
         this->Draw_tabs(dock_id);
+        this->Remember_files();
         this->Draw_graph_tabs(dock_id);
         this->Change_font_size_with_wheel(); // After the graphs, which know if they used the wheel
         this->Draw_settings_window();
         this->Draw_help_window();
+        this->Draw_variables_window(dock_id);
+        this->Draw_close_question(); // Before the file dialogs: its "Save" may open the save dialog
         this->Draw_file_dialogs();
 
         // Saved when nothing is being edited, so typing "500" does not write the file three times
@@ -138,10 +167,166 @@ namespace ui {
         }
     }
 
-    void User_interface::New_console() {
+    Console_tab& User_interface::New_console() {
         this->tabs.push_back(std::make_unique<Console_tab>(this->next_tab_number));
         this->current_tab_number = this->next_tab_number;
         this->next_tab_number++;
+        return *this->tabs.back();
+    }
+
+    Console_tab* User_interface::Find_tab(int number) {
+        for (const std::unique_ptr<Console_tab>& tab : this->tabs) {
+            if (tab->Get_number() == number) {
+                return tab.get();
+            }
+        }
+        return nullptr;
+    }
+
+    void User_interface::Restore_tabs() {
+        if (!this->settings.restore_tabs) {
+            return;
+        }
+        std::vector<std::string> problems;
+        std::size_t focused = 0;
+        std::vector<lang::Restored_tab> restored = lang::Load_open_tabs(lang::Get_default_open_tabs_folder(), focused, problems);
+        for (const std::string& problem : problems) {
+            util::Log_warning("ui/user_interface.cpp", problem);
+        }
+        int focused_number = 0;
+        for (std::size_t i = 0; i < restored.size(); i++) {
+            Console_tab& tab = this->New_console();
+            tab.Get_console().Restore_state(std::move(restored[i].state), std::move(restored[i].file), restored[i].unsaved);
+            tab.Take_file_change(); // Already in the recent sessions
+            tab.Focus(false);
+            if (i == focused) {
+                focused_number = tab.Get_number();
+            }
+        }
+        if (Console_tab* tab = this->Find_tab(focused_number)) {
+            tab->Focus();
+            this->current_tab_number = focused_number;
+        }
+    }
+
+    void User_interface::Save_open_tabs() {
+        const std::filesystem::path folder = lang::Get_default_open_tabs_folder();
+        std::error_code ignored;
+        if (!this->settings.restore_tabs && !std::filesystem::exists(folder, ignored)) {
+            return; // Never used: no folder for nothing
+        }
+        // Off: an empty list, so turning it on later does not bring back old tabs
+        std::vector<const lang::Console*> consoles;
+        std::size_t focused = 0;
+        if (this->settings.restore_tabs) {
+            for (const std::unique_ptr<Console_tab>& tab : this->tabs) {
+                if (tab->Get_number() == this->current_tab_number) {
+                    focused = consoles.size();
+                }
+                consoles.push_back(&tab->Get_console());
+            }
+        }
+        try {
+            lang::Save_open_tabs(folder, consoles, focused);
+        } catch (const std::exception& e) {
+            util::Log_error("ui/user_interface.cpp", std::string("Could not keep the tabs for the next start: ") + e.what());
+        }
+    }
+
+    void User_interface::Close_tab(int number) {
+        this->Remember_files(); // It may have been saved in this frame
+        std::erase_if(this->tabs, [&](const std::unique_ptr<Console_tab>& tab) { return tab->Get_number() == number; });
+    }
+
+    void User_interface::Continue_quitting() {
+        if (this->close_after_save) {
+            this->window.Keep_open(); // The save dialog of a tab is open
+            return;
+        }
+        for (const std::unique_ptr<Console_tab>& tab : this->tabs) {
+            if (tab->Get_console().Has_unsaved_changes()) {
+                if (this->closing_tab != tab->Get_number()) {
+                    this->closing_tab = tab->Get_number();
+                    this->open_close_question = true;
+                    tab->Focus();
+                }
+                this->window.Keep_open();
+                return;
+            }
+        }
+        this->quitting = false;
+        this->window.Close();
+    }
+
+    void User_interface::Draw_close_question() {
+        if (this->open_close_question) {
+            ImGui::OpenPopup(CLOSE_TITLE);
+            this->open_close_question = false;
+        }
+        if (!ImGui::BeginPopupModal(CLOSE_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            return;
+        }
+        Console_tab* tab = this->closing_tab ? this->Find_tab(*this->closing_tab) : nullptr;
+        if (tab == nullptr) {
+            this->closing_tab.reset();
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return;
+        }
+        const int number = tab->Get_number();
+        lang::Console& console = tab->Get_console();
+        ImGui::Text("\"%s\" has changes that are not saved.", tab->Get_title().c_str());
+        ImGui::TextDisabled("Its variables, functions, graphs and settings would be lost.");
+        ImGui::Spacing();
+        const bool busy = console.Is_busy();
+        ImGui::BeginDisabled(busy);
+        const bool save = ImGui::Button("Save");
+        ImGui::EndDisabled();
+        if (busy) {
+            ImGui::SetItemTooltip("Wait until the calculation is done, or cancel it");
+        }
+        ImGui::SameLine();
+        const bool discard = ImGui::Button("Don't save");
+        ImGui::SameLine();
+        const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (save || discard || cancel) {
+            this->closing_tab.reset();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+
+        if (cancel) {
+            this->quitting = false;
+        } else if (discard) {
+            this->Close_tab(number);
+        } else if (save && console.Get_file().empty()) {
+            this->close_after_save = number;
+            this->Open_file_dialog(File_dialog::SAVE, number);
+        } else if (save) {
+            this->Run_in_tab(*tab, "/save");
+            if (console.Has_unsaved_changes()) {
+                this->quitting = false; // It could not save: the error is in the console
+            } else {
+                this->Close_tab(number);
+            }
+        }
+    }
+
+    void User_interface::Load_file(const std::string& path) {
+        // Into the current tab when it has nothing to lose, otherwise into a new one
+        Console_tab* tab = this->Get_current_tab();
+        if (tab == nullptr || !tab->Get_console().Is_empty() || tab->Get_console().Is_busy()) {
+            tab = &this->New_console();
+        }
+        this->Run_in_tab(*tab, "/load " + path);
+    }
+
+    void User_interface::Remember_files() {
+        for (const std::unique_ptr<Console_tab>& tab : this->tabs) {
+            if (tab->Take_file_change() && !tab->Get_console().Get_file().empty()) {
+                lang::Add_recent(this->settings.recent_sessions, util::Path_to_text(tab->Get_console().Get_file()));
+            }
+        }
     }
 
     Console_tab* User_interface::Get_current_tab() {
@@ -172,6 +357,9 @@ namespace ui {
         if (ImGui::Shortcut(ImGuiKey_F2, ImGuiInputFlags_RouteGlobal)) {
             this->Toggle_help(Help_page::FUNCTIONS);
         }
+        if (ImGui::Shortcut(ImGuiKey_F3, ImGuiInputFlags_RouteGlobal)) {
+            this->Toggle_variables();
+        }
     }
 
     void User_interface::Draw_menu() {
@@ -194,6 +382,30 @@ namespace ui {
             if (ImGui::MenuItem("Load session ...", "Ctrl+O")) {
                 this->Open_file_dialog(File_dialog::LOAD);
             }
+            if (ImGui::BeginMenu("Recent sessions", !this->settings.recent_sessions.empty())) {
+                std::optional<std::string> chosen;
+                for (std::size_t i = 0; i < this->settings.recent_sessions.size(); i++) {
+                    const std::string& path = this->settings.recent_sessions[i];
+                    const std::filesystem::path file = util::Text_to_path(path);
+                    std::error_code ignored;
+                    ImGui::PushID(static_cast<int>(i));
+                    // The name, and its folder where a shortcut would be. Greyed out when the file is gone.
+                    if (ImGui::MenuItem(util::Path_to_text(file.stem()).c_str(), util::Path_to_text(file.parent_path()).c_str(),
+                                        false, std::filesystem::exists(file, ignored))) {
+                        chosen = path;
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Clear this list")) {
+                    this->settings.recent_sessions.clear();
+                }
+                ImGui::EndMenu();
+                if (chosen) {
+                    this->Load_file(*chosen);
+                }
+            }
+            ImGui::TextDisabled("Or drop a session file onto the window");
             ImGui::Separator();
             if (ImGui::MenuItem("Exit")) {
                 this->window.Close();
@@ -202,6 +414,9 @@ namespace ui {
         }
         if (ImGui::MenuItem("Settings", "Ctrl+,")) {
             this->show_settings = !this->show_settings;
+        }
+        if (ImGui::MenuItem("Variables", "F3", this->show_variables)) {
+            this->Toggle_variables();
         }
         if (ImGui::BeginMenu("Help")) {
             if (ImGui::MenuItem("Basics", "F1")) {
@@ -235,7 +450,12 @@ namespace ui {
             if (tab->Get_console().Wants_to_exit()) {
                 this->window.Close();
             }
-            return !open;
+            if (open || !tab->Get_console().Has_unsaved_changes()) {
+                return !open;
+            }
+            this->closing_tab = tab->Get_number(); // Ask first
+            this->open_close_question = true;
+            return false;
         });
     }
 
@@ -305,6 +525,31 @@ namespace ui {
         ImGui::End();
     }
 
+    void User_interface::Toggle_variables() {
+        this->show_variables = !this->show_variables;
+        this->dock_variables = this->show_variables;
+    }
+
+    void User_interface::Draw_variables_window(ImGuiID dock_id) {
+        if (!this->show_variables) {
+            return;
+        }
+        if (this->dock_variables) {
+            // At the right side of the consoles, unless the user moved it somewhere else before
+            const ImGuiWindow* window = ImGui::FindWindowByName("Variables###variables");
+            if (window == nullptr || window->DockNode == nullptr) {
+                ImGuiID consoles_id = dock_id;
+                if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dock_id)) {
+                    consoles_id = central->ID;
+                }
+                const ImGuiID right_id = ImGui::DockBuilderSplitNode(consoles_id, ImGuiDir_Right, 0.25f, nullptr, nullptr);
+                ImGui::SetNextWindowDockID(right_id, ImGuiCond_Always);
+            }
+            this->dock_variables = false;
+        }
+        this->variables_window.Draw(this->Get_current_tab(), this->settings.defaults, this->show_variables);
+    }
+
     void User_interface::Run_in_tab(Console_tab& tab, const std::string& command) {
         // Like typed, so the console shows what happened. Does nothing while the tab calculates.
         if (tab.Get_console().Submit(command, this->settings.defaults)) {
@@ -324,10 +569,11 @@ namespace ui {
         }
     }
 
-    void User_interface::Open_file_dialog(File_dialog dialog) {
+    void User_interface::Open_file_dialog(File_dialog dialog, std::optional<int> tab_number) {
         this->open_dialog = dialog;
+        this->dialog_tab = tab_number.value_or(this->current_tab_number);
         this->dialog_name.fill('\0');
-        const Console_tab* tab = this->Get_current_tab();
+        const Console_tab* tab = this->Find_tab(this->dialog_tab);
         const std::filesystem::path folder = tab != nullptr ? tab->Get_console().Get_sessions_folder() : lang::Get_default_sessions_folder();
         this->saved_sessions = lang::List_session_files(folder);
         if (dialog == File_dialog::SAVE && tab != nullptr) {
@@ -359,13 +605,27 @@ namespace ui {
             ImGui::TextDisabled("Saved in %s (a full path works too)", folder.c_str());
             const std::string name = this->dialog_name.data();
             if ((ImGui::Button("Save") || enter) && !name.empty()) {
-                if (Console_tab* tab = this->Get_current_tab()) {
+                Console_tab* tab = this->Find_tab(this->dialog_tab);
+                if (tab != nullptr) {
                     this->Run_in_tab(*tab, "/save " + name);
+                }
+                if (this->close_after_save) {
+                    // "Save" of the question before closing: close it when the save worked
+                    if (tab != nullptr && !tab->Get_console().Has_unsaved_changes()) {
+                        this->Close_tab(*this->close_after_save);
+                    } else {
+                        this->quitting = false;
+                    }
+                    this->close_after_save.reset();
                 }
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
             if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                if (this->close_after_save) {
+                    this->close_after_save.reset();
+                    this->quitting = false;
+                }
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
@@ -402,13 +662,7 @@ namespace ui {
                 ImGui::CloseCurrentPopup();
             }
             if (!load_name.empty()) {
-                // Into the current tab when it has nothing to lose, otherwise into a new one
-                Console_tab* tab = this->Get_current_tab();
-                if (tab == nullptr || !tab->Get_console().Is_empty() || tab->Get_console().Is_busy()) {
-                    this->New_console();
-                    tab = this->Get_current_tab();
-                }
-                this->Run_in_tab(*tab, "/load " + load_name);
+                this->Load_file(load_name);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();

@@ -54,6 +54,7 @@ namespace dNumber {
         std::int32_t scientific_from = 9;     // a: in AUTO, scientific from 10^a
         std::int32_t scientific_below = 9;    // b: in AUTO, scientific below 10^-b
         bool show_fraction = true;            // "0.3333333333… (1/3)"
+        bool group_digits = false;            // "3.14159 26535 89793" (num::Group_digits)
         bool operator==(const Output_settings& other) const = default;
     };
 }

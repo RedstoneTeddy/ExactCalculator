@@ -15,7 +15,8 @@ calculated with as many digits as you choose (for example 100 or 1000), and the 
 Type a calculation and press Enter. The input line is colored while you type: numbers, built-in functions and
 constants each have their own soft color, the bracket at the cursor and its partner are marked, and text that can not
 be read (like `2x`) is underlined in red. While the cursor is inside a call, a small box above the input line shows
-its arguments.
+its arguments. `Tab` completes names of functions, variables and commands. Typing `*`, `+`, `^` or `%` into an empty
+line starts it with `ans`, so `* 2` doubles the last result.
 
 | What | Example |
 |---|---|
@@ -37,21 +38,37 @@ in any case; `E`, `G`, `C` and `U` only as capitals, so `e`, `g`, `c` and `u` st
 
 **Exact or rounded:** a result that is exact is shown with `=`, a rounded one with `≈`. `/why` shows which part of
 the calculation was rounded and why. How many digits are calculated (N, plus G guard digits) and shown is set in the
-settings (`Ctrl+,`), for all tabs or only for one tab. The settings can also show how long each calculation took. `Ctrl` + mouse wheel makes the font bigger or smaller (over a graph it zooms y instead).
+settings (`Ctrl+,`), for all tabs or only for one tab; the buttons Fast (16 digits), Normal (100) and Precise (1000)
+set it in one click. The settings can also show how long each calculation took, put long numbers into groups
+(`1 234 567`), and switch to a light theme. `Ctrl` + mouse wheel makes the font bigger or smaller (over a graph it
+zooms y instead).
+
+**Results:** a double-click on a result puts it into the input line. A right-click on a result can copy all its
+digits (or its exact fraction) and show all digits on the screen.
 
 **Tabs:** every console tab has its own variables. `Ctrl+T` opens a new one, a right-click on a tab gives it a name.
 Tabs can be put side by side or dragged out as floating panels inside the window. A long calculation can be stopped with Cancel or Escape.
 
 **Older lines:** Up and Down go through older inputs; a double-click puts an old input into the input line again.
-Click older lines to select them (Shift+click or drag for more), `Ctrl+C` copies them.
+Click older lines to select them (Shift+click or drag for more), `Ctrl+C` copies them. `/undo` brings back what the
+last `/clear`, `/reset` or `/delete` took away.
+
+**Variables:** `F3` opens a panel with all variables and functions of the console. It stays up to date, and a click
+puts a name into the input line.
 
 **Graphs:** `/graph x^2; Sin(x); a*Cos(x)` opens a graph tab. It uses the variables and functions of its console and
 draws again when they change (`a = 3`). On the left you can change, add, hide and remove functions and pick their
-colors. Drag to move, the mouse wheel zooms (with Shift only x, with Ctrl only y). "Export PNG" saves the current view
-as a picture in the folder `graphs` next to the program.
+colors. Drag to move, the mouse wheel zooms (with Shift only x, with Ctrl only y). With the mouse over the graph,
+every curve shows its y at the mouse. Zeros and crossings are marked with small rings; with the mouse on one, its
+place is shown more exactly, exact where possible (`x = 1/3`). A legend shows the functions and their colors.
+"Export PNG" saves the current view (with the legend, if it is on) as a picture in the folder `graphs` next to the
+program.
 
 **Saving:** `/save name` saves the tab (variables, functions, settings, lines and graphs) into the folder `sessions`
-next to the program, `/load name` loads it again (also in the File menu, `Ctrl+S` and `Ctrl+O`).
+next to the program, `/load name` loads it again (also in the File menu, `Ctrl+S` and `Ctrl+O`). The File menu also
+lists the recent sessions, and a session file can be dropped onto the window. Closing a tab with unsaved changes asks
+first. When the program closes, all tabs are kept and open again at the next start (a setting; with it off, closing
+asks about unsaved tabs).
 
 **Help:** `/help` lists the commands, `/syntax` what you can type. `F1` opens the help window with the same and the
 keys, `F2` the list of functions with a search field. The settings are saved in `settings.json` next to the program.

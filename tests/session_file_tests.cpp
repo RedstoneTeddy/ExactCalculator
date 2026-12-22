@@ -23,27 +23,6 @@ using lang::Session_state;
 namespace {
     constexpr auto TIMEOUT = std::chrono::seconds(20); // Only reached when something is broken
 
-    // A new empty folder in the temp folder of the system, deleted again at the end of the test
-    class Temporary_folder {
-    public:
-        Temporary_folder() {
-            const auto number = std::random_device{}();
-            this->path = std::filesystem::temp_directory_path() / ("exact_calculator_test_" + std::to_string(number));
-            std::filesystem::create_directories(this->path);
-        }
-        ~Temporary_folder() {
-            std::error_code ignored;
-            std::filesystem::remove_all(this->path, ignored);
-        }
-        Temporary_folder(const Temporary_folder&) = delete;
-        Temporary_folder& operator=(const Temporary_folder&) = delete;
-
-        const std::filesystem::path& Get() const { return this->path; }
-
-    private:
-        std::filesystem::path path;
-    };
-
     bool Same_value(const Number& a, const Number& b) {
         if (a.Is_exact() != b.Is_exact() || a.Is_fraction() != b.Is_fraction()) {
             return false;

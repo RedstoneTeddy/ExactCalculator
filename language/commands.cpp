@@ -112,6 +112,7 @@ namespace {
         Add_info(result, "Notation = " + std::string(lang::Notation_to_text(own.notation.value_or(defaults.output.notation)))
                          + Origin(own.notation.has_value()));
         Add_info(result, "Fraction behind the number = " + On_off(own.show_fraction, defaults.output.show_fraction));
+        Add_info(result, "Digits in groups = " + On_off(own.group_digits, defaults.output.group_digits));
         Add_info(result, "Time behind the result = " + On_off(own.show_time, defaults.show_time));
         const dSettings::Effective_settings effective = lang::Get_effective_settings(defaults, own);
         Add_info(result, std::format("Calculations use N + G = {} digits", effective.precision.Working_digits()));
@@ -158,7 +159,7 @@ namespace {
 
     void Run_reset(const Arguments&, Command_context& context, Command_result& result) {
         context.session.Delete_all();
-        Add_info(result, "Deleted all variables, functions and ans");
+        Add_info(result, "Deleted all variables, functions and ans (/undo brings them back)");
     }
 
     // "3 variables", "1 function"
@@ -209,6 +210,7 @@ namespace {
             return;
         }
         *context.file = path;
+        result.saved_or_loaded = true;
         Add_info(result, "Saved to " + util::Path_to_text(path) + (replaced ? " (the old file was replaced)" : ""));
     }
 
@@ -256,6 +258,7 @@ namespace {
         result.loaded_lines = std::move(state.lines);
         result.loaded_inputs = std::move(state.inputs);
         result.loaded_graphs = std::move(state.graphs);
+        result.saved_or_loaded = true;
         Add_info(result, "Loaded " + util::Path_to_text(path) + ": " + Count_text(variable_count, "variable", "variables")
                          + ", " + Count_text(function_count, "function", "functions"));
         for (const std::string& problem : problems) {
@@ -265,6 +268,10 @@ namespace {
 
     void Run_clear(const Arguments&, Command_context&, Command_result& result) {
         result.clear_console = true;
+    }
+
+    void Run_undo(const Arguments&, Command_context&, Command_result& result) {
+        result.undo = true; // The console has what /undo brings back
     }
 
     void Run_graph(const Arguments& arguments, Command_context&, Command_result& result) {
@@ -337,7 +344,7 @@ namespace {
         void (*run)(const Arguments&, Command_context&, Command_result&);
     };
 
-    const std::array<Command, 13> COMMANDS = {{
+    const std::array<Command, 14> COMMANDS = {{
         {"help", "", "", "Show this help", Run_help},
         {"syntax", "", "", "What you can type: numbers, operators, variables", Run_syntax},
         {"func", "", "[name]", "All functions by category, or the details of one: /func Round", Run_functions},
@@ -346,12 +353,23 @@ namespace {
         {"delete", "del", "x f ...", "Delete variables and functions", Run_delete},
         {"reset", "", "", "Delete all variables, functions and ans", Run_reset},
         {"clear", "", "", "Clear the console", Run_clear},
+        {"undo", "", "", "Bring back what the last /clear, /reset or /delete took away", Run_undo},
         {"settings", "", "", "Show the settings of this tab (change them with Ctrl+,)", Run_settings},
         {"save", "", "[name]", "Save this tab: variables, functions, settings, lines", Run_save},
         {"load", "", "[name]", "Load a saved session into this tab; without a name: list them", Run_load},
         {"graph", "", "f(x); g(x)", "Draw functions of x in a graph tab: /graph x^2; Sin(x)", Run_graph},
         {"exit", "quit", "", "Close the program", Run_exit},
     }};
+
+    // The command of "/del x": its entry in COMMANDS (by its name or other name, any case), or null
+    const Command* Find_command(std::string_view name) {
+        for (const Command& command : COMMANDS) {
+            if (Equal_ignoring_case(name, command.name) || (!command.other_name.empty() && Equal_ignoring_case(name, command.other_name))) {
+                return &command;
+            }
+        }
+        return nullptr;
+    }
 }
 
 namespace lang {
@@ -365,18 +383,27 @@ namespace lang {
         }
         const std::string_view name = words[0].substr(1);
         words.erase(words.begin());
-        for (const Command& command : COMMANDS) {
-            if (Equal_ignoring_case(name, command.name) || (!command.other_name.empty() && Equal_ignoring_case(name, command.other_name))) {
-                if (command.run == nullptr) {
-                    Add_error(result, "/" + std::string(command.name) + " comes in a later version");
-                } else {
-                    command.run(words, context, result);
-                }
-                return result;
-            }
+        const Command* command = Find_command(name);
+        if (command == nullptr) {
+            Add_error(result, "Unknown command /" + std::string(name) + ", see /help");
+        } else if (command->run == nullptr) {
+            Add_error(result, "/" + std::string(command->name) + " comes in a later version");
+        } else {
+            command->run(words, context, result);
         }
-        Add_error(result, "Unknown command /" + std::string(name) + ", see /help");
         return result;
+    }
+
+    std::optional<std::string> Get_undoable_command(std::string_view line) {
+        const Arguments words = Split_words(line);
+        if (words.empty() || words[0].size() < 2) {
+            return std::nullopt;
+        }
+        const Command* command = Find_command(words[0].substr(1));
+        if (command == nullptr || (command->name != "clear" && command->name != "reset" && command->name != "delete")) {
+            return std::nullopt;
+        }
+        return "/" + std::string(command->name);
     }
 
     std::optional<std::string> Get_function_details(std::string_view name) {

@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "data_number.hpp"
 
@@ -35,6 +37,7 @@ namespace dSettings {
         std::optional<std::int32_t> scientific_from;
         std::optional<std::int32_t> scientific_below;
         std::optional<bool> show_fraction;
+        std::optional<bool> group_digits;
         std::optional<bool> show_time;
         bool operator==(const Session_settings& other) const = default;
     };
@@ -53,6 +56,9 @@ namespace dSettings {
         Calculation_settings defaults;
         std::int32_t font_size = 18;
         std::int32_t ui_scale = 100; // Percent, on top of the scale of the operating system
+        bool light_theme = false;
+        bool restore_tabs = true;                 // Open the tabs of the last time again at the start
+        std::vector<std::string> recent_sessions; // Paths of the last saved or loaded files, newest first
         bool operator==(const App_settings& other) const = default;
     };
 }

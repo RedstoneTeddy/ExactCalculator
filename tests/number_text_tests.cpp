@@ -142,6 +142,43 @@ namespace {
         Check_text("Fraction text", num::To_text(num::Make_fraction(num::BigInt(-7), num::BigInt(2))), "-7/2");
         Check_text("Whole fraction text", num::To_text(num::Make_fraction(num::BigInt(5))), "5");
     }
+
+    void Test_digit_groups() {
+        const std::string thin = num::GROUP_SPACE;
+        Check_text("Short numbers stay", num::Group_digits("1234.12345"), "1234.12345");
+        Check_text("Whole part in threes", num::Group_digits("12345"), "12" + thin + "345");
+        Check_text("Negative", num::Group_digits("-1234567"), "-1" + thin + "234" + thin + "567");
+        Check_text("After the point in fives", num::Group_digits("3.14159265358979"), "3.14159" + thin + "26535" + thin + "8979");
+        Check_text("Ellipsis and fraction", num::Group_digits("0.3333333333" + ELLIPSIS + " (12345/37036)"),
+                   "0.33333" + thin + "33333" + ELLIPSIS + " (12" + thin + "345/37" + thin + "036)");
+        Check_text("Not in the exponent", num::Group_digits("1.2345678e+12345"), "1.23456" + thin + "78e+12345");
+        Check_text("Lists", num::Group_digits("[123456, 0.5]"), "[123" + thin + "456, 0.5]");
+        Check_text("Removed again", num::Remove_digit_groups(num::Group_digits("-1234567.1234567 (1/3)")), "-1234567.1234567 (1/3)");
+
+        Output_settings grouped;
+        grouped.group_digits = true;
+        Check_text("As a setting", Show(Calculate("1", '/', "3"), grouped), "0.33333" + thin + "33333" + ELLIPSIS + " (1/3)");
+        Check_text("Off by default", Show(Calculate("1", '/', "3")), "0.3333333333" + ELLIPSIS + " (1/3)");
+    }
+
+    void Test_input_text() {
+        const Precision twenty{20, 4};
+        Check_text("Exact fraction", num::To_input_text(Calculate("1", '/', "3"), twenty), "1/3");
+        Check_text("Negative fraction", num::To_input_text(Calculate("-7", '/', "2"), twenty), "-7/2");
+        Check_text("Whole number, every digit", num::To_input_text(Calculate("2", '^', "100"), twenty), "1267650600228229401496703205376");
+        Check_text("Exact decimal", num::To_input_text(Number::From_text("0.125", twenty), twenty), "1/8");
+        Check_text("Zero", num::To_input_text(Number::From_text("0", twenty), twenty), "0");
+        // A rounded value: all N digits, no "…", plain where that needs no made-up zeros
+        const auto rounded = [&](const std::string& text) {
+            const Number exact = Number::From_text(text, twenty);
+            return exact.Is_fraction() ? Number::From_fraction(exact.Get_fraction(), twenty, false)
+                                       : Number::From_decimal(exact.Get_decimal(), false);
+        };
+        Check_text("Rounded: N digits", num::To_input_text(rounded("1.41421356237309504880168872"), twenty), "1.4142135623730950488");
+        Check_text("Rounded and big", num::To_input_text(rounded("1792747025144836028052899672.4e3"), twenty), "1.7927470251448360281e+30");
+        Check_text("Rounded and small", num::To_input_text(rounded("0.000690533966002487844462"), twenty), "0.00069053396600248784446"); // 20 significant digits
+        Check_text("Rounded, negative", num::To_input_text(rounded("-1.41421356237309504880168872"), twenty), "-1.4142135623730950488");
+    }
 }
 
 
@@ -152,5 +189,7 @@ std::vector<Test> Get_number_text_tests() {
         Make_test("Number text: output digits", Test_output_digits),
         Make_test("Number text: notation", Test_notation),
         Make_test("Number text: fraction behind the number", Test_fraction_behind),
+        Make_test("Number text: digit groups", Test_digit_groups),
+        Make_test("Number text: text that can be typed in again", Test_input_text),
     };
 }

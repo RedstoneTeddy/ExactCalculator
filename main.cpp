@@ -39,7 +39,7 @@ int main() {
                 int height = 0;
                 glfwGetFramebufferSize(window.Get_window(), &width, &height);
                 glViewport(0, 0, width, height);
-                const ImVec4& background = ui::COLOR_BACKGROUND;
+                const ImVec4& background = ui::Colors().background;
                 glClearColor(background.x, background.y, background.z, 1.0f);
                 glClear(GL_COLOR_BUFFER_BIT);
                 user_interface.Draw_frame();

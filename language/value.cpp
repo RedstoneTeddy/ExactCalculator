@@ -138,6 +138,26 @@ namespace lang {
         });
     }
 
+    std::optional<std::string> Value_to_input_text(const Value& value, const dNumber::Precision& precision, std::size_t max_bytes) {
+        if (!value.Is_list()) {
+            std::string text = num::To_input_text(value.Get_number(), precision);
+            return text.size() <= max_bytes ? std::optional<std::string>(std::move(text)) : std::nullopt;
+        }
+        std::string text = "[";
+        for (const Value& item : value.Get_items()) {
+            if (text.size() > 1) {
+                text += ", ";
+            }
+            const std::optional<std::string> item_text = Value_to_input_text(item, precision, max_bytes - std::min(max_bytes, text.size()));
+            if (!item_text) {
+                return std::nullopt;
+            }
+            text += *item_text;
+        }
+        text += "]";
+        return text.size() <= max_bytes ? std::optional<std::string>(std::move(text)) : std::nullopt;
+    }
+
     std::string Value_to_text(const Value& value, const dNumber::Output_settings& output, const dNumber::Precision& precision) {
         std::string text;
         std::size_t budget = MAX_SHOWN_ITEMS;

@@ -17,10 +17,10 @@ namespace {
 
     ImU32 Color_of(Highlight_kind kind, ImU32 plain) {
         switch (kind) {
-            case Highlight_kind::NUMBER:  return ImGui::GetColorU32(ui::COLOR_NUMBER);
-            case Highlight_kind::BUILTIN: return ImGui::GetColorU32(ui::COLOR_BUILTIN);
-            case Highlight_kind::COMMAND: return ImGui::GetColorU32(ui::COLOR_COMMAND);
-            case Highlight_kind::BRACKET: return ImGui::GetColorU32(ui::COLOR_BRACKET);
+            case Highlight_kind::NUMBER:  return ImGui::GetColorU32(ui::Colors().number);
+            case Highlight_kind::BUILTIN: return ImGui::GetColorU32(ui::Colors().builtin);
+            case Highlight_kind::COMMAND: return ImGui::GetColorU32(ui::Colors().command);
+            case Highlight_kind::BRACKET: return ImGui::GetColorU32(ui::Colors().bracket);
             default:                      return plain;
         }
     }
@@ -57,7 +57,7 @@ namespace {
             const float width = Text_width(piece_begin, piece_stop);
             if (kind == Highlight_kind::BRACKET) {
                 draw_list->AddRectFilled(position, ImVec2(position.x + width, position.y + font_size),
-                                         ImGui::GetColorU32(ui::COLOR_BRACKET_BACKGROUND), 2.0f);
+                                         ImGui::GetColorU32(ui::Colors().bracket_background), 2.0f);
             }
             draw_list->AddText(ImGui::GetFont(), font_size, position, color, piece_begin, piece_stop);
             position.x += width;
@@ -132,7 +132,7 @@ namespace ui {
             const float left = position.x + Text_width(text.data(), text.data() + error->position);
             const float right = left + Text_width(text.data() + error->position, text.data() + std::min(error->End(), text.size()));
             const float y = position.y + ImGui::GetFontSize() + 1.0f;
-            draw_list->AddLine(ImVec2(left, y), ImVec2(right, y), ImGui::GetColorU32(COLOR_ERROR), 2.0f);
+            draw_list->AddLine(ImVec2(left, y), ImVec2(right, y), ImGui::GetColorU32(Colors().error), 2.0f);
         }
         draw_list->PopClipRect();
         return result;

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -50,6 +51,13 @@ namespace graph {
         // Null while the point is not calculated yet
         const Sample* Find(std::size_t function, int level, std::int64_t index) const;
 
+        // The numbers of function "function" at an exact x, calculated now in this thread (for the exact place of a
+        // zero). One number per item of a list. Nothing where it has no value, or for a function with an error.
+        std::optional<std::vector<num::Number>> Evaluate_at(std::size_t function, const num::Number& x) const;
+        const dNumber::Precision& Get_precision() const { return this->precision; }
+        // Changes whenever the points start over (other functions, values or precision)
+        std::uint64_t Get_version() const { return this->version; }
+
         bool Is_busy() const;
         double Get_progress() const; // 0 to 1, of the last request
         // Calls Update until the thread is done, at most "timeout". For tests; the window never waits.
@@ -62,9 +70,11 @@ namespace graph {
         std::vector<std::shared_ptr<const dLanguage::Node>> trees; // Null for an empty text or an error
         std::vector<std::string> errors;
         std::shared_ptr<const lang::Variables> variables;
+        mutable std::optional<lang::Variables> own_variables; // A copy for Evaluate_at, where x changes
         std::string used_values; // What the functions use from the variables, as text: a change starts over
         dNumber::Precision precision{};
         bool has_input = false;
+        std::uint64_t version = 0;
 
         // function -> level -> index -> sample
         std::vector<std::map<int, std::unordered_map<std::int64_t, Sample>>> samples;

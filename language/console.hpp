@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "../data_classes/data_graph.hpp"
 #include "../data_classes/data_settings.hpp"
 #include "session.hpp"
+#include "session_file.hpp"
 #include "worker.hpp"
 
 namespace lang {
@@ -22,7 +24,8 @@ namespace lang {
     // "0.052 ms", "12.3 ms", "2.50 s", "125 s"
     std::string Format_duration(double seconds);
 
-    // The lines "first" to "last" (both included, in any order) for the clipboard. One line: only its text, so an
+    // The lines "first" to "last" (both included, in any order) for the clipboard, as shown (all digits after "Show
+    // all digits"), without the spaces of digit groups. One line: only its text, so an
     // input can be pasted into the input field. Several lines: as on the screen, "> " before an input and two spaces
     // before the rest, so the "^" marks stay under the input. The notes (the time) are left out.
     std::string Lines_to_text(std::span<const dConsole::Line> lines, std::size_t first, std::size_t last);
@@ -47,6 +50,12 @@ namespace lang {
 
         const std::vector<dConsole::Line>& Get_lines() const { return this->lines; }
         void Clear() { this->lines.clear(); }
+        // "Show all digits" of a result line, or back to the short text. Nothing for a line that does not exist.
+        void Set_show_full(std::size_t line, bool show) {
+            if (line < this->lines.size()) {
+                this->lines[line].show_full = show;
+            }
+        }
         const std::vector<std::string>& Get_inputs() const { return this->inputs; } // Oldest first
 
         dSettings::Session_settings& Get_settings() { return this->settings; }
@@ -71,6 +80,15 @@ namespace lang {
         const std::filesystem::path& Get_file() const { return this->file; }
         const std::filesystem::path& Get_sessions_folder() const { return this->sessions_folder; }
         void Set_sessions_folder(std::filesystem::path folder) { this->sessions_folder = std::move(folder); }
+        // Everything a session file keeps
+        Session_state Get_state() const;
+        // Replaces everything with "state", without a line about it (the tabs of the last start). "unsaved": the
+        // tab had changes that were not saved yet; otherwise it counts as saved just now.
+        void Restore_state(Session_state state, std::filesystem::path new_file, bool unsaved);
+        // Closing it would lose work: variables, functions, ans, graphs, own settings or the name changed since the
+        // last /save or /load (or since the start). Lines alone, like the output of /help, are no work.
+        bool Has_unsaved_changes() const;
+
         // Nothing to lose: no lines and no variables. The menu loads into such a tab instead of opening a new one.
         bool Is_empty() const;
 
@@ -86,6 +104,23 @@ namespace lang {
         std::vector<dGraph::Graph> graphs;
         int next_graph_id = 1;
         std::filesystem::path sessions_folder = Get_default_sessions_folder();
+        // What the last /clear, /reset or /delete took away, for /undo (one step)
+        struct Undo_step {
+            std::string command;              // "/clear"
+            Variables variables;
+            std::string last_input;
+            std::vector<dLanguage::Loss> last_losses;
+            std::vector<dConsole::Line> lines; // Before the command line
+            std::string work_after;           // Get_work_text right after the command: /undo only while it is the same
+        };
+        std::optional<Undo_step> undo_step;
+        void Undo();
+
+        // The work (Get_work_text) at the last /save or /load. Nothing: never saved, compared with a new console.
+        std::optional<std::string> saved_work;
+
+        // The state without lines, inputs and the visible area of the graphs, as text: what counts as work
+        std::string Get_work_text() const;
 
         void Add_line(dConsole::Line_kind kind, std::string text);
         void Add_text_lines(dConsole::Line_kind kind, std::string_view text); // One line for each "\n" part; nothing for ""

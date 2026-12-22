@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -27,6 +28,18 @@ namespace lang {
     // small steps; they are added up in "rest" until they make a whole step. Turning the other way starts from 0.
     std::int32_t Font_size_after_wheel(std::int32_t font_size, float wheel, float& rest);
 
+    // Ready-made values of N for those who do not want to think about digits (the settings window)
+    struct Precision_preset {
+        const char* name;
+        std::int32_t significant_digits;
+        const char* description;
+    };
+    constexpr std::array<Precision_preset, 3> PRECISION_PRESETS = {{
+        {"Fast", 16, "16 digits, like a normal calculator. Fast also for big lists and graphs."},
+        {"Normal", 100, "100 digits: more than any measurement needs, and still fast"},
+        {"Precise", 1000, "1000 digits: for digits of Pi and other experiments. Slower."},
+    }};
+
     // The session value where it is set, the default everywhere else
     dSettings::Effective_settings Get_effective_settings(const dSettings::Calculation_settings& defaults,
                                                          const dSettings::Session_settings& session);
@@ -34,6 +47,12 @@ namespace lang {
     // "Auto", "Plain", "Scientific" (any case) -> the notation. Nothing for other texts.
     std::optional<dNumber::Notation> Notation_from_text(std::string_view text);
     std::string_view Notation_to_text(dNumber::Notation notation);
+
+    // The File menu shows this many recent sessions
+    constexpr std::size_t MAX_RECENT_SESSIONS = 8;
+    // Puts "path" first: an older entry with the same text is removed, and the list is cut after MAX_RECENT_SESSIONS.
+    // Nothing for "".
+    void Add_recent(std::vector<std::string>& recent, const std::string& path);
 
     // settings.json. Reading never fails: a missing or broken value gets its default, and "problems" says which.
     std::string App_settings_to_json(const dSettings::App_settings& settings);

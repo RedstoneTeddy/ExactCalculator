@@ -227,6 +227,7 @@ namespace {
                    "info: b (Auto: scientific below 10^-b) = 4 (default)\n"
                    "info: Notation = Scientific (this tab)\n"
                    "info: Fraction behind the number = off (this tab)\n"
+                   "info: Digits in groups = off (default)\n"
                    "info: Time behind the result = off (default)\n"
                    "info: Calculations use N + G = 36 digits\n"
                    "info: " + std::string(lang::SETTINGS_NOTE));
@@ -314,7 +315,7 @@ namespace {
                    "error: ans can not be deleted, use /reset to delete everything");
         Check_text("Deleted", Run(console, "a"), "error: ^ \"a\" is not defined");
         Check_text("Delete nothing", Run(console, "/del"), "error: Write the names to delete, like /delete x f");
-        Check_text("Reset", Run(console, "/reset"), "info: Deleted all variables, functions and ans");
+        Check_text("Reset", Run(console, "/reset"), "info: Deleted all variables, functions and ans (/undo brings them back)");
         Check_text("No ans", Run(console, "ans"), "error: ^^^ There is no result yet, so ans has no value");
         Check_text("Why without result", Run(console, "/why"), "info: There is no result yet");
         Run(console, "5");

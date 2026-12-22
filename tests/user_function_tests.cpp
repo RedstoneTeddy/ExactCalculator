@@ -235,7 +235,7 @@ namespace {
         Check("Error kind", console.Get_lines().back().kind == Line_kind::ERROR);
         Check_text("Delete", run("/delete f g"), "Deleted f\nDeleted g");
         Check_text("Deleted", run("f(1)"), "^ There is no function \"f\"");
-        Check_text("Reset", run("/reset"), "Deleted all variables, functions and ans");
+        Check_text("Reset", run("/reset"), "Deleted all variables, functions and ans (/undo brings them back)");
         Check_text("Nothing left", run("/vars"), "There are no variables yet");
         // Endless recursion in the worker thread: an error, no crash (the thread has the smallest stack)
         run("loop(n) := loop(n + 1) + 1");

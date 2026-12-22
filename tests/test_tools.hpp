@@ -4,12 +4,35 @@
 #include <cmath>
 #include <concepts>
 #include <cstdint>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
+
+// A new empty folder in the temp folder of the system, deleted again at the end of the test
+class Temporary_folder {
+public:
+    Temporary_folder() {
+        const auto number = std::random_device{}();
+        this->path = std::filesystem::temp_directory_path() / ("exact_calculator_test_" + std::to_string(number));
+        std::filesystem::create_directories(this->path);
+    }
+    ~Temporary_folder() {
+        std::error_code ignored;
+        std::filesystem::remove_all(this->path, ignored);
+    }
+    Temporary_folder(const Temporary_folder&) = delete;
+    Temporary_folder& operator=(const Temporary_folder&) = delete;
+
+    const std::filesystem::path& Get() const { return this->path; }
+
+private:
+    std::filesystem::path path;
+};
 
 // A test is a function that throws an exception if something is wrong.
 // Random tests get a random generator instead. main.cpp seeds it and prints the seed when the test fails,
@@ -46,6 +69,7 @@ std::vector<Test> Get_input_help_tests();    // See input_help_tests.cpp (/func 
 std::vector<Test> Get_list_tests();          // See list_tests.cpp ([...], indexing, item by item math, list functions)
 std::vector<Test> Get_graph_tests();         // See graph_tests.cpp (the view, the points, /graph, saving, PNG)
 std::vector<Test> Get_highlight_tests();     // See highlight_tests.cpp (colors of the input)
+std::vector<Test> Get_ux_tests();            // See ux_tests.cpp (helpers of the user interface: all digits, ans, ...)
 
 inline void Check(const std::string& what, bool is_true) {
     if (!is_true) {

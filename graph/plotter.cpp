@@ -41,6 +41,16 @@ namespace {
     constexpr std::size_t HAND_OVER_EVERY = 64;          // The thread hands over points in pieces of this size
     const std::string VARIABLE = "x";
 
+    void Add_exact_numbers(const lang::Value& value, std::vector<num::Number>& numbers) {
+        if (value.Is_list()) {
+            for (const lang::Value& item : value.Get_items()) {
+                Add_exact_numbers(item, numbers);
+            }
+            return;
+        }
+        numbers.push_back(value.Get_number());
+    }
+
     void Add_numbers(const lang::Value& value, Sample& sample) {
         if (value.Is_list()) {
             for (const lang::Value& item : value.Get_items()) {
@@ -198,6 +208,9 @@ namespace graph {
                 }
             }
         }
+        if (new_variables != this->variables) {
+            this->own_variables.reset();
+        }
         this->variables = std::move(new_variables);
         const std::string used = this->variables ? Used_values(this->trees, *this->variables) : "";
         if (!same_functions || used != this->used_values) {
@@ -207,8 +220,27 @@ namespace graph {
         this->has_input = true;
     }
 
+    std::optional<std::vector<num::Number>> Plotter::Evaluate_at(std::size_t function, const num::Number& x) const {
+        if (function >= this->trees.size() || !this->trees[function] || !this->variables) {
+            return std::nullopt;
+        }
+        if (!this->own_variables) {
+            this->own_variables = *this->variables;
+        }
+        this->own_variables->values.insert_or_assign(VARIABLE, lang::Value(x));
+        const std::mt19937_64 random(0);
+        try {
+            std::vector<num::Number> numbers;
+            Add_exact_numbers(lang::Evaluate(*this->trees[function], *this->own_variables, this->precision, random, nullptr).value, numbers);
+            return numbers;
+        } catch (const std::exception&) {
+            return std::nullopt; // 1/0, Sqrt(-1), ...
+        }
+    }
+
     void Plotter::Start_over() {
         this->Stop_job();
+        this->version++;
         this->samples.assign(this->trees.size(), {});
         this->level_order.clear();
         this->requested = 0;

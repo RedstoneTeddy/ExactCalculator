@@ -12,6 +12,7 @@
 #include "../graph/curves.hpp"
 #include "../graph/graph_view.hpp"
 #include "../graph/plotter.hpp"
+#include "../graph/markers.hpp"
 #include "../language/commands.hpp"
 #include "../language/console.hpp"
 #include "../language/session.hpp"
@@ -234,11 +235,13 @@ namespace {
         dGraph::Graph graph;
         graph.functions = {dGraph::Function{"x^2", 3, false}, dGraph::Function{"Sin(x)", 1, true}};
         graph.view = View{1.5, -2.0, 0.125, 1e-6};
+        graph.legend = false;
         state.graphs = {graph};
         std::vector<std::string> problems;
         const lang::Session_state loaded = lang::Session_from_json(lang::Session_to_json(state), problems);
         Check_equal("No problems", problems.size(), std::size_t{0});
-        Check("Graph", loaded.graphs.size() == 1 && loaded.graphs[0].functions == graph.functions && loaded.graphs[0].view == graph.view);
+        Check("Graph", loaded.graphs.size() == 1 && loaded.graphs[0].functions == graph.functions && loaded.graphs[0].view == graph.view
+                       && !loaded.graphs[0].legend);
         Check("No graphs, no entry", !lang::Session_to_json(lang::Session_state{}).contains("graphs"));
 
         const std::string broken = R"({"program": "ExactCalculator", "kind": "session", "version": 1, "graphs": [
@@ -248,7 +251,7 @@ namespace {
         const lang::Session_state partly = lang::Session_from_json(broken, problems);
         Check_equal("Problems", problems.size(), std::size_t{3});
         Check("Usual view", partly.graphs.size() == 1 && partly.graphs[0].view == View{} && partly.graphs[0].functions[0].color == 7
-                            && partly.graphs[0].functions[0].visible);
+                            && partly.graphs[0].functions[0].visible && partly.graphs[0].legend);
 
         // /save and /load bring them back, with new ids
         const std::filesystem::path folder = std::filesystem::temp_directory_path()
@@ -257,6 +260,7 @@ namespace {
         first.Set_sessions_folder(folder);
         first.Submit("/graph x^3", {});
         first.Find_graph(1)->view.center_x = 4.0;
+        first.Find_graph(1)->legend = false;
         first.Submit("/save graphs", {});
         lang::Console second;
         second.Set_sessions_folder(folder);
@@ -264,7 +268,8 @@ namespace {
         second.Add_graph({});
         second.Submit("/load graphs", {});
         Check("Loaded", second.Get_graphs().size() == 1 && second.Get_graphs()[0].functions[0].text == "x^3"
-                        && second.Get_graphs()[0].view.center_x == 4.0 && second.Get_graphs()[0].id == 3);
+                        && second.Get_graphs()[0].view.center_x == 4.0 && second.Get_graphs()[0].id == 3
+                        && !second.Get_graphs()[0].legend);
         std::error_code ignored;
         std::filesystem::remove_all(folder, ignored);
     }
@@ -328,6 +333,74 @@ namespace {
         Check_error("No pixels", "size from 1", [] { util::Encode_png(0, 5, {}); });
         Check_error("Wrong size", "do not fit", [] { util::Encode_png(2, 2, std::vector<std::uint8_t>(5)); });
     }
+
+    // Only the functions in "shown" are visible
+    std::vector<dGraph::Function> Shown(std::size_t count, std::vector<std::size_t> shown) {
+        std::vector<dGraph::Function> functions(count);
+        for (std::size_t i = 0; i < count; i++) {
+            functions[i].visible = std::ranges::find(shown, i) != shown.end();
+        }
+        return functions;
+    }
+
+    void Test_markers() {
+        lang::Session session(1);
+        graph::Plotter plotter;
+        plotter.Set_input({"x^2 - 4", "3*x - 1", "1/x", "Tan(x)", "[x - 1, x + 1]", "x", "Sqrt(x)"}, session.Get_variables_snapshot(),
+                          graph::Graph_precision(16));
+        const View view{0.0, 0.0, 0.1, 0.1}; // -10 to 10 on 200 pixels
+        const Screen_area area{0.0, 0.0, 200.0, 150.0};
+        const graph::Sample_range range = graph::Get_sample_range(view, area);
+        plotter.Request(range);
+        Check("Done in time", plotter.Wait(TIMEOUT));
+        const std::size_t count = 7;
+        const auto markers = [&](std::vector<std::size_t> shown) {
+            return graph::Find_markers(plotter, Shown(count, std::move(shown)), range, view, area);
+        };
+        const auto value = [&](const graph::Marker& marker) {
+            const std::optional<graph::Marker_value> found = graph::Get_marker_value(plotter, marker, range.level);
+            Check("A value", found.has_value());
+            return found->x + " | " + found->y;
+        };
+
+        const std::vector<graph::Marker> square = markers({0});
+        Check_equal("x^2 - 4: two zeros", square.size(), std::size_t{2});
+        Check("Zeros, no crossing", !square[0].other && !square[1].other);
+        Check("At the right place", Near(square[0].point.x, 80.0) && Near(square[0].point.y, 75.0) && Near(square[1].point.x, 120.0));
+        Check_text("Exact", value(square[0]), "x = -2 | y = 0");
+        Check_text("Exact too", value(square[1]), "x = 2 | y = 0");
+
+        const std::vector<graph::Marker> line = markers({1});
+        Check_equal("3x - 1: one zero", line.size(), std::size_t{1});
+        Check_text("A simple fraction is found exactly", value(line[0]), "x = 1/3 | y = 0");
+
+        Check("1/x: a pole is no zero", markers({2}).empty());
+        Check_equal("Tan: only its zeros, not its poles", markers({3}).size(), std::size_t{7});
+        const std::vector<graph::Marker> list = markers({4});
+        Check("A list: a zero of each item", list.size() == 2 && list[0].item == 1 && list[1].item == 0);
+        Check("Sqrt(x) starts at 0: that is a zero", markers({6}).size() == 1);
+
+        // Crossings: x^2 - 4 = x at (1 - Sqrt(17)) / 2 and (1 + Sqrt(17)) / 2
+        std::vector<graph::Marker> crossings;
+        for (const graph::Marker& marker : markers({0, 5})) {
+            if (marker.other) {
+                crossings.push_back(marker);
+            }
+        }
+        Check_equal("Two crossings", crossings.size(), std::size_t{2});
+        Check("Of these two", crossings[0].function == 0 && *crossings[0].other == 5);
+        Check_text("Rounded", value(crossings[1]), "x \xE2\x89\x88 2.56155281281 | y \xE2\x89\x88 2.56155281281");
+        Check_equal("Three zeros and two crossings", markers({0, 5}).size(), std::size_t{5});
+
+        // The trace: y of every visible curve at the x of the mouse
+        const std::vector<graph::Trace_point> trace = graph::Get_trace(plotter, Shown(count, {0, 2, 4}), range, 1.0);
+        Check_equal("One point per curve", trace.size(), std::size_t{4});
+        Check("x^2 - 4 at 1", trace[0].function == 0 && Near(trace[0].y, -3.0));
+        Check("1/x at 1", trace[1].function == 2 && Near(trace[1].y, 1.0));
+        Check("The list", trace[2].function == 4 && trace[2].item == 0 && Near(trace[2].y, 0.0) && trace[3].item == 1 && Near(trace[3].y, 2.0));
+        Check("No value: no point", graph::Get_trace(plotter, Shown(count, {6}), range, -1.0).empty());
+        Check("Not calculated: no point", graph::Get_trace(plotter, Shown(count, {0}), range, 1000.0).empty());
+    }
 }
 
 std::vector<Test> Get_graph_tests() {
@@ -337,6 +410,7 @@ std::vector<Test> Get_graph_tests() {
         Make_test("Graphs: where points are calculated", Test_samples),
         Make_test("Graphs: points in the background", Test_plotter),
         Make_test("Graphs: curves, title, picture name", Test_curves),
+        Make_test("Graphs: zeros, crossings and the trace", Test_markers),
         Make_test("Graphs: /graph", Test_graph_command),
         Make_test("Graphs: saved with the session", Test_graphs_in_files),
         Make_test("Graphs: PNG files", Test_png),
