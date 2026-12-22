@@ -85,6 +85,8 @@ namespace {
     const char* const B_HELP = "b: in Auto notation, numbers below 10^-b are shown in scientific notation";
     const char* const FRACTION_HELP = "Shows a short fraction behind a number that was cut: 0.3333333333... (1/3)";
     const char* const TIME_HELP = "Shows behind every result how long the calculation took";
+    const char* const COMPLEX_HELP = "On: real numbers may give complex results, Sqrt(-4) = 2i, Ln(-1) = 3.14159...i, Asin(2). "
+                                     "Off: those are errors, like on most calculators. With i (3 + 4i) complex numbers always work.";
     const char* const GROUP_HELP = "Long numbers in groups, so they are easier to read: 1 234 567 and 3.14159 26535 89793. Copying leaves the spaces out.";
 
     const char* const RESTORE_HELP = "On: at the end, every console is kept as it is (also unsaved work), and the next start "
@@ -100,6 +102,8 @@ namespace {
         Input_integer("G, guard digits in %", defaults.guard_percent, lang::GUARD_PERCENT_RANGE, G_HELP);
         const dNumber::Precision precision = dNumber::Make_precision(defaults.significant_digits, defaults.guard_percent);
         ImGui::TextDisabled("Calculations use N + G = %lld digits", static_cast<long long>(precision.Working_digits()));
+        ImGui::Checkbox("Complex results", &defaults.complex_results);
+        Help_marker(COMPLEX_HELP);
 
         ImGui::SeparatorText("Results");
         Input_integer("D, shown digits", defaults.output.output_digits, lang::OUTPUT_DIGITS_RANGE, D_HELP);
@@ -168,6 +172,10 @@ namespace {
         Optional_integer("G, guard digits in %", session.guard_percent, defaults.guard_percent, lang::GUARD_PERCENT_RANGE, G_HELP);
         const dSettings::Effective_settings effective = lang::Get_effective_settings(defaults, session);
         ImGui::TextDisabled("Calculations use N + G = %lld digits", static_cast<long long>(effective.precision.Working_digits()));
+        Optional_setting<bool>("Complex", session.complex_results, defaults.complex_results, [](bool& value) {
+            ImGui::Checkbox("Complex results", &value);
+            Help_marker(COMPLEX_HELP);
+        });
 
         ImGui::SeparatorText("Results");
         Optional_integer("D, shown digits", session.output_digits, defaults.output.output_digits, lang::OUTPUT_DIGITS_RANGE, D_HELP);

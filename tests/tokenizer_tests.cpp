@@ -15,7 +15,7 @@ using dLanguage::Token_kind;
 // "Library-private" functions
 namespace {
     constexpr std::array<std::string_view, static_cast<std::size_t>(Token_kind::COUNT)> KIND_NAMES = {
-        "NUMBER", "NAME", "PLUS", "MINUS", "STAR", "SLASH", "PERCENT", "CARET", "LEFT_PAREN", "RIGHT_PAREN",
+        "NUMBER", "NAME", "PLUS", "MINUS", "STAR", "SLASH", "PERCENT", "AT", "CARET", "LEFT_PAREN", "RIGHT_PAREN",
         "LEFT_BRACKET", "RIGHT_BRACKET", "COMMA", "ASSIGN", "DEFINE", "EQUAL", "NOT_EQUAL", "LESS", "GREATER",
         "LESS_EQUAL", "GREATER_EQUAL", "AND", "OR", "NOT", "END",
     };
@@ -86,6 +86,10 @@ namespace {
         Check_text("Logic", Kinds("& | && || !"), "AND OR AND OR NOT END");
         Check_text("Assign and define", Kinds("= :="), "ASSIGN DEFINE END");
         Check_text("Not and assign", Kinds("! ="), "NOT ASSIGN END");
+        Check_text("Matrix product", Kinds("A@B"), "NAME AT NAME END");
+        Check_text("Imaginary numbers", Kinds("4i + 2.5e3i - i"), "NUMBER PLUS NUMBER MINUS NAME END");
+        Check_text("Imaginary text", Texts("3i/4"), "3i / 4");
+        Check_text("Not i, a name", Marked_error("2in"), "2in\n^^^ Write * between a number and a name");
         Check_text("!!x", Kinds("!!x"), "NOT NOT NAME END");
         Check_text("x<=-1", Kinds("x<=-1"), "NAME LESS_EQUAL MINUS NUMBER END");
         Check_text("x==-1", Kinds("x==-1"), "NAME EQUAL MINUS NUMBER END");
@@ -120,7 +124,7 @@ namespace {
         Check_text("Curly", Marked_error("f{x}"), "f{x}\n ^ Curly brackets { } are not used, use ( )");
         Check_text("**", Marked_error("2**3"), "2**3\n ^^ Use ^ for powers");
         Check_text(":", Marked_error("f(x): x"), "f(x): x\n    ^ Unknown character \":\" (a function is defined with :=)");
-        Check_text("@", Marked_error("1 @ 2"), "1 @ 2\n  ^ Unknown character \"@\"");
+        Check_text("$", Marked_error("1 $ 2"), "1 $ 2\n  ^ Unknown character \"$\"");
         Check_text(";", Marked_error("1;"), "1;\n ^ Unknown character \";\"");
         // UTF-8: the whole character is shown, and the mark counts characters, not bytes
         Check_text("×", Marked_error("2 \xC3\x97 3"), "2 \xC3\x97 3\n  ^ Unknown character \"\xC3\x97\"");

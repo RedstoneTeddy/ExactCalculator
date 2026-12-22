@@ -23,12 +23,12 @@ namespace {
     };
 
     // Longer symbols first, so "<=" is found before "<"
-    constexpr std::array<Symbol, 24> SYMBOLS = {{
+    constexpr std::array<Symbol, 25> SYMBOLS = {{
         {":=", Token_kind::DEFINE}, {"==", Token_kind::EQUAL}, {"!=", Token_kind::NOT_EQUAL},
         {"<=", Token_kind::LESS_EQUAL}, {">=", Token_kind::GREATER_EQUAL},
         {"&&", Token_kind::AND}, {"||", Token_kind::OR},
         {"+", Token_kind::PLUS}, {"-", Token_kind::MINUS}, {"*", Token_kind::STAR}, {"/", Token_kind::SLASH},
-        {"%", Token_kind::PERCENT}, {"^", Token_kind::CARET}, {"(", Token_kind::LEFT_PAREN},
+        {"%", Token_kind::PERCENT}, {"@", Token_kind::AT}, {"^", Token_kind::CARET}, {"(", Token_kind::LEFT_PAREN},
         {")", Token_kind::RIGHT_PAREN}, {"[", Token_kind::LEFT_BRACKET}, {"]", Token_kind::RIGHT_BRACKET},
         {",", Token_kind::COMMA}, {"=", Token_kind::ASSIGN}, {"<", Token_kind::LESS}, {">", Token_kind::GREATER},
         {"&", Token_kind::AND}, {"|", Token_kind::OR}, {"!", Token_kind::NOT},
@@ -124,7 +124,7 @@ namespace {
             throw Language_error("Unknown character \"" + character + "\"", Span{this->position, length});
         }
 
-        // 12, 3.25, .5, 5., 1.5e10, 2E-3
+        // 12, 3.25, .5, 5., 1.5e10, 2E-3, and with an "i" behind it an imaginary number: 4i, 0.5i, 1e3i
         Token Read_number() {
             const std::size_t start = this->position;
             this->Skip_digits();
@@ -138,6 +138,10 @@ namespace {
             const bool has_exponent = this->Read_exponent();
             if (has_exponent && this->Peek() == '.') {
                 throw Language_error("The exponent after \"e\" must be a whole number", Span{this->position, 1});
+            }
+            if (this->Peek() == 'i' && !Is_name_part(this->Peek(1))) {
+                this->position++;
+                return this->Make_token(Token_kind::NUMBER, start);
             }
             if (Is_name_start(this->Peek())) {
                 // "2x", "2e", "3pi": we never multiply without "*", so this is a mistake

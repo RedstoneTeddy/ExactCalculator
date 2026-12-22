@@ -76,8 +76,32 @@ namespace {
                 return shown.top >= output.scientific_from || shown.top < -static_cast<std::int64_t>(output.scientific_below);
         }
     }
-}
 
+    // The imaginary part behind the real part: " - 4i", or alone: "-4i". "1" becomes "i".
+    std::string Imaginary_text(const std::string& size, bool negative, bool after_real) {
+        const std::string number = size == "1" ? "i" : size + "i";
+        if (!after_real) {
+            return (negative ? "-" : "") + number;
+        }
+        return (negative ? " - " : " + ") + number;
+    }
+
+    // "1/3 - 2i/3": exact fractions, so it can be typed in again
+    std::string Fraction_complex_text(const num::Complex& value) {
+        const num::Number& real = value.Get_real();
+        const num::Fraction imaginary = num::Abs(value.Get_imaginary()).Get_fraction();
+        std::string size = imaginary.numerator == num::BigInt(1) ? "i" : imaginary.numerator.To_text() + "i";
+        if (!num::Is_integer(imaginary)) {
+            size += "/" + imaginary.denominator.To_text();
+        }
+        const std::string real_text = real.Is_zero() ? "" : num::To_text(real.Get_fraction());
+        const bool negative = value.Get_imaginary().Sign() < 0;
+        if (real_text.empty()) {
+            return (negative ? "-" : "") + size;
+        }
+        return real_text + (negative ? " - " : " + ") + size;
+    }
+}
 
 namespace num {
 
@@ -193,5 +217,36 @@ namespace num {
             return value.numerator.To_text();
         }
         return value.numerator.To_text() + "/" + value.denominator.To_text();
+    }
+
+    std::string To_text(const Complex& value, const dNumber::Output_settings& output, const dNumber::Precision& precision) {
+        dNumber::Output_settings parts = output;
+        parts.show_fraction = false;
+        const Number& real = value.Get_real();
+        const Number& imaginary = value.Get_imaginary();
+        std::string text = real.Is_zero() ? "" : To_text(real, parts, precision);
+        text += Imaginary_text(To_text(Abs(imaginary), parts, precision), imaginary.Sign() < 0, !text.empty());
+        const auto short_fraction = [&](const Number& part) {
+            if (part.Is_zero()) {
+                return true;
+            }
+            const auto limit = static_cast<std::uint64_t>(output.output_digits);
+            return part.Is_fraction() && part.Get_fraction().numerator.Digit_count() <= limit
+                && part.Get_fraction().denominator.Digit_count() <= limit;
+        };
+        if (output.show_fraction && text.find(ELLIPSIS) != std::string::npos && short_fraction(real) && short_fraction(imaginary)) {
+            text += " (" + Fraction_complex_text(value) + ")";
+        }
+        return text;
+    }
+
+    std::string To_input_text(const Complex& value, const dNumber::Precision& precision) {
+        const Number& real = value.Get_real();
+        const Number& imaginary = value.Get_imaginary();
+        if (imaginary.Is_exact() && imaginary.Is_fraction() && (real.Is_zero() || (real.Is_exact() && real.Is_fraction()))) {
+            return Fraction_complex_text(value);
+        }
+        const std::string real_text = real.Is_zero() ? "" : To_input_text(real, precision);
+        return real_text + Imaginary_text(To_input_text(Abs(imaginary), precision), imaginary.Sign() < 0, !real_text.empty());
     }
 }

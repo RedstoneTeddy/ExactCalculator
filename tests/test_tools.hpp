@@ -71,6 +71,8 @@ std::vector<Test> Get_graph_tests();         // See graph_tests.cpp (the view, t
 std::vector<Test> Get_highlight_tests();     // See highlight_tests.cpp (colors of the input)
 std::vector<Test> Get_more_functions_tests(); // See more_functions_tests.cpp (milestone 11: parts, hyperbolic, primes, statistics, lists)
 std::vector<Test> Get_calculus_tests();        // See calculus_tests.cpp (Derivative, Integral, Solve)
+std::vector<Test> Get_complex_tests();         // See complex_tests.cpp (4i, the math, the functions, the setting)
+std::vector<Test> Get_matrix_tests();          // See matrix_tests.cpp (@, Det, Inv, Rref, Linsolve, ...)
 std::vector<Test> Get_ux_tests();            // See ux_tests.cpp (helpers of the user interface: all digits, ans, ...)
 
 inline void Check(const std::string& what, bool is_true) {

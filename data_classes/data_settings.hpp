@@ -25,6 +25,7 @@ namespace dSettings {
         std::int32_t guard_percent = 20;       // G, in percent of N
         dNumber::Output_settings output;
         bool show_time = false;                // The time of the calculation behind every result
+        bool complex_results = false;          // Sqrt(-4) = 2i instead of an error (dNumber::Precision)
         bool operator==(const Calculation_settings& other) const = default;
     };
 
@@ -39,6 +40,7 @@ namespace dSettings {
         std::optional<bool> show_fraction;
         std::optional<bool> group_digits;
         std::optional<bool> show_time;
+        std::optional<bool> complex_results;
         bool operator==(const Session_settings& other) const = default;
     };
 

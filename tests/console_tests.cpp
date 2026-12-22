@@ -229,6 +229,7 @@ namespace {
                    "info: Fraction behind the number = off (this tab)\n"
                    "info: Digits in groups = off (default)\n"
                    "info: Time behind the result = off (default)\n"
+                   "info: Complex results (Sqrt(-4) = 2i) = off (default)\n"
                    "info: Calculations use N + G = 36 digits\n"
                    "info: " + std::string(lang::SETTINGS_NOTE));
     }

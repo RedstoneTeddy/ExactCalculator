@@ -23,12 +23,15 @@ namespace fn {
         std::string_view description;
     };
 
-    // Null if there is none
+    // i, the imaginary unit, is in the list too, but its value is made by the evaluator (a Number is real)
+    constexpr std::string_view I_NAME = "i";
+
     // Inf is in the list of constants, but it has no value: only Integral(x=0, Inf, f) and Limit(x=Inf, f) use it
     constexpr std::string_view INF_NAME = "Inf";
     constexpr std::string_view INF_MESSAGE = "Inf is no number. It can only be an end of Integral or the point of Limit: "
                                              "Integral(x=0, Inf, f), Limit(x=Inf, f)";
 
+    // Null if there is none
     const Constant* Find_constant(std::string_view name);
     std::span<const Constant> Get_constants();
 }

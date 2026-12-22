@@ -47,12 +47,19 @@ namespace {
         throw std::runtime_error(std::string(fn::INF_MESSAGE));
     }
 
-    const std::array<fn::Constant, 6> CONSTANTS = {{
+    // i is a complex number: the evaluator makes it (lang::Value), a Number can not hold it
+    [[noreturn]] Number I_value(const Precision&, const std::atomic<bool>*) {
+        throw std::runtime_error("i is a complex number (a bug: the evaluator makes it)");
+    }
+
+    const std::array<fn::Constant, 7> CONSTANTS = {{
         {"Pi", true, false, Pi_value, "3.14159265...", "Half the way around a circle of radius 1. Also pi or PI."},
         {"E", false, false, E_value, "2.71828182...", "Euler's number, the base of Ln: Ln(E) = 1. Only as a capital E."},
         {"G", false, true, G_value, "6.67430e-11", "Gravitational constant in m^3/(kg s^2). Measured, so never exact."},
         {"C", false, false, C_value, "299792458", "Speed of light in m/s. Exact (the metre is defined by it)."},
         {"U", false, true, U_value, "1.66053906892e-27", "Atomic mass constant in kg. Measured, so never exact."},
+        {"i", false, false, I_value, "Sqrt(-1)",
+         "The imaginary unit: i^2 = -1. Complex numbers are written like 3 + 4i or 3 + 4*i. Only as a small i."},
         {"Inf", true, false, Inf_value, "infinity",
          "Only as an end of Integral or the point of Limit: Integral(x=0, Inf, Exp(-x)) = 1. Also inf or INF."},
     }};

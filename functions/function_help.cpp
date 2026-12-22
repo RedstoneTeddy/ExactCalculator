@@ -12,7 +12,8 @@ namespace {
          "The square root of x: the number that gives x when multiplied by itself.\n"
          "Exact when x is the square of a fraction: Sqrt(9/4) = 3/2, Sqrt(2^200) = 2^100. Otherwise it is rounded to "
          "N + G digits: Sqrt(2) = 1.414213562...\n"
-         "Sqrt(-4) is an error: a negative number has no real square root. Sqrt(x) is the same as x^(1/2)."},
+         "Sqrt(-4) is an error: a negative number has no real square root. With complex results on (settings) it is "
+         "2i. A complex x gives the root with a real part >= 0: Sqrt(3 + 4i) = 2 + i. Sqrt(x) is the same as x^(1/2)."},
         {"Cbrt", {{{"x", "any number"}}},
          "The cube root of x: the number that gives x when taken three times. Cbrt(27/8) = 3/2, and a negative x has "
          "a negative cube root: Cbrt(-8) = -2.\n"
@@ -29,7 +30,8 @@ namespace {
         {"Ln", {{{"x", "a number > 0"}}},
          "The natural logarithm of x (to the base e): the power of e that gives x. Ln(E) = 1, Ln(Exp(2)) = 2.\n"
          "Only Ln(1) = 0 is exact. Close to 1 all digits stay right: Ln(1 + 10^-50) = 9.99...e-51.\n"
-         "Ln(0) and Ln of a negative number are errors."},
+         "Ln(0) and Ln of a negative number are errors. With complex results on (settings), Ln(-1) = Pi i. For a "
+         "complex z, Ln(z) = Ln(Abs(z)) + Arg(z) i."},
         {"Log", {{{"b", "the base, > 0 and not 1"}, {"x", "a number > 0"}}},
          "The logarithm of x to the base b: the power of b that gives x. Log(2, 8) = 3, Log(10, 0.001) = -3.\n"
          "Exact when the result is a fraction: Log(4, 8) = 3/2, Log(9, 1/27) = -3/2. Otherwise rounded: Log(10, 2) = "
@@ -102,14 +104,27 @@ namespace {
          "The inverse of Tanh: the number whose Tanh is x. Atanh(x) = Ln((1 + x) / (1 - x)) / 2.\n"
          "Atanh(0) = 0 is exact, all other results are rounded. -1, 1 and numbers outside give an error."},
 
+        // ---- Complex numbers ----
+        {"Re", {{{"z", "a complex number"}}},
+         "The real part of z: Re(3 + 4i) = 3. For a real number x it is x.\n"
+         "Complex numbers are written with i: 3 + 4i, or 3 + 4*i. i^2 = -1."},
+        {"Im", {{{"z", "a complex number"}}},
+         "The imaginary part of z, a real number: Im(3 + 4i) = 4. For a real number it is 0."},
+        {"Conj", {{{"z", "a complex number"}}},
+         "The complex conjugate: the sign of the imaginary part changes. Conj(3 + 4i) = 3 - 4i.\n"
+         "z * Conj(z) = Abs(z)^2 is real."},
+        {"Arg", {{{"z", "a complex number"}}},
+         "The angle of z on the complex plane, from -Pi to Pi (Pi itself for the negative numbers): Arg(i) = Pi/2, "
+         "Arg(-1) = Pi. Abs(z) is its size, so z = Abs(z) * Exp(Arg(z) i)."},
+
         // ---- Rounding, parts and size ----
         {"Abs", {{{"x", "any number"}}},
          "The distance of x from 0, so the number without its sign: Abs(-3) = 3, Abs(5/2) = 5/2.\n"
-         "Always exact when x is."},
+         "Always exact when x is. For a complex number its size: Abs(3 + 4i) = 5."},
         {"Sign", {{{"x", "any number"}}},
          "The sign of x: -1 for a negative number, 0 for 0, 1 for a positive number. Sign(-2.5) = -1.\n"
          "Exact when x is. With a rounded x close to 0 the result is marked as rounded, because x could have the other "
-         "sign."},
+         "sign. For a complex z it is z / Abs(z): Sign(3 + 4i) = 3/5 + 4i/5."},
         {"Round", {{{"x", "the number"}}, {{"x", "the number"}, {"d", "digits after the point; negative: before"}}},
          "Rounds x to the nearest whole number. A number exactly in the middle goes away from 0: Round(2.5) = 3, "
          "Round(-2.5) = -3.\n"
@@ -227,7 +242,7 @@ namespace {
          "Sum([1, 2, 3]) = 6 adds the numbers of a list; an empty list gives 0.\n"
          "Sum(k=a, b, f) adds f for every whole number k from a to b: Sum(k=1, 5, k^2) = 1 + 4 + 9 + 16 + 25 = 55. "
          "If f is a list, the result is a list: Sum(k=1, 3, [k, k^2]) = [6, 14].\n"
-         "Any name works for k (except i, which is kept for complex numbers), and k only exists inside the Sum. a and b "
+         "Any name works for k (except i, the imaginary unit), and k only exists inside the Sum. a and b "
          "are whole numbers; if b < a, the result is 0. At most 10^9 steps.\n"
          "The steps are calculated with more guard digits, so the rounding of many steps does not reach the N digits."},
         {"Prod", {{{"list", "a list of numbers"}},
@@ -282,6 +297,38 @@ namespace {
         {"Cross", {{{"a", "a list of 3 numbers"}, {"b", "a list of 3 numbers"}}},
          "The cross product of two vectors in space: a vector at a right angle to both, as long as the area of the "
          "parallelogram they span. Cross([1, 0, 0], [0, 1, 0]) = [0, 0, 1]."},
+
+        {"Det", {{{"A", "a square matrix, like [[1, 2], [3, 4]]"}}},
+         "The determinant: Det([[1, 2], [3, 4]]) = 1 * 4 - 2 * 3 = -2. 0 when the rows depend on each other.\n"
+         "Gaussian elimination, exact with exact numbers (fractions). The numbers can be complex."},
+        {"Inv", {{{"A", "a square matrix"}}},
+         "The inverse matrix: Inv(A) @ A = Identity(n). Inv([[2, 0], [0, 4]]) = [[1/2, 0], [0, 1/4]].\n"
+         "A matrix with the determinant 0 has none: that is an error. Exact with exact numbers."},
+        {"Transpose", {{{"A", "a matrix, or a vector"}}},
+         "The rows become the columns: Transpose([[1, 2], [3, 4]]) = [[1, 3], [2, 4]]. A vector [1, 2] becomes the "
+         "column [[1], [2]]."},
+        {"Trace", {{{"A", "a square matrix"}}},
+         "The sum of the numbers on the diagonal: Trace([[1, 2], [3, 4]]) = 5."},
+        {"Rank", {{{"A", "a matrix"}}},
+         "The number of rows that do not depend on the others: Rank([[1, 2], [2, 4]]) = 1, because the second row is "
+         "twice the first. The number of non-zero rows of Rref(A)."},
+        {"Rref", {{{"A", "a matrix"}}},
+         "The reduced row echelon form (Gauss-Jordan elimination): each row starts with a 1 that is the only number "
+         "in its column. Rref([[1, 2, 3], [2, 4, 7]]) = [[1, 2, 0], [0, 0, 1]].\n"
+         "With rounded numbers, numbers that are tiny against the others (below 10^-N of the biggest) count as 0."},
+        {"Linsolve", {{{"A", "a square matrix"}, {"b", "a vector with a number per row of A, or a matrix"}}},
+         "Solves the linear system A @ x = b: Linsolve([[1, 1], [1, -1]], [3, 1]) = [2, 1] (x + y = 3, x - y = 1).\n"
+         "Exact with exact numbers. A b with several columns solves for each column. When the determinant of A is 0 "
+         "there is no single solution: that is an error."},
+        {"Identity", {{{"n", "the size, from 1 to 1000"}}},
+         "The n x n identity matrix: 1 on the diagonal, 0 elsewhere. Identity(2) = [[1, 0], [0, 1]]. A @ Identity(n) = A."},
+        {"Mpow", {{{"A", "a square matrix"}, {"n", "a whole number"}}},
+         "A @ A @ ... @ A, n times: Mpow([[1, 1], [1, 0]], 10) = [[89, 55], [55, 34]] (Fibonacci numbers). "
+         "Mpow(A, 0) = Identity(n), and a negative n uses Inv(A).\n"
+         "A^n is something else: it takes the power of every number."},
+        {"Shape", {{{"A", "a matrix or a vector"}}},
+         "The number of rows and columns: Shape([[1, 2, 3], [4, 5, 6]]) = [2, 3]. A vector gives its length: "
+         "Shape([1, 2, 3]) = [3]."},
 
         // ---- Statistics ----
         {"Avg", {{{"list", "a list of numbers"}}, {{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},

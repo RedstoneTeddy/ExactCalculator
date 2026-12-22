@@ -45,6 +45,7 @@ namespace {
         Check_text("Empty", Show("", none), "");
         Check_text("Unfinished", Show("Round(Sqrt(2), ", none), "B{Round}P{(}B{Sqrt}P{(}N{2}P{), }");
         Check_text("Not a token", Show("2x @ 3", none), "N{2}P{x @ }N{3}");
+        Check_text("Imaginary numbers", Show("3 + 4i - i", none), "N{3}P{ + }N{4i}P{ - }B{i}");
         Check_text("Lists", Show("[1, 2][0]", none), "P{[}N{1}P{, }N{2}P{][}N{0}P{]}");
 
         // A variable of the user with the name of a constant is the user's
@@ -77,7 +78,7 @@ namespace {
         Check_text("Fine", Error_at("Sqrt(2) + x"), "none");
         Check_text("Unfinished is fine", Error_at("2 + (3"), "none");
         Check_text("Number and name", Error_at("1 + 2x"), "4+2");
-        Check_text("Unknown sign", Error_at("3 @ 4"), "2+1");
+        Check_text("Unknown sign", Error_at("3 $ 4"), "2+1");
         Check_text("Two points: the second", Error_at("1.2.3"), "3+1");
         Check_text("Commands are not checked", Error_at("/save a@b"), "none");
         Check_text("Empty", Error_at(""), "none");

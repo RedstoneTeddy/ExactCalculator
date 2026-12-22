@@ -114,6 +114,7 @@ namespace {
         Add_info(result, "Fraction behind the number = " + On_off(own.show_fraction, defaults.output.show_fraction));
         Add_info(result, "Digits in groups = " + On_off(own.group_digits, defaults.output.group_digits));
         Add_info(result, "Time behind the result = " + On_off(own.show_time, defaults.show_time));
+        Add_info(result, "Complex results (Sqrt(-4) = 2i) = " + On_off(own.complex_results, defaults.complex_results));
         const dSettings::Effective_settings effective = lang::Get_effective_settings(defaults, own);
         Add_info(result, std::format("Calculations use N + G = {} digits", effective.precision.Working_digits()));
         Add_info(result, std::string(lang::SETTINGS_NOTE));

@@ -15,6 +15,9 @@ namespace dNumber {
     struct Precision {
         std::int32_t significant_digits = 100; // N: digits the user can trust
         std::int32_t guard_digits = 20;        // G: extra hidden digits, so rounding errors do not reach the N digits
+        // Real numbers may give complex results: Sqrt(-4) = 2i, Ln(-1) = Pi i. Otherwise those are errors. With i,
+        // complex numbers always work. (Not a precision, but it travels with it into every calculation.)
+        bool complex_results = false;
 
         // Every decimal is calculated with this many digits
         std::int64_t Working_digits() const {

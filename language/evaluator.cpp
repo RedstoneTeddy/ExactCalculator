@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "../functions/builtins.hpp"
+#include "../functions/complex_functions.hpp"
 #include "../functions/constants.hpp"
 #include "../functions/decimal_tools.hpp"
 #include "../functions/list_functions.hpp"
@@ -21,6 +22,7 @@
 #include "calculus.hpp"
 #include "language_error.hpp"
 #include "list_builtins.hpp"
+#include "matrix.hpp"
 
 // "Library-private" functions
 namespace {
@@ -79,6 +81,27 @@ namespace {
             items.emplace_back(std::move(number));
         }
         return Value::Make_list(std::move(items));
+    }
+
+    // The same complex number with another exact flag (only "false" makes sense)
+    num::Complex Complex_with_exact(const num::Complex& value, bool exact, const dNumber::Precision& precision) {
+        return num::Complex(fn::With_exact(value.Get_real(), exact, precision), fn::With_exact(value.Get_imaginary(), exact, precision));
+    }
+
+    num::Complex Round_to_precision(const num::Complex& value, const dNumber::Precision& precision) {
+        return num::Complex(fn::Round_to_precision(value.Get_real(), precision), fn::Round_to_precision(value.Get_imaginary(), precision));
+    }
+
+    // "<" for the messages about complex numbers
+    std::string_view Operator_text(Operation operation) {
+        switch (operation) {
+            case Operation::LESS:          return "<";
+            case Operation::GREATER:       return ">";
+            case Operation::LESS_EQUAL:    return "<=";
+            case Operation::GREATER_EQUAL: return ">=";
+            case Operation::MODULO:        return "%";
+            default:                       return "this operator";
+        }
     }
 
     bool All_exact(const std::vector<Value>& values) {
@@ -192,12 +215,7 @@ namespace {
 
         Value Evaluate_node(const Node& node) {
             switch (node.kind) {
-                case Node_kind::NUMBER: {
-                    Value value(Number::From_text(node.text, this->precision));
-                    this->Note_loss(node, true, value, "This number has more than " + this->Working_digits_text()
-                                                       + " digits, so it was rounded");
-                    return value;
-                }
+                case Node_kind::NUMBER: return this->Evaluate_number(node);
                 case Node_kind::NAME:   return this->Evaluate_name(node);
                 case Node_kind::UNARY:  return this->Evaluate_unary(node);
                 case Node_kind::BINARY: return this->Evaluate_binary(node);
@@ -211,6 +229,18 @@ namespace {
                     break;
             }
             throw Language_error("Unknown kind of node (a bug)", node.span);
+        }
+
+        // Not on the way of a recursion, so its stack frame is kept out of Evaluate_node (see Combine)
+        [[gnu::noinline]] Value Evaluate_number(const Node& node) {
+            // "4i" is an imaginary number
+            const bool imaginary = node.text.ends_with('i');
+            const std::string_view digits = std::string_view(node.text).substr(0, node.text.size() - (imaginary ? 1 : 0));
+            const Number number = Number::From_text(digits, this->precision);
+            Value value = imaginary ? Value(num::Complex(Number(), number)) : Value(number);
+            this->Note_loss(node, true, value, "This number has more than " + this->Working_digits_text()
+                                               + " digits, so it was rounded");
+            return value;
         }
 
         std::string Working_digits_text() const {
@@ -288,6 +318,9 @@ namespace {
                 this->Note_loss(node, true, *this->variables.ans, "ans was already rounded");
                 return *this->variables.ans;
             }
+            if (node.text == fn::I_NAME) { // Never a variable (lang::Is_reserved_name)
+                return Value(num::Complex(Number(), Number::From_int(1)));
+            }
             if (const Value* local = this->Find_local(node.text)) {
                 return *local; // A rounded argument was marked where it was calculated, a loop variable is exact
             }
@@ -301,10 +334,6 @@ namespace {
                 }
                 if (const fn::Builtin* builtin = fn::Find_builtin(node.text)) {
                     throw Language_error(std::string(builtin->name) + " is a function, write " + std::string(builtin->usage), node.span);
-                }
-                if (lang::Is_reserved_name(node.text)) {
-                    throw Language_error("i is kept for complex numbers, which come in a later version (for a loop, "
-                                         "use another name, like k)", node.span);
                 }
                 throw Language_error("\"" + node.text + "\" is not defined", node.span);
             }
@@ -328,12 +357,19 @@ namespace {
         }
 
         Value Evaluate_unary(const Node& node) {
-            const Value value = this->Evaluate(*node.children[0]);
+            return this->Apply_unary(node, this->Evaluate(*node.children[0]));
+        }
+
+        [[gnu::noinline]] Value Apply_unary(const Node& node, const Value& value) {
             switch (node.operation) {
-                case Operation::NEGATE: return lang::Element_wise(value, [](const Number& number) { return num::Negate(number); });
+                case Operation::NEGATE:
+                    return lang::Element_wise(value, [](const Number& number) { return num::Negate(number); },
+                                              [](const num::Complex& number) { return num::Negate(number); });
                 case Operation::NOT:
                     return lang::Element_wise(value, [&](const Number& number) {
                         return Make_truth(number.Is_zero(), number.Is_exact(), this->precision);
+                    }, [&](const num::Complex& number) { // Never 0
+                        return num::Complex(Make_truth(false, number.Is_exact(), this->precision));
                     });
                 default:                return value; // PLUS
             }
@@ -343,52 +379,108 @@ namespace {
             const Value left = this->Evaluate(*node.children[0]);
             const bool logic = node.operation == Operation::AND || node.operation == Operation::OR;
             // "&" and "|" only calculate the right side when needed, like in C: "0 & (1/0)" is 0.
-            // A list on the left needs the right side for its other items.
+            // A list on the left needs the right side for its other items. A complex number is never 0.
             if (logic && !left.Is_list()) {
-                const Number& number = left.Get_number();
-                if (node.operation == Operation::AND && number.Is_zero()) {
-                    return Make_truth(false, number.Is_exact(), this->precision);
+                const bool left_zero = !left.Is_complex() && left.Get_number().Is_zero();
+                if (node.operation == Operation::AND && left_zero) {
+                    return Make_truth(false, left.Is_exact(), this->precision);
                 }
-                if (node.operation == Operation::OR && !number.Is_zero()) {
-                    return Make_truth(true, number.Is_exact(), this->precision);
+                if (node.operation == Operation::OR && !left_zero) {
+                    return Make_truth(true, left.Is_exact(), this->precision);
                 }
             }
-            const Value right = this->Evaluate(*node.children[1]);
+            return this->Combine(node, left, this->Evaluate(*node.children[1]));
+        }
+
+        // The math of a binary operation. Recursive user functions go through Evaluate_binary for every level
+        // ("1 + down(n - 1)"), so all the locals of the math stay in this frame, not in the frames of the recursion
+        // (the stack of Linux has room for about 1000 levels).
+        [[gnu::noinline]] Value Combine(const Node& node, const Value& left, const Value& right) {
+            const bool logic = node.operation == Operation::AND || node.operation == Operation::OR;
             const bool inputs_exact = left.Is_exact() && right.Is_exact();
+            if (node.operation == Operation::MATRIX_MULTIPLY) {
+                Value result;
+                try {
+                    result = lang::Matrix_multiply(left, right, this->precision, this->cancel);
+                } catch (const fn::Argument_error& e) {
+                    throw Language_error(e.what(), node.children.at(e.Get_index())->span);
+                }
+                this->Note_loss(node, inputs_exact, result, this->Rounded_result_reason());
+                return result;
+            }
             // Lists go item by item: [1, 2] + [3, 4] = [4, 6], [1, 2] * 3 = [3, 6]
             const std::array<Value, 2> values{left, right};
-            const auto element_wise = [&](const lang::Number_function& function) {
-                return lang::Element_wise(values, function, this->cancel);
+            const auto element_wise = [&](const lang::Scalar_functions& functions) {
+                return lang::Element_wise(values, functions, this->cancel);
             };
             if (logic) {
                 const bool is_and = node.operation == Operation::AND;
-                return element_wise([&](const std::vector<Number>& numbers) {
-                    const bool left_true = !numbers[0].Is_zero();
+                const auto truth = [&](bool left_true, bool right_true, bool left_exact, bool right_exact) {
                     if (left_true != is_and) { // Decided by the left side alone, like above
-                        return Make_truth(left_true, numbers[0].Is_exact(), this->precision);
+                        return Make_truth(left_true, left_exact, this->precision);
                     }
-                    return Make_truth(!numbers[1].Is_zero(), numbers[0].Is_exact() && numbers[1].Is_exact(), this->precision);
-                });
+                    return Make_truth(right_true, left_exact && right_exact, this->precision);
+                };
+                return element_wise({[&](const std::vector<Number>& numbers) {
+                    return truth(!numbers[0].Is_zero(), !numbers[1].Is_zero(), numbers[0].Is_exact(), numbers[1].Is_exact());
+                }, [&](const std::vector<num::Complex>& numbers) {
+                    return num::Complex(truth(!numbers[0].Is_zero(), !numbers[1].Is_zero(), numbers[0].Is_exact(), numbers[1].Is_exact()));
+                }});
             }
             if (Is_comparison(node.operation)) {
                 // Exact, also for rounded values; the result is only as exact as the values were
-                return element_wise([&](const std::vector<Number>& numbers) {
+                lang::Scalar_functions comparison{[&](const std::vector<Number>& numbers) {
                     return Make_truth(Comparison_holds(node.operation, num::Compare(numbers[0], numbers[1])),
                                       numbers[0].Is_exact() && numbers[1].Is_exact(), this->precision);
-                });
+                }};
+                if (node.operation == Operation::EQUAL || node.operation == Operation::NOT_EQUAL) {
+                    comparison.complex = [&](const std::vector<num::Complex>& numbers) {
+                        const bool equal = num::Equal(numbers[0], numbers[1]);
+                        return num::Complex(Make_truth(equal == (node.operation == Operation::EQUAL),
+                                                       numbers[0].Is_exact() && numbers[1].Is_exact(), this->precision));
+                    };
+                } else {
+                    comparison.complex_error = "Complex numbers can not be compared with " + std::string(Operator_text(node.operation))
+                                             + " (only with == and !=)";
+                }
+                return element_wise(comparison);
             }
             if (node.operation == Operation::POWER) {
                 // Roots and logarithms are in functions/, like the built-in functions
                 fn::Call_context context{this->precision, this->random, this->cancel};
-                Value result = element_wise([&](const std::vector<Number>& numbers) { return fn::Power(numbers[0], numbers[1], context); });
+                lang::Scalar_functions power{
+                    [&](const std::vector<Number>& numbers) { return fn::Power(numbers[0], numbers[1], context); },
+                    [&](const std::vector<num::Complex>& numbers) { return fn::Complex_power(numbers[0], numbers[1], context); }};
+                if (this->precision.complex_results) {
+                    power.needs_complex = [](const std::vector<Number>& numbers) { return fn::Power_needs_complex(numbers[0], numbers[1]); };
+                }
+                Value result = element_wise(power);
                 this->Note_loss(node, inputs_exact, result, this->Reason_of(context));
                 return result;
             }
-            Value result = element_wise([&](const std::vector<Number>& numbers) {
+            lang::Scalar_functions arithmetic{[&](const std::vector<Number>& numbers) {
                 return this->Calculate(node.operation, numbers[0], numbers[1]);
-            });
+            }};
+            if (node.operation == Operation::MODULO) {
+                arithmetic.complex_error = "% needs real numbers, not complex numbers";
+            } else {
+                arithmetic.complex = [&](const std::vector<num::Complex>& numbers) {
+                    return this->Calculate_complex(node.operation, numbers[0], numbers[1]);
+                };
+            }
+            Value result = element_wise(arithmetic);
             this->Note_loss(node, inputs_exact, result, this->Rounded_result_reason());
             return result;
+        }
+
+        num::Complex Calculate_complex(Operation operation, const num::Complex& left, const num::Complex& right) const {
+            switch (operation) {
+                case Operation::ADD:      return num::Add(left, right, this->precision);
+                case Operation::SUBTRACT: return num::Subtract(left, right, this->precision);
+                case Operation::MULTIPLY: return num::Multiply(left, right, this->precision);
+                case Operation::DIVIDE:   return num::Divide(left, right, this->precision);
+                default: throw std::runtime_error("Unknown operation (a bug)");
+            }
         }
 
         Number Calculate(Operation operation, const Number& left, const Number& right) const {
@@ -467,10 +559,19 @@ namespace {
         Value Call_builtin(const Node& node, const fn::Builtin& builtin, const std::vector<Value>& arguments,
                            fn::Call_context& context, bool& from_list) {
             switch (builtin.kind) {
-                case fn::Builtin_kind::NORMAL:
-                    return lang::Element_wise(arguments, [&](const std::vector<Number>& numbers) {
-                        return builtin.function(numbers, context);
-                    }, this->cancel);
+                case fn::Builtin_kind::NORMAL: {
+                    lang::Scalar_functions functions{[&](const std::vector<Number>& numbers) { return builtin.function(numbers, context); }};
+                    functions.complex_error = std::string(builtin.name) + " needs real numbers, not complex numbers";
+                    if (const fn::Complex_version* complex = fn::Find_complex_version(builtin.name)) {
+                        functions.complex = [&context, complex](const std::vector<num::Complex>& numbers) {
+                            return complex->function(numbers, context);
+                        };
+                        if (this->precision.complex_results && complex->needs_complex != nullptr) {
+                            functions.needs_complex = [complex](const std::vector<Number>& numbers) { return complex->needs_complex(numbers); };
+                        }
+                    }
+                    return lang::Element_wise(arguments, functions, this->cancel);
+                }
                 case fn::Builtin_kind::REDUCE: {
                     const fn::Arguments numbers = this->Numbers_of(node, builtin, arguments, from_list);
                     if (numbers.empty()) {
@@ -482,7 +583,7 @@ namespace {
                 case fn::Builtin_kind::LIST_RESULT:
                     return List_of(builtin.list_function(this->Numbers_of(node, builtin, arguments, from_list), context));
                 case fn::Builtin_kind::NUMBER_TO_LIST:
-                    return this->Number_to_list(arguments[0], builtin, context);
+                    return this->Number_to_list(arguments[0], builtin, context, node.children[0]->span);
                 case fn::Builtin_kind::VALUES: {
                     const lang::List_function function = lang::Find_list_function(builtin.name);
                     if (function == nullptr) {
@@ -495,6 +596,10 @@ namespace {
                     if (!arguments[0].Is_list()) {
                         throw Language_error(fn::Describe_argument_count(builtin), node.children[0]->span);
                     }
+                    const std::vector<Value>& items = arguments[0].Get_items();
+                    if (std::ranges::any_of(items, [](const Value& item) { return item.Is_complex(); })) {
+                        return this->Complex_sum(node, builtin, items);
+                    }
                     const fn::Arguments numbers = this->Numbers_of(node, builtin, arguments, from_list);
                     return builtin.kind == fn::Builtin_kind::SUM ? fn::Sum_of(numbers, context) : fn::Product_of(numbers, context);
                 }
@@ -504,7 +609,7 @@ namespace {
                         if (arguments[i].Is_list()) {
                             throw Language_error(std::string(builtin.name) + " needs numbers here, not a list", node.children[i]->span);
                         }
-                        numbers.push_back(arguments[i].Get_number());
+                        numbers.push_back(Real_at(arguments[i], node.children[i]->span));
                     }
                     return List_of(fn::Range(numbers, context, lang::MAX_LIST_LENGTH));
                 }
@@ -518,14 +623,32 @@ namespace {
             }
         }
 
+        // Sum(list) and Prod(list) of a list with complex numbers
+        Value Complex_sum(const Node& node, const fn::Builtin& builtin, const std::vector<Value>& items) const {
+            const bool product = builtin.kind == fn::Builtin_kind::PRODUCT;
+            const dNumber::Precision steps = fn::Loop_precision(this->precision, items.size());
+            num::Complex result(Number::From_int(product ? 1 : 0));
+            for (const Value& item : items) {
+                if (item.Is_list()) {
+                    throw Language_error(std::string(builtin.name) + " needs a list of numbers, not lists in a list", node.children[0]->span);
+                }
+                num::Check_cancel(this->cancel);
+                result = product ? num::Multiply(result, item.Get_complex(), steps) : num::Add(result, item.Get_complex(), steps);
+            }
+            return Value(Round_to_precision(result, this->precision));
+        }
+
         // Factor(12) = [2, 2, 3], and Factor([12, 15]) = [[2, 2, 3], [3, 5]]
-        Value Number_to_list(const Value& value, const fn::Builtin& builtin, fn::Call_context& context) {
+        Value Number_to_list(const Value& value, const fn::Builtin& builtin, fn::Call_context& context, const dLanguage::Span& span) {
             if (!value.Is_list()) {
+                if (value.Is_complex()) {
+                    throw Language_error(std::string(builtin.name) + " needs real numbers, not complex numbers", span);
+                }
                 return List_of(builtin.list_function(fn::Arguments{value.Get_number()}, context));
             }
             std::vector<Value> items;
             for (const Value& item : value.Get_items()) {
-                items.push_back(this->Number_to_list(item, builtin, context));
+                items.push_back(this->Number_to_list(item, builtin, context, span));
             }
             return Value::Make_list(std::move(items));
         }
@@ -541,6 +664,9 @@ namespace {
                     if (item.Is_list()) {
                         throw Language_error(name + " needs a list of numbers, not lists in a list", node.children[0]->span);
                     }
+                    if (item.Is_complex()) {
+                        throw Language_error(name + " needs real numbers, not complex numbers", node.children[0]->span);
+                    }
                     numbers.push_back(item.Get_number());
                 }
                 return numbers;
@@ -548,6 +674,9 @@ namespace {
             for (std::size_t i = 0; i < arguments.size(); i++) {
                 if (arguments[i].Is_list()) {
                     throw Language_error(name + " takes numbers, or one list: " + name + "([1, 2, 3])", node.children[i]->span);
+                }
+                if (arguments[i].Is_complex()) {
+                    throw Language_error(name + " needs real numbers, not complex numbers", node.children[i]->span);
                 }
                 numbers.push_back(arguments[i].Get_number());
             }
@@ -598,19 +727,23 @@ namespace {
         Value Evaluate_if(const Node& node) {
             const Value condition = this->Evaluate(*node.children[0]);
             if (!condition.Is_list()) {
-                const Number& truth = condition.Get_number();
-                Value result = this->Evaluate(*node.children[truth.Is_zero() ? 2 : 1]);
-                if (!truth.Is_exact()) { // With a rounded condition the branch itself could be the wrong one
+                const bool is_zero = !condition.Is_complex() && condition.Get_number().Is_zero(); // Complex: never 0
+                Value result = this->Evaluate(*node.children[is_zero ? 2 : 1]);
+                if (!condition.Is_exact()) { // With a rounded condition the branch itself could be the wrong one
                     result = this->With_exact(result, false);
                 }
                 return result;
             }
             const std::array<Value, 3> values{condition, this->Evaluate(*node.children[1]), this->Evaluate(*node.children[2])};
             try {
-                return lang::Element_wise(values, [&](const std::vector<Number>& numbers) {
+                lang::Scalar_functions choose{[&](const std::vector<Number>& numbers) {
                     const Number& chosen = numbers[0].Is_zero() ? numbers[2] : numbers[1];
                     return fn::With_exact(chosen, chosen.Is_exact() && numbers[0].Is_exact(), this->precision);
-                }, this->cancel);
+                }, [&](const std::vector<num::Complex>& numbers) {
+                    const num::Complex& chosen = numbers[0].Is_zero() ? numbers[2] : numbers[1];
+                    return Complex_with_exact(chosen, chosen.Is_exact() && numbers[0].Is_exact(), this->precision);
+                }};
+                return lang::Element_wise(values, choose, this->cancel);
             } catch (const fn::Argument_error& e) {
                 throw Language_error(e.what(), node.children.at(e.Get_index())->span);
             }
@@ -618,7 +751,8 @@ namespace {
 
         // Every number of the value with this exact flag (only "false" makes sense: a known value can not become exact)
         Value With_exact(const Value& value, bool exact) const {
-            return lang::Element_wise(value, [&](const Number& number) { return fn::With_exact(number, exact, this->precision); });
+            return lang::Element_wise(value, [&](const Number& number) { return fn::With_exact(number, exact, this->precision); },
+                                      [&](const num::Complex& number) { return Complex_with_exact(number, exact, this->precision); });
         }
 
         // Sum(k=a, b, f) and Prod(k=a, b, f)
@@ -661,15 +795,19 @@ namespace {
                 all_exact = all_exact && term.Is_exact();
                 // A list as f gives a list: Sum(k=1, 3, [k, k^2]) = [6, 14]
                 const std::array<Value, 2> values{result, term};
-                result = lang::Element_wise(values, [&](const std::vector<Number>& numbers) {
+                result = lang::Element_wise(values, lang::Scalar_functions{[&](const std::vector<Number>& numbers) {
                     return product ? num::Multiply(numbers[0], numbers[1], this->precision)
                                    : num::Add(numbers[0], numbers[1], this->precision);
-                }, this->cancel);
+                }, [&](const std::vector<num::Complex>& numbers) {
+                    return product ? num::Multiply(numbers[0], numbers[1], this->precision)
+                                   : num::Add(numbers[0], numbers[1], this->precision);
+                }}, this->cancel);
                 i += num::BigInt(1);
             }
             this->loop_variables.pop_back();
             this->precision = outer_precision;
-            result = lang::Element_wise(result, [&](const Number& number) { return fn::Round_to_precision(number, this->precision); });
+            result = lang::Element_wise(result, [&](const Number& number) { return fn::Round_to_precision(number, this->precision); },
+                                        [&](const num::Complex& number) { return Round_to_precision(number, this->precision); });
             this->Note_loss(node, all_exact, result, this->Rounded_result_reason());
             return result;
         }
@@ -696,6 +834,28 @@ namespace {
             if (value.Is_list()) {
                 throw Language_error(function + " needs a number here, not a list", node.span);
             }
+            if (value.Is_complex()) {
+                throw Language_error(function + " needs a real number here, not a complex number", node.span);
+            }
+            return value.Get_number();
+        }
+
+        // The real number of a value that is no list; a complex number is an error at "span"
+        static const Number& Real_at(const Value& value, const dLanguage::Span& span) {
+            if (value.Is_complex()) {
+                throw Language_error("Expected a real number here, not a complex number", span);
+            }
+            return value.Get_number();
+        }
+
+        // The number of f in Integral, Solve and Limit: real, and not a list
+        static const Number& Real_of(const Value& value, const std::string& function, const Node& body) {
+            if (value.Is_list()) {
+                throw Language_error(function + " needs f to be a number, not a list", body.span);
+            }
+            if (value.Is_complex()) {
+                throw Language_error(function + " needs f to be a real number, not a complex number", body.span);
+            }
             return value.Get_number();
         }
 
@@ -718,10 +878,7 @@ namespace {
         lang::Real_function Function_of(const std::string& name, const Node& body, const std::string& function) {
             return [this, &name, &body, function](const Number& x) {
                 const Value value = this->Evaluate_with(name, x, body);
-                if (value.Is_list()) {
-                    throw Language_error(function + " needs f to be a number, not a list", body.span);
-                }
-                return value.Get_number();
+                return Real_of(value, function, body);
             };
         }
 
@@ -747,6 +904,8 @@ namespace {
             if (tree == nullptr) {
                 return lang::Element_wise(value, [&](const Number& number) {
                     return fn::With_exact(Number(), number.Is_exact() && point.Is_exact(), this->precision);
+                }, [&](const num::Complex& number) {
+                    return num::Complex(fn::With_exact(Number(), number.Is_exact() && point.Is_exact(), this->precision));
                 });
             }
             try {
@@ -786,10 +945,7 @@ namespace {
                     x = num::Add(a, num::Multiply(num::Subtract(b, a), part));
                 }
                 const Value value = this->Evaluate_with(name, Number::From_fraction(x, this->precision), body);
-                if (value.Is_list()) {
-                    throw Language_error("Integral needs f to be a number, not a list", body.span);
-                }
-                const std::optional<num::Fraction> exact = this->Exact_fraction(value.Get_number());
+                const std::optional<num::Fraction> exact = this->Exact_fraction(Real_of(value, "Integral", body));
                 if (!exact) {
                     return std::nullopt;
                 }
@@ -874,10 +1030,7 @@ namespace {
                 this->precision.guard_digits = normal.guard_digits + static_cast<std::int32_t>(more_digits);
                 const Value value = this->Evaluate_with(name, x, body);
                 this->precision = normal;
-                if (value.Is_list()) {
-                    throw Language_error(function + " needs f to be a number, not a list", body.span);
-                }
-                return value.Get_number();
+                return Real_of(value, function, body);
             };
         }
 
@@ -929,7 +1082,7 @@ namespace {
             const std::size_t saved_variables = this->loop_variables.size();
             try {
                 const Value value = this->Evaluate_with(name, x, body);
-                return !value.Is_list() && value.Get_number().Is_zero() && value.Is_exact();
+                return !value.Is_list() && !value.Is_complex() && value.Get_number().Is_zero() && value.Is_exact();
             } catch (const Language_error&) {
                 this->precision = saved_precision;
                 this->loop_variables.resize(saved_variables, {std::string(), Value()});
@@ -991,10 +1144,7 @@ namespace {
                 this->loop_variables.resize(saved_variables, {std::string(), Value()});
                 return std::nullopt;
             }
-            if (value.Is_list()) {
-                throw Language_error("Limit needs f to be a number, not a list", body.span);
-            }
-            return value.Get_number();
+            return Real_of(value, "Limit", body);
         }
 
         // The values close to the point only help to find the limit: what they lost is no reason for /why
@@ -1196,7 +1346,7 @@ namespace {
             if (limit.Is_list()) {
                 throw Language_error(function + " needs whole numbers as limits, not a list", node.span);
             }
-            const Number& value = limit.Get_number();
+            const Number& value = Real_at(limit, node.span);
             if (!value.Is_integer()) {
                 throw Language_error(function + " needs whole numbers as limits", node.span);
             }
@@ -1235,7 +1385,7 @@ namespace {
                 }
                 return Value::Make_list(std::move(selected));
             }
-            const Number& position = index.Get_number();
+            const Number& position = Real_at(index, index_node.span);
             const Value& item = items[this->Item_position(items, position, index_node)];
             // With a rounded index it could be another item
             return position.Is_exact() ? item : this->With_exact(item, false);
@@ -1311,7 +1461,7 @@ namespace {
             if (index.Is_list()) {
                 throw Language_error("Change one item at a time, like x[0] = 1", index_node.span);
             }
-            const Number& position = index.Get_number();
+            const Number& position = Real_at(index, index_node.span);
             std::vector<Value> items = list.Get_items();
             const std::size_t at = this->Item_position(items, position, index_node);
             if (child + 1 < node.children.size()) {

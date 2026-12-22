@@ -7,7 +7,7 @@
 #include "calculation_tools.hpp"
 
 // Tests for the functions of milestone 11: parts of numbers, hyperbolic functions, whole numbers, statistics and
-// the list functions. Also that i is kept for complex numbers.
+// the list functions. Also that i, the imaginary unit, can not get a value.
 // Reference digits come from Python's "decimal" module with 320 digits.
 
 using namespace calculation_tests;
@@ -294,7 +294,7 @@ namespace {
                    "Dot([[1]], [1])\n    ^^^^^ Dot needs a list of numbers, not lists in a list");
     }
 
-    // i is kept for complex numbers: it can not get a value in any way
+    // i is the imaginary unit: it can not get a value in any way
     void Test_reserved_i() {
         const std::string message = lang::RESERVED_NAME_MESSAGE;
         Check_text("Variable", Marked_error("i = 5"), "i = 5\n^ " + message);
@@ -306,8 +306,7 @@ namespace {
         Check_text("Solve", Marked_error("Solve(i=0, 1, i)"), "Solve(i=0, 1, i)\n      ^ " + message);
         Check_text("Derivative", Marked_error("Derivative(i=0, i)"), "Derivative(i=0, i)\n           ^ " + message);
         Check_text("Integral", Marked_error("Integral(i=0, 1, i)"), "Integral(i=0, 1, i)\n         ^ " + message);
-        Check_text("Read", Marked_error("2 * i"),
-                   "2 * i\n    ^ i is kept for complex numbers, which come in a later version (for a loop, use another name, like k)");
+        Check_text("Read", Result("2 * i"), "= 2i");
         Check_text("Capital I is free", Result("I = 5"), "= 5");
         Check_text("Longer names are free", Result("ii = 5"), "= 5");
     }
@@ -390,7 +389,7 @@ std::vector<Test> Get_more_functions_tests() {
         Make_test("More functions: Fib", Test_fibonacci),
         Make_test("More functions: statistics", Test_statistics),
         Make_test("More functions: lists", Test_lists),
-        Make_test("More functions: i is kept for complex numbers", Test_reserved_i),
+        Make_test("More functions: i can not get a value", Test_reserved_i),
         Make_test("More functions: Sec, Csc, Cot", Test_sec_csc_cot),
         Make_test("More functions: Inf", Test_inf),
         Make_random_test("More functions: random primes and factors", Test_random_primes),

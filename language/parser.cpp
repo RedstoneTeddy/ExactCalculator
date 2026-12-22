@@ -25,7 +25,7 @@ namespace {
         "Add", "Subtract", "Multiply", "Divide", "Modulo", "Power",
         "Negate", "Plus", "Not",
         "Less", "Greater", "Less_equal", "Greater_equal", "Equal", "Not_equal",
-        "And", "Or",
+        "And", "Or", "Matrix_multiply",
     };
 
     struct Binary_operator {
@@ -36,8 +36,9 @@ namespace {
     constexpr std::array<Binary_operator, 2> ADDITIVE = {{
         {Token_kind::PLUS, Operation::ADD}, {Token_kind::MINUS, Operation::SUBTRACT},
     }};
-    constexpr std::array<Binary_operator, 3> MULTIPLICATIVE = {{
+    constexpr std::array<Binary_operator, 4> MULTIPLICATIVE = {{
         {Token_kind::STAR, Operation::MULTIPLY}, {Token_kind::SLASH, Operation::DIVIDE}, {Token_kind::PERCENT, Operation::MODULO},
+        {Token_kind::AT, Operation::MATRIX_MULTIPLY},
     }};
     constexpr std::array<Binary_operator, 4> COMPARISONS = {{
         {Token_kind::LESS, Operation::LESS}, {Token_kind::GREATER, Operation::GREATER},

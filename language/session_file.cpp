@@ -31,19 +31,11 @@ namespace {
     // ---- Values: every digit and the exact flag ----
     //   {"fraction": "1/3", "exact": true}
     //   {"decimal": "14142135623730950488e-19", "exact": false}
+    //   {"complex": [<real part>, <imaginary part>]}, the parts like numbers
     //   {"list": [<values>]}
 
-    ordered_json Value_to_json(const Value& value) {
+    ordered_json Number_to_json(const num::Number& number) {
         ordered_json object;
-        if (value.Is_list()) {
-            ordered_json items = ordered_json::array();
-            for (const Value& item : value.Get_items()) {
-                items.push_back(Value_to_json(item));
-            }
-            object["list"] = std::move(items);
-            return object;
-        }
-        const num::Number& number = value.Get_number();
         if (number.Is_fraction()) {
             object["fraction"] = num::To_text(number.Get_fraction());
         } else {
@@ -54,6 +46,25 @@ namespace {
         return object;
     }
 
+    ordered_json Value_to_json(const Value& value) {
+        if (value.Is_list()) {
+            ordered_json items = ordered_json::array();
+            for (const Value& item : value.Get_items()) {
+                items.push_back(Value_to_json(item));
+            }
+            ordered_json object;
+            object["list"] = std::move(items);
+            return object;
+        }
+        if (value.Is_complex()) {
+            ordered_json object;
+            object["complex"] = ordered_json::array({Number_to_json(value.Get_complex().Get_real()),
+                                                     Number_to_json(value.Get_complex().Get_imaginary())});
+            return object;
+        }
+        return Number_to_json(value.Get_number());
+    }
+
     std::int64_t To_int64(std::string_view text) {
         std::int64_t value = 0;
         const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -62,6 +73,8 @@ namespace {
         }
         return value;
     }
+
+    num::Number Number_from_json(const json& object);
 
     // Throws std::runtime_error with a short reason. "depth": how deep in lists this value is.
     Value Value_from_json(const json& object, std::size_t depth = 0) {
@@ -81,6 +94,19 @@ namespace {
                 items.push_back(Value_from_json(item, depth + 1));
             }
             return Value::Make_list(std::move(items));
+        }
+        if (const auto complex = object.find("complex"); complex != object.end()) {
+            if (!complex->is_array() || complex->size() != 2) {
+                throw std::runtime_error("\"complex\" must be a list of two numbers");
+            }
+            return Value(num::Complex(Number_from_json((*complex)[0]), Number_from_json((*complex)[1])));
+        }
+        return Number_from_json(object);
+    }
+
+    num::Number Number_from_json(const json& object) {
+        if (!object.is_object()) {
+            throw std::runtime_error("it is not a number");
         }
         const auto exact = object.find("exact");
         if (exact == object.end() || !exact->is_boolean()) {
@@ -143,6 +169,7 @@ namespace {
         put("show_fraction", settings.show_fraction);
         put("group_digits", settings.group_digits);
         put("show_time", settings.show_time);
+        put("complex_results", settings.complex_results);
         return object;
     }
 
@@ -188,6 +215,7 @@ namespace {
         Read_bool(object, "show_fraction", settings.show_fraction, problems);
         Read_bool(object, "group_digits", settings.group_digits, problems);
         Read_bool(object, "show_time", settings.show_time, problems);
+        Read_bool(object, "complex_results", settings.complex_results, problems);
         return settings;
     }
 

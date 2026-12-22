@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "../data_classes/data_number.hpp"
+#include "complex.hpp"
 #include "number.hpp"
 
 namespace num {
@@ -20,6 +21,10 @@ namespace num {
 
     std::string To_text(const Fraction& value); // "-7/2", or "5" for a whole number
 
+    // "3 - 4i", "2i", "-i", "0.3333333333… + 0.5i (1/3 + i/2)": both parts like a number. The fraction behind it
+    // only when both parts are short fractions and one is cut off.
+    std::string To_text(const Complex& value, const dNumber::Output_settings& output, const dNumber::Precision& precision);
+
     // The space between groups of digits: a no-break space (U+00A0), so copying can tell it from other spaces and take
     // it out again. (A thin space would be nicer, but the font of the console does not have it.)
     inline const std::string GROUP_SPACE = "\xC2\xA0";
@@ -33,4 +38,7 @@ namespace num {
     // every digit of a whole number), a rounded one with its N digits and no "…" ("1.4142135623730950488",
     // "1.79e+30" when plain text would need zeros that are not really there).
     std::string To_input_text(const Number& number, const dNumber::Precision& precision);
+    // "1/3 - 2i/3", "1.4142135623730950488i": the imaginary part as a number with "i" (a fraction p/q as "pi/q", so
+    // it reads as (pi)/q)
+    std::string To_input_text(const Complex& value, const dNumber::Precision& precision);
 }

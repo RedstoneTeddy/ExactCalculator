@@ -70,6 +70,7 @@ namespace {
         Read_bool(object, "show_fraction", settings.output.show_fraction, problems);
         Read_bool(object, "group_digits", settings.output.group_digits, problems);
         Read_bool(object, "show_time", settings.show_time, problems);
+        Read_bool(object, "complex_results", settings.complex_results, problems);
     }
 }
 
@@ -81,6 +82,7 @@ namespace lang {
         effective.significant_digits = session.significant_digits.value_or(defaults.significant_digits);
         effective.guard_percent = session.guard_percent.value_or(defaults.guard_percent);
         effective.precision = dNumber::Make_precision(effective.significant_digits, effective.guard_percent);
+        effective.precision.complex_results = session.complex_results.value_or(defaults.complex_results);
         effective.output = defaults.output;
         effective.output.output_digits = session.output_digits.value_or(defaults.output.output_digits);
         effective.output.notation = session.notation.value_or(defaults.output.notation);
@@ -119,6 +121,7 @@ namespace lang {
             {"show_fraction", defaults.output.show_fraction},
             {"group_digits", defaults.output.group_digits},
             {"show_time", defaults.show_time},
+            {"complex_results", defaults.complex_results},
         };
         object["font_size"] = settings.font_size;
         object["ui_scale"] = settings.ui_scale;

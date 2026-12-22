@@ -61,6 +61,10 @@ namespace {
             }
             return;
         }
+        if (value.Is_complex()) { // Not on the real plane: a gap
+            sample.push_back(std::numeric_limits<double>::quiet_NaN());
+            return;
+        }
         const double y = value.Get_number().To_double();
         sample.push_back(std::isfinite(y) ? y : std::numeric_limits<double>::quiet_NaN());
     }
@@ -81,9 +85,9 @@ namespace {
         return sample;
     }
 
-    // The number of a curve: a list has no place on a curve
+    // The number of a curve: a list or a complex number has no place on a curve
     std::optional<double> Curve_coordinate(const lang::Value& value) {
-        if (value.Is_list()) {
+        if (value.Is_list() || value.Is_complex()) {
             return std::nullopt;
         }
         const double number = value.Get_number().To_double();
@@ -180,13 +184,21 @@ namespace {
             text += "]";
             return;
         }
-        const num::Number& number = value.Get_number();
-        if (number.Is_fraction()) {
-            text += num::To_text(number.Get_fraction());
-        } else {
-            text += number.Get_decimal().mantissa.To_text() + "e" + std::to_string(number.Get_decimal().exponent);
+        const auto number_text = [&](const num::Number& number) {
+            if (number.Is_fraction()) {
+                text += num::To_text(number.Get_fraction());
+            } else {
+                text += number.Get_decimal().mantissa.To_text() + "e" + std::to_string(number.Get_decimal().exponent);
+            }
+            text += number.Is_exact() ? "" : "~";
+        };
+        if (value.Is_complex()) {
+            number_text(value.Get_complex().Get_real());
+            text += "+i";
+            number_text(value.Get_complex().Get_imaginary());
+            return;
         }
-        text += number.Is_exact() ? "" : "~";
+        number_text(value.Get_number());
     }
 
     // Every name the functions use, also inside user functions they call, with its value or definition

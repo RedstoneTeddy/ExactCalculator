@@ -4,6 +4,7 @@
 #include <array>
 
 #include "basic_functions.hpp"
+#include "complex_functions.hpp"
 #include "hyperbolic_functions.hpp"
 #include "integer_functions.hpp"
 #include "list_functions.hpp"
@@ -48,6 +49,12 @@ namespace {
         {"Asinh", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Asinh, "Asinh(x)", "The x whose Sinh is the number: Asinh(Sinh(2)) = 2"},
         {"Acosh", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Acosh, "Acosh(x)", "The x >= 0 whose Cosh is the number (>= 1)"},
         {"Atanh", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Atanh, "Atanh(x)", "The x whose Tanh is the number (from -1 to 1)"},
+
+        {"Re", COMPLEX, 1, 1, Builtin_kind::NORMAL, fn::Re, "Re(z)", "The real part: Re(3 + 4i) = 3"},
+        {"Im", COMPLEX, 1, 1, Builtin_kind::NORMAL, fn::Im, "Im(z)", "The imaginary part: Im(3 + 4i) = 4"},
+        {"Conj", COMPLEX, 1, 1, Builtin_kind::NORMAL, fn::Conj, "Conj(z)", "The complex conjugate: Conj(3 + 4i) = 3 - 4i"},
+        {"Arg", COMPLEX, 1, 1, Builtin_kind::NORMAL, fn::Arg, "Arg(z)",
+         "The angle of z, from -Pi to Pi: Arg(i) = Pi/2. Abs(z) is its size."},
 
         {"Abs", ROUNDING, 1, 1, Builtin_kind::NORMAL, fn::Abs, "Abs(x)", "Distance from 0: Abs(-3) = 3"},
         {"Sign", ROUNDING, 1, 1, Builtin_kind::NORMAL, fn::Sign, "Sign(x)", "-1, 0 or 1: Sign(-2.5) = -1"},
@@ -111,10 +118,26 @@ namespace {
          "The running sums: Cumsum([1, 2, 3]) = [1, 3, 6]", fn::Cumsum},
         {"Range", LISTS, 2, 3, Builtin_kind::RANGE, nullptr, "Range(a, b), Range(a, b, step)",
          "The list a, a + step, ... up to b: Range(1, 4) = [1, 2, 3, 4]"},
-        {"Dot", LISTS, 2, 2, Builtin_kind::VALUES, nullptr, "Dot(a, b)", "Dot product of two vectors: Dot([1, 2], [3, 4]) = 11"},
-        {"Norm", LISTS, 1, 1, Builtin_kind::VALUES, nullptr, "Norm(v)", "Length of a vector: Norm([3, 4]) = 5"},
-        {"Cross", LISTS, 2, 2, Builtin_kind::VALUES, nullptr, "Cross(a, b)",
+
+        {"Dot", MATRICES, 2, 2, Builtin_kind::VALUES, nullptr, "Dot(a, b)", "Dot product of two vectors: Dot([1, 2], [3, 4]) = 11"},
+        {"Norm", MATRICES, 1, 1, Builtin_kind::VALUES, nullptr, "Norm(v)", "Length of a vector: Norm([3, 4]) = 5"},
+        {"Cross", MATRICES, 2, 2, Builtin_kind::VALUES, nullptr, "Cross(a, b)",
          "Cross product of two vectors in space: Cross([1, 0, 0], [0, 1, 0]) = [0, 0, 1]"},
+        {"Det", MATRICES, 1, 1, Builtin_kind::VALUES, nullptr, "Det(A)", "Determinant of a square matrix: Det([[1, 2], [3, 4]]) = -2"},
+        {"Inv", MATRICES, 1, 1, Builtin_kind::VALUES, nullptr, "Inv(A)", "Inverse of a square matrix: Inv(A) @ A = Identity(n)"},
+        {"Transpose", MATRICES, 1, 1, Builtin_kind::VALUES, nullptr, "Transpose(A)",
+         "Rows become columns: Transpose([[1, 2], [3, 4]]) = [[1, 3], [2, 4]]"},
+        {"Trace", MATRICES, 1, 1, Builtin_kind::VALUES, nullptr, "Trace(A)", "Sum of the diagonal: Trace([[1, 2], [3, 4]]) = 5"},
+        {"Rank", MATRICES, 1, 1, Builtin_kind::VALUES, nullptr, "Rank(A)", "Number of independent rows: Rank([[1, 2], [2, 4]]) = 1"},
+        {"Rref", MATRICES, 1, 1, Builtin_kind::VALUES, nullptr, "Rref(A)",
+         "Reduced row echelon form (Gauss-Jordan): Rref([[2, 4], [1, 3]]) = [[1, 0], [0, 1]]"},
+        {"Linsolve", MATRICES, 2, 2, Builtin_kind::VALUES, nullptr, "Linsolve(A, b)",
+         "The x with A @ x = b: Linsolve([[2, 0], [0, 4]], [2, 2]) = [1, 1/2]"},
+        {"Identity", MATRICES, 1, 1, Builtin_kind::VALUES, nullptr, "Identity(n)",
+         "The n x n identity matrix: Identity(2) = [[1, 0], [0, 1]]"},
+        {"Mpow", MATRICES, 2, 2, Builtin_kind::VALUES, nullptr, "Mpow(A, n)",
+         "Matrix power A @ A @ ... (n times), with Inv(A) for n < 0: Mpow([[1, 1], [1, 0]], 10) = [[89, 55], [55, 34]]"},
+        {"Shape", MATRICES, 1, 1, Builtin_kind::VALUES, nullptr, "Shape(A)", "Rows and columns: Shape([[1, 2, 3], [4, 5, 6]]) = [2, 3]"},
 
         {"Avg", STATISTICS, 1, fn::ANY_COUNT, Builtin_kind::REDUCE, fn::Avg, "Avg(list), Avg(a, b, ...)",
          "The mean: Avg([1, 2, 6]) = 3"},

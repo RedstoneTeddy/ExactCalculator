@@ -8,6 +8,7 @@
 #include "../functions/list_functions.hpp"
 #include "../functions/power_functions.hpp"
 #include "../number/cancel.hpp"
+#include "matrix.hpp"
 
 // "Library-private" functions
 namespace {
@@ -26,23 +27,39 @@ namespace {
         if (arguments[index].Is_list()) {
             throw Argument_error(index, std::string(function) + " needs a number here, not a list");
         }
+        if (arguments[index].Is_complex()) {
+            throw Argument_error(index, std::string(function) + " needs a real number here, not a complex number");
+        }
         return arguments[index].Get_number();
     }
 
-    // The numbers of a list; lists in it are an error
-    fn::Arguments Numbers_of(std::span<const Value> arguments, std::size_t index, std::string_view function) {
-        fn::Arguments numbers;
+    // The numbers of a list (real or complex); lists in it are an error
+    std::vector<num::Complex> Complex_numbers_of(std::span<const Value> arguments, std::size_t index, std::string_view function) {
+        std::vector<num::Complex> numbers;
         for (const Value& item : List_argument(arguments, index, function)) {
             if (item.Is_list()) {
                 throw Argument_error(index, std::string(function) + " needs a list of numbers, not lists in a list");
             }
-            numbers.push_back(item.Get_number());
+            numbers.push_back(item.Get_complex());
         }
         return numbers;
     }
 
-    Value Not_exact(const Value& value, const dNumber::Precision& precision) {
-        return lang::Element_wise(value, [&](const Number& number) { return fn::With_exact(number, false, precision); });
+    // The real numbers of a list; lists or complex numbers in it are an error
+    fn::Arguments Numbers_of(std::span<const Value> arguments, std::size_t index, std::string_view function) {
+        fn::Arguments numbers;
+        for (const num::Complex& number : Complex_numbers_of(arguments, index, function)) {
+            if (!number.Is_real()) {
+                throw Argument_error(index, std::string(function) + " needs real numbers, not complex numbers");
+            }
+            numbers.push_back(number.Get_real());
+        }
+        return numbers;
+    }
+
+    Value Not_exact(const Value& value, const dNumber::Precision&) {
+        return lang::Element_wise(value, [](const Number& number) { return number.Not_exact(); },
+                                  [](const num::Complex& z) { return num::Complex(z.Get_real().Not_exact(), z.Get_imaginary().Not_exact()); });
     }
 
     // Equal numbers, or lists with equal items. "exact" becomes false when a rounded number was compared:
@@ -52,8 +69,8 @@ namespace {
             return false;
         }
         if (!a.Is_list()) {
-            exact = exact && a.Get_number().Is_exact() && b.Get_number().Is_exact();
-            return num::Compare(a.Get_number(), b.Get_number()) == 0;
+            exact = exact && a.Is_exact() && b.Is_exact();
+            return num::Equal(a.Get_complex(), b.Get_complex());
         }
         const std::vector<Value>& left = a.Get_items();
         const std::vector<Value>& right = b.Get_items();
@@ -158,31 +175,41 @@ namespace {
         return Value::Make_list(std::move(items));
     }
 
+    // The sum of a[k] * b[k], without complex conjugation (like a @ b)
     Value Dot(std::span<const Value> arguments, fn::Call_context& context) {
-        const fn::Arguments a = Numbers_of(arguments, 0, "Dot");
-        const fn::Arguments b = Numbers_of(arguments, 1, "Dot");
+        const std::vector<num::Complex> a = Complex_numbers_of(arguments, 0, "Dot");
+        const std::vector<num::Complex> b = Complex_numbers_of(arguments, 1, "Dot");
         if (a.size() != b.size()) {
             throw Argument_error(1, "Dot needs two lists of the same length, these have " + std::to_string(a.size())
                                     + " and " + std::to_string(b.size()) + " items");
         }
         const dNumber::Precision more = fn::Loop_precision(context.precision, a.size());
-        Number sum;
+        num::Complex sum;
         for (std::size_t i = 0; i < a.size(); i++) {
             num::Check_cancel(context.cancel);
             sum = num::Add(sum, num::Multiply(a[i], b[i], more), more);
         }
-        return fn::Round_to_precision(sum, context.precision);
+        return Value(num::Complex(fn::Round_to_precision(sum.Get_real(), context.precision),
+                                  fn::Round_to_precision(sum.Get_imaginary(), context.precision)));
     }
 
     Value Norm(std::span<const Value> arguments, fn::Call_context& context) {
         if (!arguments[0].Is_list()) {
-            return num::Abs(arguments[0].Get_number());
+            const num::Complex number = arguments[0].Get_complex();
+            return number.Is_real() ? num::Abs(number.Get_real()) : fn::Hypot({number.Get_real(), number.Get_imaginary()}, context);
         }
-        const fn::Arguments numbers = Numbers_of(arguments, 0, "Norm");
-        if (numbers.empty()) {
+        // The square root of the sum of the squares of the sizes: |a + bi|^2 = a^2 + b^2
+        fn::Arguments parts;
+        for (const num::Complex& number : Complex_numbers_of(arguments, 0, "Norm")) {
+            parts.push_back(number.Get_real());
+            if (!number.Is_real()) {
+                parts.push_back(number.Get_imaginary());
+            }
+        }
+        if (parts.empty()) {
             return Number();
         }
-        return fn::Hypot(numbers, context); // The square root of the sum of the squares
+        return fn::Hypot(parts, context);
     }
 
     Value Cross(std::span<const Value> arguments, fn::Call_context& context) {
@@ -219,6 +246,6 @@ namespace lang {
                 return function;
             }
         }
-        return nullptr;
+        return Find_matrix_function(builtin_name);
     }
 }

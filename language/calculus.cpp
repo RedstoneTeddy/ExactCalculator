@@ -167,7 +167,8 @@ namespace {
     // Functions whose value only jumps: their derivative is 0 (where it exists)
     constexpr std::array<std::string_view, 9> STEP_FUNCTIONS = {"Round", "Floor", "Ceil", "Trunc", "Sign", "Len", "Count", "Find", "Random"};
     // Functions that are added up, item by item: the derivative goes inside
-    constexpr std::array<std::string_view, 5> LINEAR_FUNCTIONS = {"Sum", "Avg", "Reverse", "Concat", "Cumsum"};
+    constexpr std::array<std::string_view, 10> LINEAR_FUNCTIONS = {"Sum", "Avg", "Reverse", "Concat", "Cumsum", "Re", "Im",
+                                                                   "Conj", "Transpose", "Trace"};
 
     bool Is_one_of(std::string_view name, std::span<const std::string_view> names) {
         return std::ranges::find(names, name) != names.end();
@@ -237,6 +238,11 @@ namespace {
                     // (u' v - u v') / v^2
                     return Over(Minus(Times(std::move(du), Clone(v), span), Times(Clone(u), std::move(dv), span), span),
                                 Square(Clone(v), span), span);
+                case Operation::MATRIX_MULTIPLY: { // (u @ v)' = u' @ v + u @ v', in this order
+                    Tree left = du ? Binary(Operation::MATRIX_MULTIPLY, std::move(du), Clone(v), span) : nullptr;
+                    Tree right = dv ? Binary(Operation::MATRIX_MULTIPLY, Clone(u), std::move(dv), span) : nullptr;
+                    return Plus(std::move(left), std::move(right), span);
+                }
                 case Operation::MODULO: // u % v = u - v * Floor(u / v), and Floor only jumps
                     return Minus(std::move(du), Times(std::move(dv), Call("Floor", Binary(Operation::DIVIDE, Clone(u), Clone(v), span), span), span), span);
                 case Operation::POWER: {

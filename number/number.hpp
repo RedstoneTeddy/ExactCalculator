@@ -37,6 +37,7 @@ namespace num {
         bool Is_integer() const;
         double To_double() const; // About the nearest double (from 20 rounded digits), for tests and graphs
         Number Negated() const;   // Same length, so no precision is needed
+        Number Not_exact() const; // The same value, marked as rounded
 
     private:
         std::variant<Fraction, Decimal> value;

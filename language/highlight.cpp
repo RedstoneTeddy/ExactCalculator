@@ -29,7 +29,8 @@ namespace {
         parts.push_back(Highlight{position, length, kind});
     }
 
-    // The end of a number that starts at "i": digits and points, then an exponent like "e10" or "E-3"
+    // The end of a number that starts at "i": digits and points, then an exponent like "e10" or "E-3", then maybe
+    // the "i" of an imaginary number
     std::size_t Number_end(std::string_view text, std::size_t i) {
         while (i < text.size() && (Is_digit(text[i]) || text[i] == '.')) {
             i++;
@@ -45,6 +46,10 @@ namespace {
                     i++;
                 }
             }
+        }
+        // An imaginary number: 4i
+        if (i < text.size() && text[i] == 'i' && (i + 1 >= text.size() || !Is_name_part(text[i + 1]))) {
+            i++;
         }
         return i;
     }

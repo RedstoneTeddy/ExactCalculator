@@ -15,7 +15,7 @@ namespace fn {
         REDUCE,  // Numbers, or the numbers of one list: Max(4, 7) and Max([4, 7]). "function" gets the numbers.
         LIST_RESULT,    // Like REDUCE, but the result is a list: "list_function" (Sort, Cumsum)
         NUMBER_TO_LIST, // Like NORMAL, but every number gives a list: "list_function" (Factor, Divisors)
-        VALUES,  // Gets the values as they are, lists in lists too (language/list_builtins: Reverse, Concat, Dot, ...)
+        VALUES,  // Gets the values as they are, lists in lists too (language/list_builtins: Reverse, Concat, Dot, Det, ...)
         RANGE,   // Numbers in, a list out (fn::Range)
         LEN,     // The number of items of a list (the evaluator does it)
         IF,      // If(cond, a, b): only the needed branch is calculated (the evaluator does it)
@@ -34,19 +34,22 @@ namespace fn {
     enum class Function_category {
         POWERS,
         TRIGONOMETRY,
+        COMPLEX,
         ROUNDING,
         WHOLE_NUMBERS,
         COUNTING,
         RANDOM,
         CONDITIONS,
         LISTS,
+        MATRICES,
         STATISTICS,
         CALCULUS,
         COUNT
     };
     constexpr std::array<std::string_view, static_cast<std::size_t>(Function_category::COUNT)> FUNCTION_CATEGORY_NAMES = {
-        "Powers, roots and logarithms", "Trigonometry (in radians) and hyperbolic functions", "Rounding, parts and size",
-        "Whole numbers", "Counting", "Random numbers", "Conditions and loops", "Lists", "Statistics",
+        "Powers, roots and logarithms", "Trigonometry (in radians) and hyperbolic functions", "Complex numbers",
+        "Rounding, parts and size", "Whole numbers", "Counting", "Random numbers", "Conditions and loops", "Lists",
+        "Matrices and vectors", "Statistics",
         "Solving, derivatives and integrals",
     };
 

@@ -313,6 +313,12 @@ namespace num {
         return result;
     }
 
+    Number Number::Not_exact() const {
+        Number result = *this;
+        result.exact = false;
+        return result;
+    }
+
     Number Negate(const Number& value) {
         return value.Negated();
     }

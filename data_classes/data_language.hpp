@@ -23,13 +23,14 @@ namespace dLanguage {
     }
 
     enum class Token_kind {
-        NUMBER,         // 12, 3.25, 1.5e10
+        NUMBER,         // 12, 3.25, 1.5e10, and imaginary numbers: 4i, 2.5e3i
         NAME,           // x, Sqrt, ans
         PLUS,           // +
         MINUS,          // -
         STAR,           // *
         SLASH,          // /
         PERCENT,        // %
+        AT,             // @ (matrix product)
         CARET,          // ^
         LEFT_PAREN,     // (
         RIGHT_PAREN,    // )
@@ -58,7 +59,7 @@ namespace dLanguage {
     };
 
     enum class Node_kind {
-        NUMBER,    // text = the number as typed
+        NUMBER,    // text = the number as typed ("4i" for an imaginary number)
         NAME,      // text = the name
         UNARY,     // operation, children = {value}
         BINARY,    // operation, children = {left, right}
@@ -76,6 +77,7 @@ namespace dLanguage {
         NEGATE, PLUS, NOT,
         LESS, GREATER, LESS_EQUAL, GREATER_EQUAL, EQUAL, NOT_EQUAL,
         AND, OR,
+        MATRIX_MULTIPLY, // @
         COUNT
     };
 

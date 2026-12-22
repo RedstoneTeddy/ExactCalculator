@@ -178,7 +178,7 @@ namespace {
             "The function \"1 + 2\" was left out: it is not a definition like f(x) := x^2",
             "both is a variable and a function in the file, the function was kept",
             "A function is not a text, it was left out",
-            "The function \"i(x) := x\" was left out: i is kept for complex numbers (they come in a later version), use another name",
+            "The function \"i(x) := x\" was left out: i is the imaginary unit (i^2 = -1), use another name",
             "ans was left out: \"exact\" must be true or false",
             "/why for the last result was left out: \"input\" must be a text",
             "2 console lines could not be read and were left out",
@@ -196,6 +196,30 @@ namespace {
         Check("Setting kept", state.settings.output_digits == 15 && !state.settings.significant_digits);
         Check("Inputs", state.inputs == std::vector<std::string>{"a", "b"});
         Check_equal("Lines kept", state.lines.size(), std::size_t{1});
+    }
+
+    // Complex numbers keep both parts, also in lists, and the setting "Complex results" is kept
+    void Test_complex() {
+        Session session(SEED);
+        Session_state state;
+        state.variables.values.insert_or_assign("z", session.Calculate("1/3 - 4i", DEFAULT).value);
+        state.variables.values.insert_or_assign("w", session.Calculate("Sqrt(2) * i", DEFAULT).value);
+        state.variables.values.insert_or_assign("list", session.Calculate("[i, 2, [3 + i]]", DEFAULT).value);
+        state.settings.complex_results = true;
+        std::vector<std::string> problems;
+        const Session_state loaded = Round_trip(state, problems);
+        Check_equal("No problems", problems.size(), std::size_t{0});
+        Check_text("Same file again", lang::Session_to_json(loaded), lang::Session_to_json(state));
+        Check("Setting", loaded.settings.complex_results == std::optional<bool>(true));
+        const num::Complex z = loaded.variables.values.at("z").Get_complex();
+        Check("z", Same_value(z.Get_real(), state.variables.values.at("z").Get_complex().Get_real())
+                       && Same_value(z.Get_imaginary(), Number::From_int(-4)));
+        const lang::Value& w = loaded.variables.values.at("w");
+        Check("w is rounded", w.Is_complex() && !w.Is_exact());
+        Check("w", Same_value(w.Get_complex().Get_imaginary(), state.variables.values.at("w").Get_complex().Get_imaginary()));
+        // Unset stays unset
+        state.settings.complex_results.reset();
+        Check("Unset", !Round_trip(state, problems).settings.complex_results);
     }
 
     void Test_tab_name() {
@@ -299,5 +323,6 @@ std::vector<Test> Get_session_file_tests() {
         Make_test("Session files: paths and the list", Test_paths),
         Make_test("Session files: /save and /load", Test_commands),
         Make_test("Session files: the name of a tab", Test_tab_name),
+        Make_test("Session files: complex numbers", Test_complex),
     };
 }
