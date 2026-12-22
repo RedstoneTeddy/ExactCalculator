@@ -62,7 +62,7 @@ namespace ui {
         void Draw_function_row(dGraph::Graph& graph, std::size_t index, const lang::Variables& variables, bool& remove);
         void Draw_export_dialog();
         void Draw_canvas(dGraph::Graph& graph);
-        // The zeros and crossings, and the exact value of the one under the mouse
+        // The zeros, crossings, minima and maxima, and the exact value of the one under the mouse
         void Draw_markers(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
                           ImDrawList* draw_list, bool hovered);
         // The y of each curve at the mouse: dots on the curves, and the values in the box at the top left
@@ -70,7 +70,7 @@ namespace ui {
                         ImDrawList* draw_list);
 
         // The exact values of markers, calculated when the mouse is on one. Made again when the points start over.
-        using Marker_key = std::tuple<std::size_t, std::size_t, std::size_t, std::size_t, std::int64_t, bool, int>;
+        using Marker_key = std::tuple<std::size_t, std::size_t, std::size_t, std::size_t, std::int64_t, bool, int, int>;
         std::map<Marker_key, std::optional<graph::Marker_value>> marker_values;
         std::uint64_t marker_values_version = 0;
     };

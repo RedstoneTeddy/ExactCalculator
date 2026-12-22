@@ -141,6 +141,18 @@ namespace {
         Check_near("2^(3000001/1000000)", Value("2^(3000001/1000000)", SMALL).To_double(), std::pow(2.0, 3.000001), 1e-14);
         Check_near("Root(7919, 2)", Value("Root(7919, 2)", SMALL).To_double(), std::pow(2.0, 1.0 / 7919), 1e-15);
         Check_near("Root(10^6, 10)", Value("Root(10^6, 10)", SMALL).To_double(), std::pow(10.0, 1e-6), 1e-15);
+        // A huge whole exponent with a base close to 1 stays a normal number: (1 + 1/n)^n is about E
+        Check_near("(1 + 10^-20)^(10^20)", Value("(1 + 10^-20)^(10^20)", SMALL).To_double(), std::exp(1.0), 1e-15);
+        Check_near("(1 - 10^-30)^(-10^30)", Value("(1 - 10^-30)^(-10^30)", NEAR_ONE).To_double(), std::exp(1.0), 1e-15);
+        Check_near("(1 + 10^-20)^(2 * 10^20 + 1)", Value("(1 + 10^-20)^(2 * 10^20 + 1)", SMALL).To_double(), std::exp(2.0), 1e-15);
+        Check_near("(-1 - 10^-20)^(10^20 + 1)", Value("(-1 - 10^-20)^(10^20 + 1)", SMALL).To_double(), -std::exp(1.0), 1e-15);
+        Check("Huge power is rounded", !Value("(1 + 10^-20)^(10^20)", SMALL).Is_exact());
+        // Beyond 10^308 (the end of a double)
+        Check_near("(1 + 10^-400)^(10^400)", Value("(1 + 10^-400)^(10^400)", Precision{420, 5}).To_double(), std::exp(1.0), 1e-15);
+        Check("10^400 power too big", Marked_error("(1 + 10^-20)^(10^400)").contains("The number is too big"));
+        // Far from 1 it is still too big or too small
+        Check("2^(10^20)", Marked_error("2^(10^20)").contains("The number is too big"));
+        Check("(1/2)^(10^20)", Marked_error("(1/2)^(10^20)").contains("The number is too small"));
     }
 
     void Test_cancel() {

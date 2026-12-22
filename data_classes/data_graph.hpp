@@ -10,9 +10,11 @@ namespace dGraph {
     constexpr int COLOR_COUNT = 8; // The UI has this many colors for curves (ui/colors.hpp)
 
     struct Function {
-        std::string text;  // A function of x, as typed: "x^2", "Sin(x)", "f(x) + a"
+        std::string text;  // A function of x, as typed: "x^2", "Sin(x)", "f(x) + a". Or a curve: "(Cos(t), Sin(t))"
         int color = 0;     // 0 to COLOR_COUNT - 1
         bool visible = true;
+        std::string t_from = "0";    // Only for a curve: t goes from here
+        std::string t_to = "2*Pi";   // to here
         bool operator==(const Function& other) const = default;
     };
 

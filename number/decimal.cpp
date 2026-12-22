@@ -10,10 +10,10 @@ namespace {
 
     void Check_exponent(std::int64_t top_digit_position) {
         if (top_digit_position > num::MAX_DECIMAL_EXPONENT) {
-            throw std::runtime_error("The number is too big");
+            throw std::runtime_error(num::TOO_BIG_MESSAGE);
         }
         if (top_digit_position < -num::MAX_DECIMAL_EXPONENT) {
-            throw std::runtime_error("The number is too small (too close to zero)");
+            throw std::runtime_error(num::TOO_SMALL_MESSAGE);
         }
     }
 

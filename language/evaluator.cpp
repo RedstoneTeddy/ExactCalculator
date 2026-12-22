@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -86,7 +88,7 @@ namespace {
     // Sum(k=1, ...), Prod, Solve, Derivative and Integral: their "k=1" is not an assignment
     bool Has_loop_variable(fn::Builtin_kind kind) {
         return kind == fn::Builtin_kind::SUM || kind == fn::Builtin_kind::PRODUCT || kind == fn::Builtin_kind::SOLVE
-            || kind == fn::Builtin_kind::DERIVATIVE || kind == fn::Builtin_kind::INTEGRAL;
+            || kind == fn::Builtin_kind::DERIVATIVE || kind == fn::Builtin_kind::INTEGRAL || kind == fn::Builtin_kind::LIMIT;
     }
 
     bool Is_loop_call(const Node& node) {
@@ -102,6 +104,9 @@ namespace {
 
     // A simple fraction that Solve tries as an exact zero has a denominator below 10^this (at most)
     constexpr std::int64_t MAX_ZERO_DENOMINATOR_DIGITS = 50;
+
+    // Limit uses L'Hopital's rule at most this often in a row: (1 - Cos(x)) / x^2 needs it twice
+    constexpr int MAX_LHOPITAL_STEPS = 8;
 
     // A function only calculates a value. "f(x) := y = x" would change y somewhere in the middle of a line.
     void Check_no_assignment(const Node& node) {
@@ -150,6 +155,7 @@ namespace {
         // The derivatives of user functions ("f'"), and of the f of Derivative(x=a, f), made once per line
         std::map<std::string, lang::User_function, std::less<>> derived_functions;
         std::map<const Node*, std::shared_ptr<const Node>> derivative_trees;
+        std::vector<std::shared_ptr<const Node>> limit_trees; // g'/h' of L'Hopital's rule, kept for the line
 
         // A running call of a user function, innermost last
         struct Call_frame {
@@ -438,6 +444,7 @@ namespace {
                 case fn::Builtin_kind::DERIVATIVE: return this->Evaluate_derivative(node);
                 case fn::Builtin_kind::INTEGRAL:   return this->Evaluate_integral(node);
                 case fn::Builtin_kind::SOLVE:      return this->Evaluate_solve(node);
+                case fn::Builtin_kind::LIMIT:      return this->Evaluate_limit(node);
                 default:                           break;
             }
             std::vector<Value> arguments;
@@ -795,6 +802,11 @@ namespace {
         Value Evaluate_integral(const Node& node) {
             const Node& start = this->Variable_start(node, "Integral(x=a, b, f)");
             const std::string& name = start.text;
+            const int infinite_a = this->Infinity_sign(*start.children[0]);
+            const int infinite_b = this->Infinity_sign(*node.children[1]);
+            if (infinite_a != 0 || infinite_b != 0) {
+                return this->Evaluate_infinite_integral(node, infinite_a, infinite_b);
+            }
             Number a = this->Number_value(*start.children[0], "Integral");
             Number b = this->Number_value(*node.children[1], "Integral");
             const Node& body = *node.children[2];
@@ -838,6 +850,77 @@ namespace {
             this->Note_loss(node, inputs_exact, result, "This integral was calculated numerically, to "
                                                         + this->Working_digits_text() + " digits");
             return result;
+        }
+
+        // +1 for Inf, -1 for -Inf, 0 for anything else. A variable called Inf hides it, like any constant.
+        int Infinity_sign(const Node& node) const {
+            if (node.kind == Node_kind::UNARY && node.operation == Operation::NEGATE) {
+                return -this->Infinity_sign(*node.children[0]);
+            }
+            if (node.kind == Node_kind::UNARY && node.operation == Operation::PLUS) {
+                return this->Infinity_sign(*node.children[0]);
+            }
+            if (node.kind != Node_kind::NAME || this->Find_variable(node.text) != nullptr) {
+                return 0;
+            }
+            const fn::Constant* constant = fn::Find_constant(node.text);
+            return constant != nullptr && constant->name == fn::INF_NAME ? 1 : 0;
+        }
+
+        // f with numbers far out: the "Inf" of these functions has no value of its own
+        lang::Real_function_with_digits Function_with_digits(const std::string& name, const Node& body, const std::string& function) {
+            return [this, &name, &body, function](const Number& x, std::int64_t more_digits) {
+                const dNumber::Precision normal = this->precision;
+                this->precision.guard_digits = normal.guard_digits + static_cast<std::int32_t>(more_digits);
+                const Value value = this->Evaluate_with(name, x, body);
+                this->precision = normal;
+                if (value.Is_list()) {
+                    throw Language_error(function + " needs f to be a number, not a list", body.span);
+                }
+                return value.Get_number();
+            };
+        }
+
+        // Integral(x=a, Inf, f), Integral(x=-Inf, b, f) and Integral(x=-Inf, Inf, f): numerically, never exact
+        Value Evaluate_infinite_integral(const Node& node, int infinite_a, int infinite_b) {
+            const Node& start = *node.children[0];
+            const std::string& name = start.text;
+            const Node& body = *node.children[2];
+            if (infinite_a != 0 && infinite_a == infinite_b) {
+                return Value(Number()); // From Inf to Inf
+            }
+            // From Inf down, or down to -Inf: minus the integral the other way
+            const bool turned = infinite_a > 0 || infinite_b < 0;
+            const Node* finite = infinite_a == 0 ? start.children[0].get() : infinite_b == 0 ? node.children[1].get() : nullptr;
+            std::optional<Number> end;
+            if (finite != nullptr) {
+                end = this->Number_value(*finite, "Integral");
+            }
+            const bool inputs_exact = !end || end->Is_exact();
+
+            const dNumber::Precision outer = this->precision;
+            this->precision.guard_digits += CALCULUS_GUARD_DIGITS;
+            const lang::Real_function_with_digits f = this->Function_with_digits(name, body, "Integral");
+            const std::int64_t digits = outer.Working_digits();
+            num::Decimal integral;
+            if (end) {
+                // a to Inf (the end is a), or -Inf to b (the end is b)
+                const int direction = infinite_b > 0 || infinite_a > 0 ? 1 : -1;
+                integral = lang::Integrate_to_infinity(*end, direction, f, digits, this->cancel);
+            } else {
+                // -Inf to Inf: -Inf to 0 and 0 to Inf
+                const num::Decimal right = lang::Integrate_to_infinity(Number(), 1, f, digits, this->cancel);
+                const num::Decimal left = lang::Integrate_to_infinity(Number(), -1, f, digits, this->cancel);
+                integral = fn::Add_d(left, right, digits + 10);
+            }
+            this->precision = outer;
+            Number result = fn::With_exact(fn::Rounded_result(integral, this->precision), false, this->precision);
+            if (turned) {
+                result = num::Negate(result);
+            }
+            const Value value(std::move(result));
+            this->Note_loss(node, inputs_exact, value, "This integral was calculated numerically, to " + this->Working_digits_text() + " digits");
+            return value;
         }
 
         // f(x) is exactly 0 for this x. Errors of f count as "no".
@@ -891,6 +974,221 @@ namespace {
             }
             const Value result(fn::With_exact(found, false, this->precision));
             this->Note_loss(node, inputs_exact, result, "This zero was found numerically, to " + this->Working_digits_text() + " digits");
+            return result;
+        }
+
+        // ---- Limit ----
+
+        // f(x) with the precision of now, or nothing where f has no value
+        std::optional<Number> Try_value(const std::string& name, const Node& body, const Number& x) {
+            const dNumber::Precision saved_precision = this->precision;
+            const std::size_t saved_variables = this->loop_variables.size();
+            Value value;
+            try {
+                value = this->Evaluate_with(name, x, body);
+            } catch (const Language_error&) {
+                this->precision = saved_precision;
+                this->loop_variables.resize(saved_variables, {std::string(), Value()});
+                return std::nullopt;
+            }
+            if (value.Is_list()) {
+                throw Language_error("Limit needs f to be a number, not a list", body.span);
+            }
+            return value.Get_number();
+        }
+
+        // The values close to the point only help to find the limit: what they lost is no reason for /why
+        void Forget_losses_from(std::size_t count) {
+            this->losses.erase(this->losses.begin() + static_cast<std::ptrdiff_t>(std::min(count, this->losses.size())),
+                               this->losses.end());
+        }
+
+        static Number Power_of_ten(std::int64_t exponent) {
+            return Number::From_decimal(num::Decimal{num::BigInt(1), exponent}, true);
+        }
+
+        // Does f stay close to its value at the point? It is compared at the distances h = 10^-(W + 10) and
+        // 10^-(W + 30), with 2 W + 60 digits: for a continuous f the change at the second h is far smaller (a jump,
+        // like Floor at 0, stays the same). "side" 0 checks both sides. A side where f has no value is left out.
+        bool Is_continuous(const std::string& name, const Node& point, const Node& body, int side) {
+            const dNumber::Precision saved = this->precision;
+            const std::size_t saved_losses = this->losses.size();
+            const std::int64_t working = saved.Working_digits();
+            // More significant digits, not guard digits: Sin(x) of a rounded x counts what is below |x| 10^-N as noise
+            this->precision.significant_digits = saved.significant_digits + static_cast<std::int32_t>(working + 60);
+            const std::int64_t digits = this->precision.Working_digits();
+            const Number a = this->Number_value(point, "Limit");
+            const std::optional<Number> center = this->Try_value(name, body, a);
+            bool any = false;
+            bool continuous = center.has_value();
+            for (const int direction : {-1, 1}) {
+                if (!continuous || (side != 0 && direction != side)) {
+                    continue;
+                }
+                const auto change_at = [&](std::int64_t m) -> std::optional<Number> {
+                    const Number h = Power_of_ten(-m);
+                    const Number x = num::Add(a, direction > 0 ? h : num::Negate(h), this->precision);
+                    const std::optional<Number> value = this->Try_value(name, body, x);
+                    if (!value) {
+                        return std::nullopt;
+                    }
+                    return num::Abs(num::Subtract(*value, *center, this->precision));
+                };
+                const std::optional<Number> near = change_at(working + 10);
+                const std::optional<Number> nearer = change_at(working + 30);
+                if (!near || !nearer) {
+                    continue;
+                }
+                any = true;
+                const Number noise = num::Multiply(num::Abs(*center), Power_of_ten(10 - digits), this->precision);
+                const bool shrinks = num::Compare(*nearer, num::Multiply(*near, Power_of_ten(-5), this->precision)) <= 0;
+                continuous = nearer->Is_zero() || shrinks || num::Compare(*nearer, noise) <= 0;
+            }
+            this->precision = saved;
+            this->Forget_losses_from(saved_losses);
+            return any && continuous;
+        }
+
+        // The limit without numbers close to the point: f(a) where f is continuous, and L'Hopital's rule for 0/0
+        // (g / h with g(a) = h(a) = 0 becomes g' / h'). So it is exact where f(a) is: Limit(x=0, Sin(x)/x) = 1.
+        std::optional<Value> Limit_by_value(const std::string& name, const Node& point, const Node& body, const Number& a, int side) {
+            const Node* current = &body;
+            for (int step = 0; step <= MAX_LHOPITAL_STEPS; step++) {
+                if (const std::optional<Number> value = this->Try_value(name, *current, a)) {
+                    if (this->Is_continuous(name, point, *current, side)) {
+                        return Value(*value);
+                    }
+                    return std::nullopt; // A jump: then from both sides with numbers
+                }
+                const bool quotient = current->kind == Node_kind::BINARY && current->operation == Operation::DIVIDE;
+                if (!quotient || !a.Is_exact()) {
+                    return std::nullopt;
+                }
+                const Node& top = *current->children[0];
+                const Node& bottom = *current->children[1];
+                if (!this->Is_exact_zero(name, top, a) || !this->Is_exact_zero(name, bottom, a)
+                    || !this->Is_continuous(name, point, top, side) || !this->Is_continuous(name, point, bottom, side)) {
+                    return std::nullopt;
+                }
+                std::unique_ptr<Node> next;
+                try {
+                    lang::Derivative_tools tools{this->variables, this->derived_functions};
+                    next = lang::Lhopital_quotient(*current, name, tools);
+                } catch (const Language_error&) {
+                    return std::nullopt; // No derivative (Fac(x)): then with numbers
+                }
+                if (!next) {
+                    return std::nullopt;
+                }
+                this->limit_trees.push_back(std::move(next));
+                current = this->limit_trees.back().get();
+            }
+            return std::nullopt;
+        }
+
+        // "Inf", "-Inf", or the limit to 10 digits, for messages
+        static std::string Limit_text(const lang::Limit_side& limit) {
+            switch (limit.kind) {
+                case lang::Limit_kind::INFINITE: return limit.sign > 0 ? "Inf" : "-Inf";
+                case lang::Limit_kind::ZERO:     return "0";
+                default:                         return std::format("{:.10g}", fn::To_double(limit.value));
+            }
+        }
+
+        // Limit(x=a, f) and Limit(x=a, f, s)
+        Value Evaluate_limit(const Node& node) {
+            const Node& start = this->Variable_start(node, "Limit(x=a, f)");
+            const std::string& name = start.text;
+            const Node& point = *start.children[0];
+            const Node& body = *node.children[1];
+            const int infinity = this->Infinity_sign(point);
+            int side = 0; // Both sides
+            if (node.children.size() == 3) {
+                const Node& side_node = *node.children[2];
+                if (infinity != 0) {
+                    throw Language_error("A limit at Inf has only one side: leave s away", side_node.span);
+                }
+                const Number s = this->Number_value(side_node, "Limit");
+                if (!s.Is_exact() || num::Compare(num::Abs(s), Number::From_int(1)) != 0) {
+                    throw Language_error("s must be 1 (only x > a) or -1 (only x < a)", side_node.span);
+                }
+                side = s.Sign();
+            }
+            bool inputs_exact = true;
+            if (infinity == 0) {
+                const Number a = this->Number_value(point, "Limit");
+                inputs_exact = a.Is_exact();
+                if (std::optional<Value> value = this->Limit_by_value(name, point, body, a, side)) {
+                    return *value;
+                }
+            }
+
+            // With numbers ever closer to the point
+            const dNumber::Precision outer = this->precision;
+            const std::size_t saved_losses = this->losses.size();
+            const auto limit_from = [&](int direction) {
+                const lang::Limit_function f = [&](std::int64_t m, std::int64_t digits) -> std::optional<num::Decimal> {
+                    this->precision.significant_digits = static_cast<std::int32_t>(digits - outer.guard_digits);
+                    Number x;
+                    if (infinity != 0) {
+                        x = Power_of_ten(m);
+                    } else {
+                        const Number h = Power_of_ten(-m);
+                        x = num::Add(this->Number_value(point, "Limit"), direction > 0 ? h : num::Negate(h), this->precision);
+                    }
+                    if (direction < 0 && infinity != 0) {
+                        x = num::Negate(x);
+                    }
+                    const std::optional<Number> value = this->Try_value(name, body, x);
+                    this->precision = outer;
+                    return value ? std::optional<num::Decimal>(fn::To_decimal(*value, digits)) : std::nullopt;
+                };
+                const lang::Limit_side limit = lang::Limit_from_one_side(f, outer.Working_digits(), infinity != 0, this->cancel);
+                this->precision = outer;
+                return limit;
+            };
+            lang::Limit_side limit;
+            if (infinity != 0) {
+                limit = limit_from(infinity);
+            } else if (side != 0) {
+                limit = limit_from(side);
+            } else {
+                const lang::Limit_side below = limit_from(-1);
+                const lang::Limit_side above = limit_from(1);
+                limit = below.kind == lang::Limit_kind::NO_VALUE ? above : below;
+                const bool both = below.kind != lang::Limit_kind::NO_VALUE && above.kind != lang::Limit_kind::NO_VALUE;
+                const bool known = below.kind != lang::Limit_kind::UNKNOWN && above.kind != lang::Limit_kind::UNKNOWN;
+                if (both && known) {
+                    bool same = below.kind == above.kind && below.sign == above.sign;
+                    if (same && below.kind == lang::Limit_kind::VALUE) {
+                        const num::Decimal difference = fn::Subtract_d(below.value, above.value, 20);
+                        same = difference.mantissa.Is_zero()
+                            || num::Top_digit_position(difference) < num::Top_digit_position(above.value) - outer.Working_digits();
+                    }
+                    if (!same) {
+                        throw Language_error("The limits from both sides are different: " + Limit_text(below) + " from below (x < a), "
+                                             + Limit_text(above) + " from above (x > a)", node.span);
+                    }
+                }
+                if (both && !known) {
+                    limit.kind = lang::Limit_kind::UNKNOWN;
+                }
+            }
+            this->Forget_losses_from(saved_losses);
+            switch (limit.kind) {
+                case lang::Limit_kind::NO_VALUE:
+                    throw Language_error("f has no value close to this point", node.span);
+                case lang::Limit_kind::UNKNOWN:
+                    throw Language_error("This limit could not be found: close to the point f does not settle down (it changes "
+                                         "too slowly, or keeps swinging)", node.span);
+                case lang::Limit_kind::INFINITE:
+                    throw Language_error("f grows without end, the limit is " + Limit_text(limit) + " (that is no number)", node.span);
+                default:
+                    break;
+            }
+            const Number number = limit.kind == lang::Limit_kind::ZERO ? Number() : fn::Rounded_result(limit.value, this->precision);
+            const Value result(fn::With_exact(number, false, this->precision));
+            this->Note_loss(node, inputs_exact, result, "This limit was calculated numerically, to " + this->Working_digits_text() + " digits");
             return result;
         }
 

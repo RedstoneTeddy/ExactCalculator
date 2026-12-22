@@ -456,7 +456,7 @@ The full list from the old project, now with `( )`:
   about 10^-120, which is only the rounding error of Pi. So when the result is smaller than `|x| * 10^-N`, it becomes
   a rounded 0: `Sin(Pi) ≈ 0`, `Cos(Pi/2) ≈ 0`. `Tan(Pi/2)` gives "Tan is not defined here: Cos of this number is 0".
   An exact x never needs the rule: its Sin is never 0 (except for x = 0).
-- **Limits:** x with 100000 or more digits before the point gives "This number is too big for Sin, Cos and Tan"
+- **Limits:** x with 100000 or more digits before the point gives "This number is too big for Sin" (or Cos, Tan, ...)
   (Pi would need that many digits). `Asin` and `Acos` need -1 to 1 ("Asin needs a number from -1 to 1").
 - **Atan:** `atan(a) = pi/2 - atan(1/a)` for a > 1, then halvings `a <- a/(1 + sqrt(1 + a^2))` and the series
   `t - t^3/3 + t^5/5 - …`. **Asin** = `2*atan(x/(1 + sqrt((1-x)(1+x))))`, **Acos** = `2*atan(sqrt((1-x)/(1+x)))`:
@@ -623,6 +623,42 @@ deletes one, `/reset` deletes all of them.
   Then exactness: when the found x, or the simplest fraction close to it (denominator up to 10^50), makes f exactly
   0, that is the exact result (`Solve(x=0, 1, 3*x - 1) = 1/3`). Errors: the same sign at both ends; a sign change
   where f does not get small (a pole or a jump).
+
+### 5.8 Limit, Inf and more trigonometry (milestone 12)
+
+- **`Sec`, `Csc`, `Cot`** are `1/Cos`, `1/Sin`, `Cos/Sin`, with the same exact values and the same reduction as
+  `Sin` (`functions/trig_functions.cpp`). Where the Sin or Cos below is 0 they give an error that says so:
+  "Csc is not defined at 0: Sin(0) is 0". Their derivatives are `Sec·Tan`, `−Csc·Cot` and `−1/Sin²`.
+- **`Inf`** (any case) is a constant that is no number: reading it says "Inf is no number. It can only be an end of
+  Integral or the point of Limit". The evaluator recognizes `Inf` and `-Inf` there (`Infinity_sign`), unless the
+  user has a variable called `Inf`.
+- **`Integral` to `Inf`:** `Integral(x=0, Inf, Exp(-x))`, also from `-Inf` and over all of it. The interval is
+  mapped to a finite one with x = a ± u/(1 − u) (both directions for −Inf to Inf), then tanh-sinh as before, with 2
+  more levels allowed (`MORE_LEVELS_TO_INFINITY`). Far out, f may be too big or too small for a number (`Exp(x)` in
+  `x^3/(Exp(x) - 1)`): such points count as 0 after the last good point, but only if that point added almost
+  nothing; otherwise it is the error "f grows too fast". A point close to an end whose value has no digits left
+  (`Exp(x) - 1` near 0) is calculated once more with more digits (`Value_near_end`). When after level 6 fewer than 4
+  digits are correct, it stops early with: "Towards Inf, f must get small fast and smoothly (like Exp(-x) or 1/x^2),
+  not keep swinging (like Sin(x)/x)". Speed with N = 100: 0.1 to 0.8 s.
+- **`Limit(x=a, f)`**, and `Limit(x=a, f, s)` from one side (s = 1: x > a, s = −1: x < a). a can be `Inf` or `-Inf`.
+  Three steps, the first that works gives the result:
+  1. **Continuous:** f at a, compared with f at a ± 10^-(W + 10) and a ± 10^-(W + 30) (with N raised by W + 60,
+     so the noise rule of Sin does not hide small values). When all agree to N digits, f(a) is the limit, and it is
+     exact when f(a) is: `Limit(x=2, x^2) = 4`.
+  2. **L'Hôpital:** when f is a quotient p/q with p(a) = q(a) = 0, the limit of p'/q' (from `Derivative`'s trees),
+     at most 8 times: `Limit(x=0, Sin(x)/x) = 1` and `Limit(x=0, (1 - Cos(x))/x^2) = 1/2` exactly.
+  3. **Numerically:** f at a ± 10^-m for m = 4, 8, 16, ... (at Inf at 10^m for m = 1, 2, 4, ...), with more digits
+     per point until the value is stable, until two of them agree to N digits. Then the result is rounded and /why
+     says "This limit was calculated numerically". `Limit(x=Inf, (1 + 1/x)^x) ≈ 2.718281828…` this way.
+
+  The answer is a number, 0, "f grows without end, the limit is Inf (that is no number)", "f has no value close to
+  this point", "The limits from both sides are different: 1 from below (x < a), -1 from above (x > a)", or
+  "This limit could not be found: close to the point f does not settle down". Losses of the trial calculations are
+  not kept. Known limits: `Limit(x=0, Ln(x))` is not found (it grows too slowly), and `Exp(-1/x^2)/x^5`
+  neither. Speed with N = 100: up to 50 ms.
+- **Powers with huge whole exponents:** `(1 + 10^-20)^(10^20)` used to be "too big", because x^n with a whole n
+  multiplies; for n with 17 or more digits it now goes through `Exp(n · Ln(x))` (`Huge_whole_power`), with
+  `x − 1` for `Ln` when x is close to 1.
 
 ## 6. Sessions and threads
 
@@ -831,6 +867,17 @@ its variables. So it:
 
 `x` is the variable of the graph. A user variable called `x` is hidden inside the graph.
 
+**Curves with a parameter:** a function written like a point, `(Cos(t), Sin(t))`, is a curve (x(t), y(t))
+(`lang::Split_curve`: outer brackets with exactly one `,` outside calls and lists). Below its row in the tab are
+the fields "t from [0] to [2*Pi]"; they can use variables of the console, and their errors are shown like a parse
+error ("t from: ..."). `t` is the variable of a curve, like `x` of a function (a user variable `t` is hidden there).
+Points are calculated at t = from + (to − from) · i / 2^20: first 1025 of them (every 1024th i), then, for the view
+of now, a point in the middle of two neighbors whose line on the screen is longer than 3 pixels and may be seen, or
+where one of them has no value (to find the end). At most 100000 points. Moving and zooming keep the points; a new
+t range or new values start over. Lines are broken where there is no value, and where two neighbors are far apart
+on the screen although the points between them are calculated as finely as possible ((t, 1/t) at t = 0). Curves get
+no markers and no trace.
+
 **The tab** (`ui/graph_tab`): on the left the list of functions, each with its color (a click picks one of 8), a box
 to show or hide it, the text field (changes draw at once) and a button to remove it. A parse error is shown in red
 under its row. "+ Add function" adds an empty row with an unused color. Below: "Reset view" and "Export PNG ...".
@@ -853,6 +900,14 @@ marks are not shown. With the mouse on a ring, a tooltip shows the place more ex
 exact when the place is a calculated point (`x = 2`) or a simple fraction (denominator up to 1000, checked exactly:
 `x = 1/3`), otherwise rounded to 12 digits (`x ≈ 1.41421356237`). It is calculated once, when the mouse first comes to
 the ring.
+
+**Minima and maxima** are marked with triangles in the color of the curve (pointing up for a maximum, down for a
+minimum), from the calculated points: a point bigger (smaller) than both neighbors, or two equal ones. Toward a real
+top the steps between the points get smaller; toward a pole like `1/x^2` they get bigger, so that is no maximum. The
+triangle is drawn at the top of the parabola through the three points. The tooltip ("Minimum of x^2 - 4", `x = 0`,
+`y = -4`) comes from bisection on the sign of the derivative (`Derivative(x=x, f)`, `Plotter::Evaluate_derivative_at`),
+exact like zeros. Where there is no derivative (`Abs(x - 0.3)` at its kink) it is rounded to 6 digits, and a simple
+fraction close to it is checked exactly (`x = 3/10`).
 
 **Numbers:** the graph uses **the same number system** as the console, with 16 digits (`graph::Graph_precision`:
 N = 16, G = 3). A double has about 16 digits, so more would not change the picture, only make it slower. There is
@@ -891,7 +946,8 @@ where the picture was saved.
   - Saved: the variables, the user functions (as their text, parsed and checked again when loaded), `ans`, what
     `/why` needs, the own settings of the tab (not the defaults, see 6.1), the console lines, the older inputs,
     the name of the tab, if it has one, and its graphs: `"graphs": [{"functions": [{"text": "x^2", "color": 0,
-    "visible": true}], "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}]`. A graph that
+    "visible": true}], "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}]`.
+    A curve also has `"t_from"` and `"t_to"` (texts like `"2*Pi"`). A graph that
     can not be read is left out with an error line; a broken view shows the usual area.
     Not saved: the state of the random generator.
   - Values keep every digit and their exact flag: `{"fraction": "1/3", "exact": true}`,
@@ -926,7 +982,8 @@ where the picture was saved.
 | 9 | Polish (done) | Syntax highlighting (section 7), build and test on Linux (Ubuntu 24.04, g++ 13: app, tests and benchmark without warnings), README, help window |
 | 10 | Easier to use (done) | Section 7: Tab completion, ans for an operator, welcome, double-click and all digits of a result, digit groups, precision presets, unsaved changes, the last tabs at the start, recent sessions and dropped files, `/undo`, the variables panel, a light theme. Section 8: legend, trace, zeros and crossings. |
 | 11 | More functions (done) | Section 5.7: `Cbrt`, `Hypot`, `Atan2`, `Deg`, `Rad`, the hyperbolic functions, `Sign`, `Trunc`, `Frac`, `Num`, `Den`, `Fraction`, `Isprime`, `Factor`, `Divisors`, `Phi`, `Fib`, statistics, more list functions, `Solve`, `Derivative`, `Integral`. `i` is kept for complex numbers. |
-| 12 | Next | Matrices and complex numbers |
+| 12 | Limits and curves (done) | Section 5.8: `Limit`, `Inf` as an end of `Integral`, `Sec`, `Csc`, `Cot`, powers with huge whole exponents. Section 8: curves (x(t), y(t)) with their t range, minima and maxima. |
+| 13 | Next | Matrices and complex numbers |
 
 After milestones 2 and 3 there is a working calculator again. Everything after that adds features.
 

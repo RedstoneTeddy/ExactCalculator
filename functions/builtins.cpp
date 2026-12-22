@@ -32,6 +32,9 @@ namespace {
         {"Sin", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Sin, "Sin(x)", "Sine of an angle in radians: Sin(Pi/2) = 1"},
         {"Cos", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Cos, "Cos(x)", "Cosine of an angle in radians: Cos(Pi) = -1"},
         {"Tan", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Tan, "Tan(x)", "Tangent, Sin(x) / Cos(x): Tan(Pi/4) = 1"},
+        {"Sec", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Sec, "Sec(x)", "Secant, 1 / Cos(x): Sec(Pi) = -1"},
+        {"Csc", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Csc, "Csc(x)", "Cosecant, 1 / Sin(x): Csc(Pi/2) = 1"},
+        {"Cot", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Cot, "Cot(x)", "Cotangent, Cos(x) / Sin(x): Cot(Pi/4) = 1"},
         {"Asin", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Asin, "Asin(x)", "The angle from -Pi/2 to Pi/2 whose Sin is x: Asin(1) = Pi/2"},
         {"Acos", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Acos, "Acos(x)", "The angle from 0 to Pi whose Cos is x: Acos(-1) = Pi"},
         {"Atan", TRIGONOMETRY, 1, 1, Builtin_kind::NORMAL, fn::Atan, "Atan(x)", "The angle from -Pi/2 to Pi/2 whose Tan is x: Atan(1) = Pi/4"},
@@ -135,7 +138,9 @@ namespace {
         {"Derivative", CALCULUS, 2, 2, Builtin_kind::DERIVATIVE, nullptr, "Derivative(x=a, f)",
          "The slope of f at x = a: Derivative(x=3, x^2) = 6"},
         {"Integral", CALCULUS, 3, 3, Builtin_kind::INTEGRAL, nullptr, "Integral(x=a, b, f)",
-         "The area under f from x = a to b: Integral(x=0, 1, x^2) = 1/3"},
+         "The area under f from x = a to b (also Inf): Integral(x=0, 1, x^2) = 1/3"},
+        {"Limit", CALCULUS, 2, 3, Builtin_kind::LIMIT, nullptr, "Limit(x=a, f), Limit(x=a, f, s)",
+         "The value f gets close to when x gets close to a (also Inf): Limit(x=0, Sin(x)/x) = 1"},
     });
 
     bool Equal_ignoring_case(std::string_view a, std::string_view b) {
@@ -184,6 +189,9 @@ namespace fn {
         }
         if (builtin.kind == Builtin_kind::SOLVE || builtin.kind == Builtin_kind::DERIVATIVE || builtin.kind == Builtin_kind::INTEGRAL) {
             return start + Arguments_text(builtin.minimum_arguments) + ": " + std::string(builtin.usage);
+        }
+        if (builtin.kind == Builtin_kind::LIMIT) {
+            return start + "2 or 3 arguments: " + std::string(builtin.usage);
         }
         if (builtin.kind == Builtin_kind::REDUCE || builtin.kind == Builtin_kind::LIST_RESULT) {
             return start + (builtin.minimum_arguments > 1 ? "at least " + Arguments_text(builtin.minimum_arguments) + ", or one list"

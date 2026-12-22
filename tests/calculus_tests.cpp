@@ -6,7 +6,7 @@
 
 #include "calculation_tools.hpp"
 
-// Tests for Derivative, Integral and Solve (language/calculus.hpp). The rounded results are checked against
+// Tests for Derivative, Integral, Solve and Limit (language/calculus.hpp). The rounded results are checked against
 // identities: Integral(x=0, 1, 4/(1+x^2)) = Pi, Solve(x=1, 2, x^2 - 2) = Sqrt(2), and so on.
 
 using namespace calculation_tests;
@@ -199,6 +199,91 @@ namespace {
         Check_text("List limit", Marked_error("Integral(x=0, [1], x)"), "Integral(x=0, [1], x)\n              ^^^ Integral needs a number here, not a list");
     }
 
+    void Test_integral_to_infinity() {
+        Check_same("Integral(x=0, Inf, Exp(-x))", "1");
+        Check_same("Integral(x=-Inf, Inf, Exp(-x^2))", "Sqrt(Pi)");
+        Check_same("Integral(x=1, Inf, 1/x^2)", "1");
+        Check_same("Integral(x=0, Inf, 1/(1 + x^2))", "Pi/2");
+        Check_same("Integral(x=-Inf, 0, Exp(x))", "1");
+        Check_same("Integral(x=1, Inf, Ln(x)/x^2)", "1");
+        Check_same("Integral(x=0, Inf, Exp(-x) * Sin(x))", "1/2");            // Needs a level more
+        Check_same("Integral(x=0, Inf, x^3/(Exp(x) - 1))", "Pi^4/15");       // Exp(x) - 1 cancels next to 0
+        Check_same("Integral(x=0, 1, x^3/(Exp(x) - 1)) + Integral(x=1, Inf, x^3/(Exp(x) - 1))", "Pi^4/15");
+        Check_same("Integral(x=Pi, Inf, Exp(-x))", "Exp(-Pi)");
+        Check_same("Integral(x=0, Inf, Exp(-x))", "1", 18, SMALL);
+        // The other way around: minus the integral
+        Check_same("Integral(x=Inf, 0, Exp(-x))", "-1");
+        Check_same("Integral(x=0, -Inf, Exp(x))", "-1");
+        Check_same("Integral(x=Inf, -Inf, Exp(-x^2))", "-Sqrt(Pi)");
+        Check_text("Inf to Inf", Exact("Integral(x=Inf, Inf, x)"), "0");
+        Check_text("Rounded", Exact("Integral(x=0, Inf, 1/(1 + x)^2)").substr(0, 1), "~");
+        Check_text("Losses", Losses("Integral(x=0, Inf, Exp(-x))"), "0+27: This integral was calculated numerically, to 120 (N + G) digits");
+
+        Check("1/x", Marked_error("Integral(x=1, Inf, 1/x)").contains("f grows too fast at an end (maybe the integral is infinite)"));
+        Check("Exp(x)", Marked_error("Integral(x=0, Inf, Exp(x))").contains("far out, f is too big or too small for any number "
+                                                                             "before it got small (maybe the integral is infinite)"));
+        Check("Swinging", Marked_error("Integral(x=0, Inf, Sin(x)/x)").contains("Towards Inf, f must get small fast and smoothly"));
+        Check_text("A list", Marked_error("Integral(x=0, Inf, [x, 1])"),
+                   "Integral(x=0, Inf, [x, 1])\n                   ^^^^^^ Integral needs f to be a number, not a list");
+    }
+
+    void Test_limit_exact() {
+        Check_text("Continuous", Exact("Limit(x=3, x^2)"), "9");
+        Check_text("Sin(x)/x", Exact("Limit(x=0, Sin(x)/x)"), "1");
+        Check_text("Twice L'Hopital", Exact("Limit(x=0, (1 - Cos(x))/x^2)"), "1/2");
+        Check_text("Three times", Exact("Limit(x=0, (Sin(x) - x)/x^3)"), "-1/6");
+        Check_text("Polynomial", Exact("Limit(x=2, (x^2 - 4)/(x - 2))"), "4");
+        Check_text("Ln", Exact("Limit(x=1, Ln(x)/(x - 1))"), "1");
+        Check_text("At a fraction", Exact("Limit(x=1/3, (3*x - 1)/(9*x^2 - 1))"), "1/2");
+        Check_text("x/x", Exact("Limit(x=0, x/x)"), "1");
+        Check_text("Exp", Exact("Limit(x=0, (Exp(x) - 1 - x)/x^2)"), "1/2");
+        Check_text("From above", Exact("Limit(x=0, Floor(x), 1)"), "0");
+        Check_text("Sqrt at 0", Exact("Limit(x=0, Sqrt(x))"), "0");    // Only the side where it has values
+        Check_text("Other name", Exact("Limit(k=2, k^3)"), "8");
+        Check_text("User function", Exact_after({"f(x) := Sin(x)/x", "Limit(x=0, f(x))"}), "~(decimal)"); // No quotient to see
+        Check_text("Rounded point", Exact("Limit(x=Pi, Cos(x))").substr(0, 1), "~");
+        Check_same("Limit(x=Pi, Cos(x))", "-1");
+        Check_text("No losses when exact", Losses("Limit(x=0, Sin(x)/x)"), "");
+    }
+
+    void Test_limit_numerical() {
+        Check_same("Limit(x=Inf, (1 + 1/x)^x)", "E");
+        Check_same("Limit(x=0, (1 + x)^(1/x))", "E");
+        Check_same("Limit(x=Pi, Sin(x)/(x - Pi))", "-1");                   // A rounded point: no L'Hopital
+        Check_same("Limit(x=Inf, Sqrt(x^2 + x) - x)", "1/2");
+        Check_same("Limit(x=1, x^(1/(1 - x)))", "1/E");
+        Check_same("Limit(x=Inf, x * Sin(1/x))", "1");
+        Check_same("Limit(x=0, Floor(x), -1)", "-1");
+        Check_same("Limit(x=0, Abs(x)/x, -1)", "-1");
+        Check_same("Limit(x=Inf, (1 + 1/x)^x)", "E", 18, SMALL);
+        Check_text("x Ln(x)", Exact("Limit(x=0, x*Ln(x))"), "~0");
+        Check_text("At -Inf", Exact("Limit(x=-Inf, x*Exp(x))"), "~0");
+        Check_text("1/x at Inf", Exact("Limit(x=Inf, 1/x)"), "~0");
+        Check_text("Exp(-x) at Inf", Exact("Limit(x=Inf, Exp(-x))"), "~0");
+        Check_text("Losses", Losses("Limit(x=Inf, (1 + 1/x)^x)"), "0+25: This limit was calculated numerically, to 120 (N + G) digits");
+    }
+
+    void Test_limit_errors() {
+        Check_text("Sides", Marked_error("Limit(x=0, Abs(x)/x)"),
+                   "Limit(x=0, Abs(x)/x)\n^^^^^^^^^^^^^^^^^^^^ The limits from both sides are different: -1 from below (x < a), 1 from above (x > a)");
+        Check("Jump", Marked_error("Limit(x=1/2, Floor(2*x)/x)").contains("0 from below (x < a), 2 from above (x > a)"));
+        Check("Pole", Marked_error("Limit(x=0, 1/x)").contains("-Inf from below (x < a), Inf from above (x > a)"));
+        Check("Infinite", Marked_error("Limit(x=0, 1/x^2)").contains("f grows without end, the limit is Inf (that is no number)"));
+        Check("Minus infinite", Marked_error("Limit(x=Inf, -x)").contains("the limit is -Inf"));
+        Check("Swinging", Marked_error("Limit(x=0, Sin(1/x))").contains("This limit could not be found"));
+        Check("At Inf swinging", Marked_error("Limit(x=Inf, Sin(x))").contains("This limit could not be found"));
+        Check("No value", Marked_error("Limit(x=0, Sqrt(x), -1)").contains("f has no value close to this point"));
+        Check_text("Side", Marked_error("Limit(x=0, x, 2)"), "Limit(x=0, x, 2)\n              ^ s must be 1 (only x > a) or -1 (only x < a)");
+        Check_text("Side at Inf", Marked_error("Limit(x=Inf, 1/x, 1)"), "Limit(x=Inf, 1/x, 1)\n                  ^ A limit at Inf has only one side: leave s away");
+        Check_text("A list", Marked_error("Limit(x=0, [x, 1])"), "Limit(x=0, [x, 1])\n           ^^^^^^ Limit needs f to be a number, not a list");
+        Check_text("Count", Marked_error("Limit(x=0)"), "Limit(x=0)\n^^^^^^^^^^ Limit needs 2 or 3 arguments: Limit(x=a, f), Limit(x=a, f, s)");
+        Check_text("Start", Marked_error("Limit(0, x)"), "Limit(0, x)\n      ^ Write the first argument like x=1: Limit(x=a, f)");
+        Check_text("i", Marked_error("Limit(i=0, i)"), "Limit(i=0, i)\n      ^ " + lang::RESERVED_NAME_MESSAGE);
+        Check_text("Derivative", Marked_error("Derivative(x=1, Limit(y=0, Sin(x*y)/y))"),
+                   "Derivative(x=1, Limit(y=0, Sin(x*y)/y))\n                ^^^^^^^^^^^^^^^^^^^^^^ A derivative can not go through Limit when it depends on x");
+        Check_text("Derivative of a number", Exact("Derivative(x=1, x + Limit(y=0, Sin(y)/y))"), "1");
+    }
+
     void Test_solve() {
         Check_same("Solve(x=1, 2, x^2 - 2)", "Sqrt(2)");
         Check_same("Solve(x=2, 1, x^2 - 2)", "Sqrt(2)");
@@ -233,7 +318,8 @@ namespace {
     void Test_cancel() {
         std::atomic<bool> cancel = true;
         std::mt19937_64 random;
-        for (const std::string line : {"Integral(x=0, 1, Exp(x))", "Solve(x=1, 2, x^2 - 2)", "Derivative(x=1, Exp(x))"}) {
+        for (const std::string line : {"Integral(x=0, 1, Exp(x))", "Solve(x=1, 2, x^2 - 2)", "Derivative(x=1, Exp(x))",
+                                       "Integral(x=0, Inf, Exp(-x))", "Limit(x=Inf, (1 + 1/x)^x)", "Limit(x=0, Sin(x)/x)"}) {
             Check_error(line, "Cancelled", [&] { lang::Calculate_line(line, lang::Variables{}, DEFAULT, random, &cancel); });
         }
     }
@@ -247,6 +333,10 @@ std::vector<Test> Get_calculus_tests() {
         Make_test("Calculus: derivative errors", Test_derivative_errors),
         Make_test("Calculus: exact integrals", Test_integral_exact),
         Make_test("Calculus: numerical integrals", Test_integral_numerical),
+        Make_test("Calculus: integrals to Inf", Test_integral_to_infinity),
+        Make_test("Calculus: exact limits", Test_limit_exact),
+        Make_test("Calculus: numerical limits", Test_limit_numerical),
+        Make_test("Calculus: limit errors", Test_limit_errors),
         Make_test("Calculus: Solve", Test_solve),
         Make_test("Calculus: cancel", Test_cancel),
     };

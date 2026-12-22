@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <stdexcept>
+#include <string>
 
 #include "function_tools.hpp"
 #include "trig_math.hpp"
@@ -40,12 +42,19 @@ namespace {
         return Measured(166'053'906'892, -38, precision); // 1.66053906892e-27
     }
 
-    const std::array<fn::Constant, 5> CONSTANTS = {{
+    // Infinity is no number: only Integral and Limit know it, from how they are written
+    [[noreturn]] Number Inf_value(const Precision&, const std::atomic<bool>*) {
+        throw std::runtime_error(std::string(fn::INF_MESSAGE));
+    }
+
+    const std::array<fn::Constant, 6> CONSTANTS = {{
         {"Pi", true, false, Pi_value, "3.14159265...", "Half the way around a circle of radius 1. Also pi or PI."},
         {"E", false, false, E_value, "2.71828182...", "Euler's number, the base of Ln: Ln(E) = 1. Only as a capital E."},
         {"G", false, true, G_value, "6.67430e-11", "Gravitational constant in m^3/(kg s^2). Measured, so never exact."},
         {"C", false, false, C_value, "299792458", "Speed of light in m/s. Exact (the metre is defined by it)."},
         {"U", false, true, U_value, "1.66053906892e-27", "Atomic mass constant in kg. Measured, so never exact."},
+        {"Inf", true, false, Inf_value, "infinity",
+         "Only as an end of Integral or the point of Limit: Integral(x=0, Inf, Exp(-x)) = 1. Also inf or INF."},
     }};
 
     bool Equal_ignoring_case(std::string_view a, std::string_view b) {

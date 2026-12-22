@@ -142,7 +142,7 @@ namespace {
         // 1 + 10^-100 still fits into 120 digits (1 + 10^-200 would already be rounded to 1)
         Check("Asin just above 1", Marked_error("Asin(1 + 10^-100)").contains("Asin needs a number from -1 to 1"));
         Check("Acos just below -1", Marked_error("Acos(-1 - 10^-100)").contains("Acos needs a number from -1 to 1"));
-        Check_text("Too big", Marked_error("Sin(10^100000)"), "Sin(10^100000)\n    ^^^^^^^^^ This number is too big for Sin, Cos and Tan");
+        Check_text("Too big", Marked_error("Sin(10^100000)"), "Sin(10^100000)\n    ^^^^^^^^^ This number is too big for Sin");
         Check("Cos too big", Marked_error("Cos(-1e100001)").contains("This number is too big"));
         Check_text("Pi(2)", Marked_error("Pi(2)"), "Pi(2)\n^^ Pi is a constant, not a function");
         Check_text("pi(2)", Marked_error("pi(2)"), "pi(2)\n^^ Pi is a constant, not a function");

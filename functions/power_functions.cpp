@@ -81,8 +81,34 @@ namespace {
         bool not_a_fraction = false; // The true result is no fraction (and so it was rounded)
     };
 
+    // The digits of x before the point (0 for |x| < 1), also beyond the range of a double
+    std::int64_t Whole_digits(const Number& x) {
+        return x.Is_zero() ? 0 : std::max<std::int64_t>(0, num::Top_digit_position(To_decimal(x, 3)) + 1);
+    }
+
+    // num::Power only takes whole exponents up to about 10^17: beyond, a base far from 1 is too big for any number
+    bool Is_huge_whole_exponent(const Number& exponent) {
+        return exponent.Is_integer() && num::Top_digit_position(To_decimal(exponent, 3)) >= 17;
+    }
+
+    // x^n for a whole n beyond 10^17: only a base close to 1 gives a normal number, (1 + 10^-20)^(10^20) is
+    // about E. So like any other exponent, through Exp and Ln, which know when it is too big or too small.
+    Power_result Huge_whole_power(const Number& base, const Number& exponent, const Precision& precision, const std::atomic<bool>* cancel) {
+        const std::int64_t working = precision.Working_digits();
+        const bool negative = base.Sign() < 0 && !num::Modulo(exponent, Number::From_int(2), precision).Is_zero();
+        // An error of x becomes n times bigger, so x needs the digits of n more
+        const Decimal value = To_decimal(num::Abs(base), working + Whole_digits(exponent) + 5);
+        const Decimal power = fn::Power_by_exp_ln(value, To_decimal(exponent, working + 30), working + 3, cancel);
+        const Number result = Rounded_result(power, precision);
+        return {negative ? num::Negate(result) : result, true};
+    }
+
     Power_result Real_power(const Number& base, const Number& exponent, const Precision& precision, const std::atomic<bool>* cancel) {
         if (exponent.Is_integer()) {
+            const bool simple_base = base.Is_zero() || num::Compare(num::Abs(base), Number::From_int(1)) == 0;
+            if (!simple_base && Is_huge_whole_exponent(exponent)) {
+                return Huge_whole_power(base, exponent, precision, cancel);
+            }
             return {num::Power(base, exponent, precision)};
         }
         const bool exact = base.Is_exact() && exponent.Is_exact();
@@ -134,7 +160,7 @@ namespace {
             }
         }
         // x^y = e^(y * ln(x)). An error in x becomes |y| times bigger, so a big y needs more digits of x.
-        const Decimal value = To_decimal(magnitude, working + Digits_before_point(exponent.To_double()) + 5);
+        const Decimal value = To_decimal(magnitude, working + Whole_digits(exponent) + 5);
         const Decimal power = fn::Power_by_exp_ln(value, To_decimal(exponent, working + 30), working + 3, cancel);
         return {with_sign(Rounded_result(power, precision)), true};
     }

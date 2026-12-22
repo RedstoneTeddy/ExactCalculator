@@ -9,6 +9,7 @@
 #include "../graph/curves.hpp"
 #include "../graph/markers.hpp"
 #include "../graph/graph_view.hpp"
+#include "../language/commands.hpp"
 #include "../utilities/file_handler.hpp"
 #include "../utilities/png_file.hpp"
 #include "colors.hpp"
@@ -186,11 +187,11 @@ namespace ui {
             return false;
         }
         // Hidden functions are left out (an empty text), so they cost no time
-        std::vector<std::string> texts;
+        std::vector<graph::Function_input> inputs;
         for (const dGraph::Function& function : graph->functions) {
-            texts.push_back(function.visible ? function.text : "");
+            inputs.push_back(function.visible ? graph::Function_input{function.text, function.t_from, function.t_to} : graph::Function_input{});
         }
-        this->plotter.Set_input(texts, console.Get_session().Get_variables_snapshot(), graph::Graph_precision(GRAPH_DIGITS));
+        this->plotter.Set_input(inputs, console.Get_session().Get_variables_snapshot(), graph::Graph_precision(GRAPH_DIGITS));
         this->plotter.Update();
 
         ImGui::SetNextWindowDockID(dock_id, ImGuiCond_FirstUseEver);
@@ -219,7 +220,7 @@ namespace ui {
     }
 
     void Graph_tab::Draw_functions(dGraph::Graph& graph, const lang::Variables& variables) {
-        ImGui::TextUnformatted("Functions of x");
+        ImGui::TextUnformatted("Functions of x, or curves (x(t), y(t))");
         std::optional<std::size_t> remove;
         for (std::size_t i = 0; i < graph.functions.size(); i++) {
             bool remove_this = false;
@@ -258,7 +259,9 @@ namespace ui {
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, Colors().note);
         ImGui::TextWrapped("Drag to move, mouse wheel to zoom (with Shift only x, with Ctrl only y). "
-                           "Variables and functions of the console can be used; x is the variable of the graph.");
+                           "Variables and functions of the console can be used; x is the variable of the graph. "
+                           "A curve is written like a point, (Cos(t), Sin(t)), with the range of t below it. "
+                           "Zeros, crossings, minima and maxima are marked: the mouse on a mark shows its exact place.");
         ImGui::PopStyleColor();
         this->Draw_export_dialog();
     }
@@ -304,6 +307,26 @@ namespace ui {
             remove = true;
         }
         ImGui::SetItemTooltip("Remove this function");
+
+        // A curve (x(t), y(t)): the range of t
+        if (lang::Split_curve(function.text)) {
+            const float indent = ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+            const float field_width = ImGui::GetFontSize() * 5.0f;
+            ImGui::Indent(indent);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("t from");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(field_width);
+            this->resize_target = &function.t_from;
+            Highlighted_input("##from", "0", function.t_from, ImGuiInputTextFlags_None, Input_callback, this, variables, std::nullopt);
+            ImGui::SameLine();
+            ImGui::TextUnformatted("to");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(field_width);
+            this->resize_target = &function.t_to;
+            Highlighted_input("##to", "2*Pi", function.t_to, ImGuiInputTextFlags_None, Input_callback, this, variables, std::nullopt);
+            ImGui::Unindent(indent);
+        }
 
         const std::vector<std::string>& errors = this->plotter.Get_errors();
         if (index < errors.size() && !errors[index].empty()) {
@@ -371,7 +394,7 @@ namespace ui {
         }
 
         const graph::Sample_range range = graph::Get_sample_range(graph.view, area);
-        this->plotter.Request(range);
+        this->plotter.Request(range, &graph.view, &area);
         if (this->export_step == Export_step::WAITING && !this->plotter.Is_busy() && ImGui::GetFrameCount() >= this->export_frame) {
             this->export_step = Export_step::CAPTURE; // This frame is the picture: no mouse coordinates in it
             this->capture_min = min;
@@ -435,10 +458,22 @@ namespace ui {
         float best_distance = radius * 2.0f;
         for (const graph::Marker& marker : markers) {
             const ImVec2 center(static_cast<float>(marker.point.x), static_cast<float>(marker.point.y));
-            // A zero in the color of its curve, a crossing in gray: both hollow, so the curve stays visible
+            // A zero, minimum or maximum in the color of its curve, a crossing in gray: all hollow, so the curve
+            // stays visible. A ring for a zero or crossing, a triangle for a maximum (up) or minimum (down).
             const ImVec4 color = marker.other ? Colors().axis_label : Curve_color(graph.functions[marker.function].color);
-            draw_list->AddCircleFilled(center, radius, ImGui::GetColorU32(Colors().graph_background));
-            draw_list->AddCircle(center, radius, ImGui::GetColorU32(color), 0, std::max(1.5f, radius / 2.5f));
+            const float line = std::max(1.5f, radius / 2.5f);
+            if (marker.kind == graph::Marker_kind::MAXIMUM || marker.kind == graph::Marker_kind::MINIMUM) {
+                const float size = radius * 1.25f;
+                const float tip = marker.kind == graph::Marker_kind::MAXIMUM ? -size : size;
+                const ImVec2 a(center.x, center.y + tip);
+                const ImVec2 b(center.x - size, center.y - tip * 0.6f);
+                const ImVec2 c(center.x + size, center.y - tip * 0.6f);
+                draw_list->AddTriangleFilled(a, b, c, ImGui::GetColorU32(Colors().graph_background));
+                draw_list->AddTriangle(a, b, c, ImGui::GetColorU32(color), line);
+            } else {
+                draw_list->AddCircleFilled(center, radius, ImGui::GetColorU32(Colors().graph_background));
+                draw_list->AddCircle(center, radius, ImGui::GetColorU32(color), 0, line);
+            }
             const float distance = std::hypot(mouse.x - center.x, mouse.y - center.y);
             if (hovered && distance <= best_distance) {
                 best_distance = distance;
@@ -458,7 +493,7 @@ namespace ui {
             this->marker_values_version = this->plotter.Get_version();
         }
         const Marker_key key{marker.function, marker.item, marker.other.value_or(SIZE_MAX), marker.other_item, marker.index,
-                             marker.on_point, range.level};
+                             marker.on_point, range.level, static_cast<int>(marker.kind)};
         auto found = this->marker_values.find(key);
         if (found == this->marker_values.end()) {
             found = this->marker_values.emplace(key, graph::Get_marker_value(this->plotter, marker, range.level)).first;
@@ -470,10 +505,19 @@ namespace ui {
             return Function_label(graph.functions[function].text, list ? std::optional<std::size_t>(item) : std::nullopt);
         };
         ImGui::BeginTooltip();
-        if (marker.other) {
-            ImGui::Text("%s and %s cross", label(marker.function, marker.item).c_str(), label(*marker.other, marker.other_item).c_str());
-        } else {
-            ImGui::Text("Zero of %s", label(marker.function, marker.item).c_str());
+        switch (marker.kind) {
+            case graph::Marker_kind::CROSSING:
+                ImGui::Text("%s and %s cross", label(marker.function, marker.item).c_str(), label(*marker.other, marker.other_item).c_str());
+                break;
+            case graph::Marker_kind::MINIMUM:
+                ImGui::Text("Minimum of %s", label(marker.function, marker.item).c_str());
+                break;
+            case graph::Marker_kind::MAXIMUM:
+                ImGui::Text("Maximum of %s", label(marker.function, marker.item).c_str());
+                break;
+            default:
+                ImGui::Text("Zero of %s", label(marker.function, marker.item).c_str());
+                break;
         }
         if (found->second) {
             ImGui::TextUnformatted(found->second->x.c_str());

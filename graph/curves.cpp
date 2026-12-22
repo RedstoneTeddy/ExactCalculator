@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 #include "../utilities/file_handler.hpp"
 
@@ -17,12 +18,48 @@ namespace {
         }
         return end;
     }
+
+    // The lines of a curve (x(t), y(t)): broken where it has no value, and where two points next to each other in t
+    // (no point can come between them any more) are far apart on the screen: a jump, like (t, 1/t) at t = 0
+    std::vector<graph::Polyline> Curve_lines(const std::map<std::int64_t, graph::Sample>& points, const dGraph::View& view,
+                                             const graph::Screen_area& area) {
+        std::vector<graph::Polyline> lines;
+        graph::Polyline line;
+        const auto finish = [&] {
+            if (line.size() >= 2) {
+                lines.push_back(std::move(line));
+            }
+            line.clear();
+        };
+        const double size = std::max(area.width, area.height);
+        const double far = FAR_OUTSIDE * size;
+        std::int64_t last_index = 0;
+        for (const auto& [index, sample] : points) {
+            if (sample.size() != 2) {
+                finish();
+                continue;
+            }
+            const graph::Point point{std::clamp(graph::To_screen_x(view, area, sample[0]), area.left - far, area.left + area.width + far),
+                                     std::clamp(graph::To_screen_y(view, area, sample[1]), area.top - far, area.top + area.height + far)};
+            if (!line.empty() && index - last_index == 1
+                && std::hypot(point.x - line.back().x, point.y - line.back().y) > size / 2.0) {
+                finish();
+            }
+            line.push_back(point);
+            last_index = index;
+        }
+        finish();
+        return lines;
+    }
 }
 
 namespace graph {
 
     std::vector<Polyline> Get_curves(const Plotter& plotter, std::size_t function, const Sample_range& range,
                                      const dGraph::View& view, const Screen_area& area) {
+        if (const std::map<std::int64_t, Sample>* points = plotter.Find_curve(function)) {
+            return Curve_lines(*points, view, area);
+        }
         std::vector<Polyline> finished;
         std::vector<Polyline> open; // The line each item draws at the moment; empty when it is broken
         std::vector<double> last_y;  // The last y of each item in pixels, before clamping

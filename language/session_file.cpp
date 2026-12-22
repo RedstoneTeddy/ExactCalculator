@@ -12,6 +12,7 @@
 
 #include "../number/number_text.hpp"
 #include "../utilities/file_handler.hpp"
+#include "commands.hpp"
 #include "language_error.hpp"
 #include "parser.hpp"
 #include "settings.hpp"
@@ -292,13 +293,20 @@ namespace {
     }
 
     // ---- Graphs ----
-    //   {"functions": [{"text": "x^2", "color": 0, "visible": true}],
+    //   {"functions": [{"text": "x^2", "color": 0, "visible": true},
+    //                  {"text": "(Cos(t), Sin(t))", "color": 1, "visible": true, "t_from": "0", "t_to": "2*Pi"}],
     //    "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}
+    // Only a curve has "t_from" and "t_to".
 
     ordered_json Graph_to_json(const dGraph::Graph& graph) {
         ordered_json functions = ordered_json::array();
         for (const dGraph::Function& function : graph.functions) {
-            functions.push_back({{"text", function.text}, {"color", function.color}, {"visible", function.visible}});
+            ordered_json object = {{"text", function.text}, {"color", function.color}, {"visible", function.visible}};
+            if (lang::Split_curve(function.text)) {
+                object["t_from"] = function.t_from;
+                object["t_to"] = function.t_to;
+            }
+            functions.push_back(std::move(object));
         }
         ordered_json object;
         object["functions"] = std::move(functions);
@@ -338,6 +346,13 @@ namespace {
                          : static_cast<int>(graph.functions.size() % dGraph::COLOR_COUNT);
             const auto visible = function.find("visible");
             loaded.visible = visible == function.end() || !visible->is_boolean() || visible->get<bool>();
+            // A missing or broken end of t keeps the usual one
+            for (const auto& [key, target] : {std::pair("t_from", &loaded.t_from), std::pair("t_to", &loaded.t_to)}) {
+                const auto end = function.find(key);
+                if (end != function.end() && end->is_string()) {
+                    *target = end->get<std::string>();
+                }
+            }
             graph.functions.push_back(std::move(loaded));
         }
         const auto legend = object.find("legend");

@@ -1,6 +1,7 @@
 #include "trig_functions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 #include "decimal_tools.hpp"
@@ -15,9 +16,8 @@ namespace {
     using num::Fraction;
     using num::Number;
 
-    enum class Trig { SIN, COS, TAN };
+    enum class Trig { SIN, COS, TAN, SEC, CSC, COT };
 
-    const char* const TOO_BIG = "This number is too big for Sin, Cos and Tan";
 
     // Where the first digit of |x| is: 2 for 123.4, -3 for 0.00123. Only for x != 0.
     std::int64_t Top_of(const Number& x) {
@@ -28,20 +28,30 @@ namespace {
         return value.mantissa.Is_zero() ? -(std::int64_t{1} << 60) : num::Top_digit_position(value);
     }
 
-    // The function value from both parts. For TAN, cos != 0.
+    // The function value from both parts. The part below the line is not 0.
     Decimal Pick(Trig trig, const Sin_cos& both, std::int64_t digits) {
         switch (trig) {
             case Trig::SIN: return both.sin;
             case Trig::COS: return both.cos;
-            default:        return Divide_d(both.sin, both.cos, digits);
+            case Trig::TAN: return Divide_d(both.sin, both.cos, digits);
+            case Trig::SEC: return Divide_d(Whole(1), both.cos, digits);
+            case Trig::CSC: return Divide_d(Whole(1), both.sin, digits);
+            default:        return Divide_d(both.cos, both.sin, digits); // COT
         }
+    }
+
+    std::string_view Name_of(Trig trig) {
+        constexpr std::array<std::string_view, 6> NAMES = {"Sin", "Cos", "Tan", "Sec", "Csc", "Cot"};
+        return NAMES[static_cast<std::size_t>(trig)];
     }
 
     // Where the smallest part that is used is: a small result has lost digits of x
     std::int64_t Top_of_parts(Trig trig, const Sin_cos& both) {
         switch (trig) {
-            case Trig::SIN: return Top_or_far_down(both.sin);
-            case Trig::COS: return Top_or_far_down(both.cos);
+            case Trig::SIN:
+            case Trig::CSC: return Top_or_far_down(both.sin);
+            case Trig::COS:
+            case Trig::SEC: return Top_or_far_down(both.cos);
             default:        return std::min(Top_or_far_down(both.sin), Top_or_far_down(both.cos));
         }
     }
@@ -50,16 +60,19 @@ namespace {
         const Number& x = arguments[0];
         const Precision& precision = context.precision;
         if (x.Is_zero()) {
-            // Sin(0) = Tan(0) = 0, Cos(0) = 1
-            return With_exact(Number::From_int(trig == Trig::COS ? 1 : 0), x.Is_exact(), precision);
+            // Sin(0) = Tan(0) = 0, Cos(0) = Sec(0) = 1. Csc(0) and Cot(0) have no value.
+            if (trig == Trig::CSC || trig == Trig::COT) {
+                throw Argument_error(0, std::string(Name_of(trig)) + " is not defined at 0: Sin(0) is 0");
+            }
+            return With_exact(Number::From_int(trig == Trig::COS || trig == Trig::SEC ? 1 : 0), x.Is_exact(), precision);
         }
         const std::int64_t top = Top_of(x);
         if (top >= MAX_TRIG_DIGITS_BEFORE_POINT) {
-            throw Argument_error(0, TOO_BIG);
+            throw Argument_error(0, "This number is too big for " + std::string(Name_of(trig)));
         }
         const std::int64_t working = precision.Working_digits();
         const std::int64_t digits = working + 5;
-        const std::string_view name = trig == Trig::SIN ? "Sin" : trig == Trig::COS ? "Cos" : "Tan";
+        const std::string_view name = Name_of(trig);
 
         // A fraction needs enough digits as a decimal. Close to a multiple of Pi/2, the first digits of x cancel
         // out (Sin(355/113) is about -3e-7), so then it is done again with that many more digits.
@@ -86,8 +99,11 @@ namespace {
                 both.cos = Decimal{};
             }
         }
-        if (trig == Trig::TAN && both.cos.mantissa.Is_zero()) {
-            throw Argument_error(0, "Tan is not defined here: Cos of this number is 0");
+        if ((trig == Trig::TAN || trig == Trig::SEC) && both.cos.mantissa.Is_zero()) {
+            throw Argument_error(0, std::string(name) + " is not defined here: Cos of this number is 0");
+        }
+        if ((trig == Trig::CSC || trig == Trig::COT) && both.sin.mantissa.Is_zero()) {
+            throw Argument_error(0, std::string(name) + " is not defined here: Sin of this number is 0");
         }
         context.loss_reason = Not_a_fraction_reason(std::string(name) + " of a number other than 0", precision);
         return Rounded_result(Pick(trig, both, digits), precision);
@@ -147,6 +163,18 @@ namespace fn {
 
     num::Number Tan(const Arguments& arguments, Call_context& context) {
         return Trig_function(Trig::TAN, arguments, context);
+    }
+
+    num::Number Sec(const Arguments& arguments, Call_context& context) {
+        return Trig_function(Trig::SEC, arguments, context);
+    }
+
+    num::Number Csc(const Arguments& arguments, Call_context& context) {
+        return Trig_function(Trig::CSC, arguments, context);
+    }
+
+    num::Number Cot(const Arguments& arguments, Call_context& context) {
+        return Trig_function(Trig::COT, arguments, context);
     }
 
     num::Number Asin(const Arguments& arguments, Call_context& context) {

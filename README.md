@@ -25,29 +25,31 @@ line starts it with `ans`, so `* 2` doubles the last result.
 | Exact where possible | `1/3 * 3 = 1`, `Sqrt(9/4) = 3/2`, `8^(2/3) = 4` |
 | Conditions (like in C, `0` is false) | `a < 3`, `a == b & !c`, `If(a > 0, a, -a)` |
 | Loops | `Sum(k=1, 100, k^2)`, `Prod(k=1, 5, k)` (any name except `i`, which is kept for complex numbers) |
-| Solve, derive, integrate | `Solve(x=1, 2, x^2 - 2)`, `Derivative(x=3, x^3) = 27`, `Integral(x=0, 1, x^2) = 1/3` |
+| Solve, derive, integrate, limits | `Solve(x=1, 2, x^2 - 2)`, `Derivative(x=3, x^3) = 27`, `Integral(x=0, 1, x^2) = 1/3`, `Integral(x=0, Inf, Exp(-x)) ≈ 1`, `Limit(x=0, Sin(x)/x) = 1` |
 | Own functions (also recursive) | `f(x, y) := x*y + 2`, `fac(n) := If(n < 2, 1, n * fac(n - 1))` |
 | Lists, math goes item by item | `x = [5, 1, 2, 8]`, `x[0]`, `x[-1]`, `x[0] = 7`, `x * 2`, `Sqrt([4, 9])`, `Range(1, 5)^2` |
-| Graphs | `/graph x^2; Sin(x); a*Cos(x)` |
+| Graphs | `/graph x^2; Sin(x); a*Cos(x)`, curves like `/graph (Cos(t), Sin(t))` |
 
-**Functions** (74 in all):
+**Functions** (78 in all):
 
 | Group | Functions |
 |---|---|
 | Powers, roots, logarithms | `Sqrt`, `Cbrt`, `Root`, `Exp`, `Ln`, `Log`, `Hypot` |
-| Angles (in radians) | `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Deg`, `Rad`, and `Sinh`, `Cosh`, `Tanh`, `Asinh`, `Acosh`, `Atanh` |
+| Angles (in radians) | `Sin`, `Cos`, `Tan`, `Sec`, `Csc`, `Cot`, `Asin`, `Acos`, `Atan`, `Atan2`, `Deg`, `Rad`, and `Sinh`, `Cosh`, `Tanh`, `Asinh`, `Acosh`, `Atanh` |
 | Rounding and parts | `Abs`, `Sign`, `Round`, `Floor`, `Ceil`, `Trunc`, `Frac`, `Num`, `Den`, `Fraction`, `Min`, `Max` |
 | Whole numbers | `Gcd`, `Lcm`, `Isprime`, `Nthprime`, `Factor`, `Divisors`, `Phi`, `Fib`, `Fac`, `Choose`, `Perm` |
 | Random | `RandomInt`, `Random` |
 | Conditions and loops | `If`, `Sum`, `Prod` |
 | Lists | `Len`, `Sort`, `Reverse`, `Unique`, `Count`, `Find`, `Slice`, `Concat`, `Cumsum`, `Range`, `Dot`, `Norm`, `Cross` |
 | Statistics | `Avg`, `Median`, `Mode`, `Var`, `Stdev`, `Varp`, `Stdevp`, `Quantile` |
-| Calculus | `Solve`, `Derivative`, `Integral` |
+| Calculus | `Solve`, `Derivative`, `Integral`, `Limit` |
 
 `Sum`, `Prod`, `Min`, `Max`, `Gcd`, `Lcm` and the statistics also take a single list. `Derivative` works with the
 formula, so `Derivative(x=2, 1/x) = -1/4` is exact. `Integral` is exact for polynomials and otherwise calculated
-numerically to all N digits; `Solve` finds a zero to all N digits, and is exact when the zero is a simple fraction. Constants: `Pi`, `E`, `G` (measured, so never exact), `C` (exact) and `U`. `Pi` works
-in any case; `E`, `G`, `C` and `U` only as capitals, so `e`, `g`, `c` and `u` stay free for variables.
+numerically to all N digits, also to `Inf`. `Limit` is exact where it can be (`Limit(x=0, (1 - Cos(x))/x^2) = 0.5`),
+otherwise calculated numerically (`Limit(x=Inf, (1 + 1/x)^x) ≈ 2.718281828…`), also from one side: `Limit(x=0, Abs(x)/x, 1) ≈ 1`. `Solve` finds a zero to all N digits, and is exact when the zero is a simple fraction. Constants: `Pi`, `E`, `G` (measured, so never exact), `C` (exact) and `U`. `Pi` works
+in any case; `E`, `G`, `C` and `U` only as capitals, so `e`, `g`, `c` and `u` stay free for variables. `Inf` is no number: it is
+only an end of `Integral` or the point of `Limit`.
 `/func` lists everything by category, `/func Round` shows the details of one function.
 
 **Exact or rounded:** a result that is exact is shown with `=`, a rounded one with `≈`. `/why` shows which part of
@@ -74,7 +76,9 @@ puts a name into the input line.
 draws again when they change (`a = 3`). On the left you can change, add, hide and remove functions and pick their
 colors. Drag to move, the mouse wheel zooms (with Shift only x, with Ctrl only y). With the mouse over the graph,
 every curve shows its y at the mouse. Zeros and crossings are marked with small rings; with the mouse on one, its
-place is shown more exactly, exact where possible (`x = 1/3`). A legend shows the functions and their colors.
+place is shown more exactly, exact where possible (`x = 1/3`). Minima and maxima are marked with small triangles,
+the same way. A curve with a parameter is written like a point, `(Cos(t), Sin(t))`; its range of t (0 to 2*Pi at
+first) is set below it. A legend shows the functions and their colors.
 "Export PNG" saves the current view (with the legend, if it is on) as a picture in the folder `graphs` next to the
 program.
 

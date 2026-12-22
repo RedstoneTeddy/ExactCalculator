@@ -21,9 +21,10 @@ namespace fn {
         IF,      // If(cond, a, b): only the needed branch is calculated (the evaluator does it)
         SUM,     // Sum(k=a, b, f): f is calculated for every k (the evaluator does it). Sum(list) adds the list.
         PRODUCT,
-        SOLVE,      // Solve(x=a, b, f), Derivative(x=a, f) and Integral(x=a, b, f): like Sum, x only exists inside f
-        DERIVATIVE,
+        SOLVE,      // Solve(x=a, b, f), Derivative(x=a, f), Integral(x=a, b, f) and Limit(x=a, f): like Sum, x only
+        DERIVATIVE, // exists inside f
         INTEGRAL,
+        LIMIT,
         COUNT
     };
 

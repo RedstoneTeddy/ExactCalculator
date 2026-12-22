@@ -341,6 +341,45 @@ namespace {
     }
 }
 
+namespace {
+    void Test_sec_csc_cot() {
+        Check_same("Sec(1)", "1/Cos(1)");
+        Check_same("Csc(1)", "1/Sin(1)");
+        Check_same("Cot(1)", "Cos(1)/Sin(1)");
+        Check_same("Cot(-2)", "1/Tan(-2)");
+        Check_same("Sec(Pi/3)", "2");
+        Check_same("Csc(Pi/6)", "2");
+        Check_same("Cot(Pi/4)", "1");
+        Check_same("Sec(10^20)", "1/Cos(10^20)");                   // Far from 0 too
+        Check_text("Sec(0) is exact", Exact("Sec(0)"), "1");
+        Check_text("Sec(1) is rounded", Exact("Sec(1)").substr(0, 1), "~");
+        Check_text("Cot(Pi/2) is a rounded 0", Exact("Cot(Pi/2)"), "~0e0 (decimal)");
+        Check_text("Csc(0)", Marked_error("Csc(0)"), "Csc(0)\n    ^ Csc is not defined at 0: Sin(0) is 0");
+        Check_text("Cot(0)", Marked_error("Cot(0)"), "Cot(0)\n    ^ Cot is not defined at 0: Sin(0) is 0");
+        Check_text("Sec(Pi/2)", Marked_error("Sec(Pi/2)"), "Sec(Pi/2)\n    ^^^^ Sec is not defined here: Cos of this number is 0");
+        Check_text("Csc(Pi)", Marked_error("Csc(Pi)"), "Csc(Pi)\n    ^^ Csc is not defined here: Sin of this number is 0");
+        Check_text("Too big", Marked_error("Cot(10^100000)"), "Cot(10^100000)\n    ^^^^^^^^^ This number is too big for Cot");
+        // Their derivatives
+        Check_same("Derivative(x=1, Sec(x))", "Sec(1) * Tan(1)");
+        Check_same("Derivative(x=1, Csc(x))", "-Csc(1) * Cot(1)");
+        Check_same("Derivative(x=1, Cot(x))", "-1/Sin(1)^2");
+        Check_same("Derivative(x=1, Sec(x^2))", "2 * Sec(1) * Tan(1)");
+    }
+
+    void Test_inf() {
+        const std::string message = "Inf is no number. It can only be an end of Integral or the point of Limit: "
+                                    "Integral(x=0, Inf, f), Limit(x=Inf, f)";
+        Check_text("Alone", Marked_error("Inf"), "Inf\n^^^ " + message);
+        Check_text("Any case", Marked_error("2 + inf"), "2 + inf\n    ^^^ " + message);
+        Check_text("In a function", Marked_error("Exp(-INF)"), "Exp(-INF)\n     ^^^ " + message);
+        Check_text("Not as a sum limit", Marked_error("Sum(k=1, Inf, 1/k^2)"), "Sum(k=1, Inf, 1/k^2)\n         ^^^ " + message);
+        // A variable called Inf hides it, like any constant
+        Session session(SEED);
+        session.Calculate("Inf = 3", DEFAULT);
+        Check_text("Variable", num::To_text(session.Calculate("Integral(x=0, Inf, x)", DEFAULT).value.Get_number().Get_fraction()), "9/2");
+    }
+}
+
 std::vector<Test> Get_more_functions_tests() {
     return {
         Make_test("More functions: Sign, Trunc, Frac", Test_parts),
@@ -352,6 +391,8 @@ std::vector<Test> Get_more_functions_tests() {
         Make_test("More functions: statistics", Test_statistics),
         Make_test("More functions: lists", Test_lists),
         Make_test("More functions: i is kept for complex numbers", Test_reserved_i),
+        Make_test("More functions: Sec, Csc, Cot", Test_sec_csc_cot),
+        Make_test("More functions: Inf", Test_inf),
         Make_random_test("More functions: random primes and factors", Test_random_primes),
     };
 }

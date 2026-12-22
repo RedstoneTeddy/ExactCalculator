@@ -15,7 +15,7 @@
 #include "../number/number.hpp"
 #include "evaluator.hpp"
 
-// Derivative, Integral and Solve (docs/PLAN.md, section 5.5). The evaluator calls these.
+// Derivative, Integral, Solve and Limit (docs/PLAN.md, sections 5.7 and 5.8). The evaluator calls these.
 //
 // Derivative works with the formula: Derivative(x=a, f) builds the tree of f' and calculates it at x = a. So the
 // result is as exact as any other calculation: Derivative(x=3, x^3) = 27 exactly.
@@ -61,7 +61,38 @@ namespace lang {
     // too fast at an end).
     num::Decimal Integrate_numerically(const num::Number& a, const num::Number& b, const Real_function_with_digits& f,
                                        std::int64_t digits, const std::atomic<bool>* cancel);
+    // The integral from a to Inf (direction 1) or from -Inf to a (direction -1), the same way after x = a + u / (1 - u)
+    // with u from 0 to 1. Far out, a value too small for any number (Exp(-x) at x = 10^300) counts as 0.
+    num::Decimal Integrate_to_infinity(const num::Number& a, int direction, const Real_function_with_digits& f,
+                                       std::int64_t digits, const std::atomic<bool>* cancel);
+    // Towards Inf, f in u often needs a level more: Exp(-x) Sin(x) needs 9 levels for 120 digits
+    constexpr int MORE_LEVELS_TO_INFINITY = 2;
     constexpr int MAX_INTEGRAL_LEVEL = 12; // Halvings of the step: about 7 * 2^12 points at most (8 levels for 120 digits)
+
+    // L'Hopital's rule: for the quotient g / h the tree g' / h'. Null when h' is 0.
+    std::unique_ptr<dLanguage::Node> Lhopital_quotient(const dLanguage::Node& quotient, const std::string& name,
+                                                       Derivative_tools& tools);
+
+    // How f behaves close to the point of a limit, from one side
+    enum class Limit_kind {
+        VALUE,     // It gets close to "value"
+        ZERO,      // It gets close to 0 (shrinks by many digits, like x Ln(x) at 0)
+        INFINITE,  // It grows without end, with the sign "sign"
+        NO_VALUE,  // f has no value there (Sqrt(x) left of 0)
+        UNKNOWN    // It does not settle down: too slowly (1 / Ln(x) at 0), or it keeps swinging (Sin(1/x) at 0)
+    };
+    struct Limit_side {
+        Limit_kind kind = Limit_kind::NO_VALUE;
+        num::Decimal value;
+        int sign = 0;
+    };
+    // f(a + s 10^-m) for a limit at a, or f(s 10^m) for a limit at Inf, calculated with "digits" digits (a too).
+    // Nothing where f has no value.
+    using Limit_function = std::function<std::optional<num::Decimal>(std::int64_t m, std::int64_t digits)>;
+    // The limit of f from one side, to "digits" digits: f at points ever closer (m = 4, 8, 16, ..., or 1, 2, 4, ...
+    // at Inf), each with enough digits that it does not change with more, until two of them agree. Throws
+    // std::runtime_error when f loses too many digits close to the point.
+    Limit_side Limit_from_one_side(const Limit_function& f, std::int64_t digits, bool at_infinity, const std::atomic<bool>* cancel);
 
     struct Zero {
         num::Number x;

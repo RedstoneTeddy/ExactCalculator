@@ -118,7 +118,7 @@ namespace fn {
             return Whole(1);
         }
         if (Log10_abs(value) > std::log10(LARGEST_EXP_ARGUMENT)) {
-            throw std::runtime_error(value.mantissa.Is_negative() ? "The number is too small (too close to zero)" : "The number is too big");
+            throw std::runtime_error(value.mantissa.Is_negative() ? num::TOO_SMALL_MESSAGE : num::TOO_BIG_MESSAGE);
         }
         // e^x = 10^k * e^r with r = x - k * ln(10) from about -1.15 to 1.15. 10^k only changes the exponent.
         const auto k = static_cast<std::int64_t>(std::llround(To_double(value) / LN10_DOUBLE));
@@ -219,13 +219,31 @@ namespace fn {
 
     num::Decimal Power_by_exp_ln(const num::Decimal& value, const num::Decimal& exponent, std::int64_t digits,
                                  const std::atomic<bool>* cancel) {
+        if (exponent.mantissa.Is_zero()) {
+            return Whole(1);
+        }
+        // The size of y * ln(x) as log10, so a y beyond 10^308 still works. Close to 1, ln(x) is about x - 1
+        // (a double would lose that: 1 + 10^-20 is 1), so (1 + 10^-500)^(10^500) is about E.
+        const double log10_x = Log10_abs(value);
+        double log10_size = 0.0;
+        bool positive = true; // y * ln(x) > 0
+        if (std::fabs(log10_x) < 0.2) {
+            const Decimal difference = Subtract_d(value, Whole(1), 20);
+            if (difference.mantissa.Is_zero()) {
+                return Whole(1);
+            }
+            log10_size = Log10_abs(exponent) + Log10_abs(difference);
+            positive = difference.mantissa.Is_negative() == exponent.mantissa.Is_negative();
+        } else {
+            log10_size = Log10_abs(exponent) + std::log10(std::fabs(log10_x) * LN10_DOUBLE);
+            positive = (log10_x < 0.0) == exponent.mantissa.Is_negative();
+        }
+        if (log10_size > std::log10(LARGEST_EXP_ARGUMENT)) {
+            throw std::runtime_error(positive ? num::TOO_BIG_MESSAGE : num::TOO_SMALL_MESSAGE);
+        }
         // The error of y * ln(x) becomes the relative error of the result. For a big y * ln(x) its digits
         // before the point do not count, so they need more digits.
-        const double estimate = To_double(exponent) * Log10_abs(value) * LN10_DOUBLE;
-        if (!std::isfinite(estimate) || std::fabs(estimate) > LARGEST_EXP_ARGUMENT) {
-            throw std::runtime_error(estimate > 0 ? "The number is too big" : "The number is too small (too close to zero)");
-        }
-        const std::int64_t extra = std::fabs(estimate) < 1.0 ? 0 : Count_digits(static_cast<std::uint64_t>(std::fabs(estimate)));
+        const std::int64_t extra = log10_size < 0.0 ? 0 : static_cast<std::int64_t>(log10_size) + 1;
         const std::int64_t working = digits + extra + 5;
         const Decimal product = Multiply_d(exponent, Ln_of_decimal(value, working, cancel), working);
         return Exp_of_decimal(product, digits, cancel);

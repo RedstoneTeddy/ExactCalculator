@@ -20,6 +20,11 @@ namespace num {
     // limit of int64, so adding two exponents can never overflow.
     constexpr std::int64_t MAX_DECIMAL_EXPONENT = 1'000'000'000'000'000;
 
+    // The errors of a number beyond that limit (or beyond what Exp can do). Far out, an integral to Inf counts such
+    // a value as 0 when f was already tiny before (language/calculus.cpp).
+    constexpr const char* TOO_BIG_MESSAGE = "The number is too big";
+    constexpr const char* TOO_SMALL_MESSAGE = "The number is too small (too close to zero)";
+
     struct Rounded_decimal {
         Decimal value;
         bool lost = false; // Was a digit that is not 0 removed? Then the value is not exact anymore.

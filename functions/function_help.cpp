@@ -53,6 +53,15 @@ namespace {
         {"Tan", {{{"x", "an angle in radians"}}},
          "The tangent of the angle x, Sin(x) / Cos(x): Tan(Pi/4) = 1.\n"
          "Only Tan(0) = 0 is exact. Where Cos(x) is 0, like at Pi/2, Tan has no value and gives an error."},
+        {"Sec", {{{"x", "an angle in radians"}}},
+         "The secant of the angle x, 1 / Cos(x): Sec(0) = 1, Sec(Pi/3) = 2.\n"
+         "Only Sec(0) = 1 is exact. Where Cos(x) is 0, like at Pi/2, Sec has no value and gives an error."},
+        {"Csc", {{{"x", "an angle in radians"}}},
+         "The cosecant of the angle x, 1 / Sin(x): Csc(Pi/2) = 1, Csc(Pi/6) = 2.\n"
+         "It is never exact. Where Sin(x) is 0, like at 0 and Pi, Csc has no value and gives an error."},
+        {"Cot", {{{"x", "an angle in radians"}}},
+         "The cotangent of the angle x, Cos(x) / Sin(x) = 1 / Tan(x): Cot(Pi/4) = 1, and Cot(Pi/2) = 0 (rounded).\n"
+         "It is never exact. Where Sin(x) is 0, like at 0 and Pi, Cot has no value and gives an error."},
         {"Asin", {{{"x", "a number from -1 to 1"}}},
          "The angle from -Pi/2 to Pi/2 (in radians) whose sine is x: Asin(1) = Pi/2, Asin(1/2) = Pi/6.\n"
          "Only Asin(0) = 0 is exact. Numbers outside -1 to 1 give an error."},
@@ -321,13 +330,29 @@ namespace {
          "Derivative(x=a, Derivative(y=x, f(y))).\n"
          "Functions that only jump (Round, Floor, Sign) have the derivative 0. Functions of whole numbers (Fac, Gcd) "
          "have none. To draw f', write it as a function: g(x) := Derivative(t=x, f(t))."},
-        {"Integral", {{{"x=a", "the variable and where it starts"}, {"b", "where it ends"}, {"f", "the formula"}}},
+        {"Integral", {{{"x=a", "the variable and where it starts (a number, Inf or -Inf)"}, {"b", "where it ends (a number, Inf or -Inf)"},
+                      {"f", "the formula"}}},
          "The integral of f from a to b, the area under its graph (below the axis it counts negative): "
          "Integral(x=0, 1, x^2) = 1/3, Integral(x=0, Pi, Sin(x)) = 2.\n"
          "A polynomial with exact numbers gives an exact result. Everything else is calculated numerically (with the "
          "tanh-sinh method) to all N digits, and is rounded: Integral(x=0, 1, 4/(1 + x^2)) = Pi.\n"
          "f may be infinite at an end, like Integral(x=0, 1, 1/Sqrt(x)) = 2. A jump or a kink in the middle slows it "
-         "down: then split the integral at that point. a and b must be numbers (no infinity yet)."},
+         "down: then split the integral at that point.\n"
+         "An end may be Inf or -Inf: Integral(x=0, Inf, Exp(-x)) = 1, Integral(x=-Inf, Inf, Exp(-x^2)) = Sqrt(Pi). "
+         "f must get small fast enough far out (1/x^2 does, 1/x does not). A function that keeps swinging, like "
+         "Sin(x)/x, does not work there, and a narrow peak far from 0 can be missed."},
+        {"Limit", {{{"x=a", "the variable and the point it gets close to (a number, Inf or -Inf)"}, {"f", "the formula"}},
+                   {{"x=a", "the variable and the point it gets close to (a number, Inf or -Inf)"}, {"f", "the formula"},
+                    {"s", "1: only from above (x > a), -1: only from below (x < a)"}}},
+         "The value that f gets close to when x gets close to a: Limit(x=0, Sin(x)/x) = 1, "
+         "Limit(x=Inf, (1 + 1/x)^x) = E.\n"
+         "Where f has a value at a and does not jump, it is that value. For 0/0, like Sin(x)/x, it uses L'Hopital's "
+         "rule on the formula: then the result is exact when the values are, Limit(x=0, (1 - Cos(x))/x^2) = 1/2. "
+         "Otherwise it calculates f closer and closer to a, with more and more digits, until the values agree to all "
+         "N digits; such a result is rounded.\n"
+         "With s = 1 only x > a counts, with s = -1 only x < a: Limit(x=0, Floor(x), 1) = 0, but Limit(x=0, Floor(x)) "
+         "gives an error, because the two sides are different. An infinite limit (Limit(x=0, 1/x^2)) is an error, "
+         "and so is a function that keeps swinging (Sin(1/x))."},
     };
 
     bool Equal_ignoring_case(std::string_view a, std::string_view b) {

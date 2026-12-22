@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <memory>
 #include <random>
 #include <string>
@@ -33,6 +35,7 @@ namespace {
     using dGraph::View;
     using graph::Screen_area;
 
+    constexpr std::size_t CURVE_END_POINTS = graph::CURVE_END / graph::CURVE_START_STEP + 1;
     constexpr auto TIMEOUT = std::chrono::seconds(20); // Only reached when something is broken
     const Screen_area AREA{100.0, 50.0, 800.0, 600.0};
 
@@ -209,6 +212,111 @@ namespace {
         Check("Full path", graph::Get_png_path(folder, util::Path_to_text(full)) == full);
     }
 
+    // The points of a curve after asking until nothing more is needed (at most "rounds" times)
+    const std::map<std::int64_t, graph::Sample>& Refine(graph::Plotter& plotter, std::size_t function, const View& view,
+                                                        const Screen_area& area, int rounds) {
+        const graph::Sample_range range = graph::Get_sample_range(view, area);
+        for (int round = 0; round < rounds; round++) {
+            const std::size_t before = plotter.Find_curve(function)->size();
+            plotter.Request(range, &view, &area);
+            Check("Done in time", plotter.Wait(TIMEOUT));
+            if (plotter.Find_curve(function)->size() == before) {
+                break;
+            }
+        }
+        return *plotter.Find_curve(function);
+    }
+
+    void Test_parameter_curves() {
+        // Written like a point
+        const std::optional<lang::Curve_parts> parts = lang::Split_curve("(Cos(t), Sin(2*t))");
+        Check("Two parts", parts && parts->x == "Cos(t)" && parts->x_start == 1 && parts->y.find("Sin(2*t)") != std::string_view::npos
+                           && parts->y_start == 8);
+        Check("Spaces around", lang::Split_curve("  (t, t^2) ").has_value());
+        Check("No curves", !lang::Split_curve("x^2") && !lang::Split_curve("Max(t, 1)") && !lang::Split_curve("[t, 1]")
+                           && !lang::Split_curve("(1, 2) + (3, 4)") && !lang::Split_curve("(t, t, t)") && !lang::Split_curve("(t)"));
+        Check("A comma inside a call", lang::Split_curve("(Max(t, 1), [t, 2])").has_value());
+
+        lang::Session session(1);
+        session.Calculate("r = 2", dNumber::Precision{});
+        graph::Plotter plotter;
+        std::vector<graph::Function_input> inputs = {
+            {"(Cos(t), Sin(t))"},
+            {"(t, 1/t)", "-1", "1"},
+            {"(r*Cos(t), r*Sin(t))", "0", "Pi"},
+            {"(Cos(t), Sin(t) +)"},
+            {"(t, t)", "1/0"},
+            {"(t, t)", "0", "[1, 2]"},
+            {"(t, t)", "1 +"},
+            {"(t, x)"},
+            {"x^2"},
+        };
+        plotter.Set_input(inputs, session.Get_variables_snapshot(), graph::Graph_precision(10));
+        const std::vector<std::string>& errors = plotter.Get_errors();
+        Check("Curves", plotter.Is_curve(0) && plotter.Is_curve(1) && plotter.Is_curve(2) && !plotter.Is_curve(8) && !plotter.Is_curve(3));
+        Check("No curve points for a function of x", plotter.Find_curve(8) == nullptr && plotter.Find_curve(0) != nullptr);
+        Check_text("Error in the y part: marked in the whole text", errors[3],
+                   "(Cos(t), Sin(t) +)\n                 ^ The input ends too early, expected a number here");
+        Check("t from: its value", errors[4].starts_with("t from: ") && errors[4].find("zero") != std::string::npos);
+        Check_text("t to: a list", errors[5], "t to must be a number, not a list");
+        Check("t from: parse error", errors[6].starts_with("t from: 1 +\n"));
+
+        // At first 1025 points, then more where the lines on the screen are long
+        const View view{0.0, 0.0, 0.01, 0.01}; // -1.5 to 1.5 on 300 pixels
+        const Screen_area area{0.0, 0.0, 300.0, 300.0};
+        plotter.Request(graph::Get_sample_range(view, area));
+        Check("Done in time", plotter.Wait(TIMEOUT));
+        Check_equal("Points at first", plotter.Find_curve(0)->size(), std::size_t{CURVE_END_POINTS});
+        bool no_values = plotter.Find_curve(7)->size() == CURVE_END_POINTS;
+        for (const auto& [index, sample] : *plotter.Find_curve(7)) {
+            no_values = no_values && sample.empty();
+        }
+        Check("x has no value in a curve (like any unknown name)", no_values);
+        Check_equal("Short lines already: no more points", Refine(plotter, 0, view, area, 20).size(), std::size_t{CURVE_END_POINTS});
+        // Zoomed in to (1, 0): a radius of 1000 pixels, lines of 6 pixels
+        const View near{1.0, 0.0, 0.001, 0.001};
+        const std::map<std::int64_t, graph::Sample>& circle = Refine(plotter, 0, near, area, 20);
+        Check("More points", circle.size() > CURVE_END_POINTS && circle.size() < 2 * CURVE_END_POINTS);
+        bool short_lines = true;
+        std::size_t seen = 0;
+        for (auto it = circle.begin(); std::next(it) != circle.end(); ++it) {
+            const graph::Sample& a = it->second;
+            const graph::Sample& b = std::next(it)->second;
+            if (std::fabs(a[0] - 1.0) < 0.15 && std::fabs(a[1]) < 0.15) {
+                seen++;
+                short_lines = short_lines && std::hypot(b[0] - a[0], b[1] - a[1]) / 0.001 <= graph::CURVE_SEGMENT_PIXELS + 1e-9;
+            }
+        }
+        Check("All lines that are seen are short", short_lines && seen > 100);
+        const auto& first = circle.begin()->second;
+        const auto& last = circle.rbegin()->second;
+        Check("From t = 0 to 2 Pi", Near(first[0], 1.0) && Near(first[1], 0.0) && std::fabs(last[0] - 1.0) < 1e-9 && std::fabs(last[1]) < 1e-9);
+
+        const graph::Sample_range range = graph::Get_sample_range(view, area);
+        const std::vector<graph::Polyline> lines = graph::Get_curves(plotter, 0, range, view, area);
+        bool round = lines.size() == 1;
+        for (const graph::Point& point : lines.empty() ? graph::Polyline{} : lines[0]) {
+            round = round && std::fabs(std::hypot(point.x - 150.0, point.y - 150.0) - 100.0) < 0.01;
+        }
+        Check("A circle: one line, 100 pixels around the middle", round);
+
+        Refine(plotter, 1, view, area, 20);
+        Check("(t, 1/t): broken at t = 0", graph::Get_curves(plotter, 1, range, view, area).size() == 2);
+        const std::map<std::int64_t, graph::Sample>& half = Refine(plotter, 2, view, area, 20);
+        Check("Its own t range, with a value of the console", Near(half.rbegin()->second[0], -2.0) && Near(half.begin()->second[0], 2.0));
+
+        // The ends of t start over when changed
+        inputs[2].t_to = "Pi/2";
+        plotter.Set_input(inputs, session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check("Started over", plotter.Find_curve(2)->empty());
+
+        lang::Console console;
+        console.Submit("/graph x^2; (Cos(t), Sin(t))", {});
+        Check_text("Opened with a curve", console.Get_lines().back().text, "Opened a graph of x^2, (Cos(t), Sin(t))");
+        console.Submit("/graph (t, t +)", {});
+        Check_text("Error in a curve", console.Get_lines().back().text, "       ^ The input ends too early, expected a number here");
+    }
+
     void Test_graph_command() {
         lang::Console console;
         console.Submit("/graph x^2;  Sin(x) ; ", {});
@@ -219,7 +327,7 @@ namespace {
         console.Submit("/graph x +", {});
         Check_text("Error", console.Get_lines().back().text, "   ^ The input ends too early, expected a number here");
         console.Submit("/graph", {});
-        Check_text("Nothing", console.Get_lines().back().text, "Write the functions of x, like /graph x^2; Sin(x)");
+        Check_text("Nothing", console.Get_lines().back().text, "Write the functions of x, like /graph x^2; Sin(x), or curves like (Cos(t), Sin(t))");
         Check_equal("Still one", console.Get_graphs().size(), std::size_t{1});
         Check("Not empty", !console.Is_empty());
 
@@ -243,6 +351,13 @@ namespace {
         Check("Graph", loaded.graphs.size() == 1 && loaded.graphs[0].functions == graph.functions && loaded.graphs[0].view == graph.view
                        && !loaded.graphs[0].legend);
         Check("No graphs, no entry", !lang::Session_to_json(lang::Session_state{}).contains("graphs"));
+        Check("Only curves save t", !lang::Session_to_json(state).contains("t_from"));
+        lang::Session_state with_curve;
+        dGraph::Graph curve_graph;
+        curve_graph.functions = {dGraph::Function{"(Cos(t), t)", 2, true, "-Pi", "3"}};
+        with_curve.graphs = {curve_graph};
+        const lang::Session_state curve_loaded = lang::Session_from_json(lang::Session_to_json(with_curve), problems);
+        Check("The t range of a curve", curve_loaded.graphs.size() == 1 && curve_loaded.graphs[0].functions == curve_graph.functions);
 
         const std::string broken = R"({"program": "ExactCalculator", "kind": "session", "version": 1, "graphs": [
             {"functions": [{"text": "x", "color": 99}], "view": {"center_x": 0, "center_y": 0, "scale_x": -1, "scale_y": 1}},
@@ -346,17 +461,28 @@ namespace {
     void Test_markers() {
         lang::Session session(1);
         graph::Plotter plotter;
-        plotter.Set_input({"x^2 - 4", "3*x - 1", "1/x", "Tan(x)", "[x - 1, x + 1]", "x", "Sqrt(x)"}, session.Get_variables_snapshot(),
-                          graph::Graph_precision(16));
+        plotter.Set_input({"x^2 - 4", "3*x - 1", "1/x", "Tan(x)", "[x - 1, x + 1]", "x", "Sqrt(x)", "x^2 - x", "Sin(x)", "1/x^2",
+                           "Abs(x - 0.3)", "(Cos(t), Sin(t))"},
+                          session.Get_variables_snapshot(), graph::Graph_precision(16));
         const View view{0.0, 0.0, 0.1, 0.1}; // -10 to 10 on 200 pixels
         const Screen_area area{0.0, 0.0, 200.0, 150.0};
         const graph::Sample_range range = graph::Get_sample_range(view, area);
         plotter.Request(range);
         Check("Done in time", plotter.Wait(TIMEOUT));
-        const std::size_t count = 7;
-        const auto markers = [&](std::vector<std::size_t> shown) {
-            return graph::Find_markers(plotter, Shown(count, std::move(shown)), range, view, area);
+        const std::size_t count = 12;
+        // Zeros and crossings, or only minima and maxima
+        const auto find = [&](std::vector<std::size_t> shown, bool tops) {
+            std::vector<graph::Marker> found;
+            for (const graph::Marker& marker : graph::Find_markers(plotter, Shown(count, std::move(shown)), range, view, area)) {
+                const bool top = marker.kind == graph::Marker_kind::MINIMUM || marker.kind == graph::Marker_kind::MAXIMUM;
+                if (top == tops) {
+                    found.push_back(marker);
+                }
+            }
+            return found;
         };
+        const auto markers = [&](std::vector<std::size_t> shown) { return find(std::move(shown), false); };
+        const auto tops = [&](std::vector<std::size_t> shown) { return find(std::move(shown), true); };
         const auto value = [&](const graph::Marker& marker) {
             const std::optional<graph::Marker_value> found = graph::Get_marker_value(plotter, marker, range.level);
             Check("A value", found.has_value());
@@ -391,6 +517,28 @@ namespace {
         Check("Of these two", crossings[0].function == 0 && *crossings[0].other == 5);
         Check_text("Rounded", value(crossings[1]), "x \xE2\x89\x88 2.56155281281 | y \xE2\x89\x88 2.56155281281");
         Check_equal("Three zeros and two crossings", markers({0, 5}).size(), std::size_t{5});
+        Check("Crossings have their kind", crossings[0].kind == graph::Marker_kind::CROSSING && square[0].kind == graph::Marker_kind::ZERO);
+
+        // Minima and maxima
+        const std::vector<graph::Marker> bottom = tops({0});
+        Check("x^2 - 4: one minimum", bottom.size() == 1 && bottom[0].kind == graph::Marker_kind::MINIMUM);
+        Check("Drawn at its place", Near(bottom[0].point.x, 100.0) && Near(bottom[0].point.y, 115.0));
+        Check_text("Exact minimum", value(bottom[0]), "x = 0 | y = -4");
+        const std::vector<graph::Marker> half = tops({7});
+        Check_equal("x^2 - x: one minimum", half.size(), std::size_t{1});
+        Check_text("Between two points: found on the derivative", value(half[0]), "x = 1/2 | y = -1/4");
+        const std::vector<graph::Marker> sine = tops({8});
+        std::size_t maxima = 0;
+        for (const graph::Marker& marker : sine) {
+            maxima += marker.kind == graph::Marker_kind::MAXIMUM ? 1 : 0;
+        }
+        Check("Sin: three minima and three maxima", sine.size() == 6 && maxima == 3);
+        Check_text("A maximum of Sin", value(sine[3]), "x \xE2\x89\x88 1.57079632679 | y \xE2\x89\x88 1");
+        Check("1/x^2: a pole is no maximum", tops({9}).empty());
+        const std::vector<graph::Marker> kink = tops({10});
+        Check_equal("Abs: a kink is a minimum", kink.size(), std::size_t{1});
+        Check_text("No derivative there: rounded, then a simple fraction", value(kink[0]), "x = 3/10 | y = 0");
+        Check("A curve (x(t), y(t)) has no markers", graph::Find_markers(plotter, Shown(count, {11}), range, view, area).empty());
 
         // The trace: y of every visible curve at the x of the mouse
         const std::vector<graph::Trace_point> trace = graph::Get_trace(plotter, Shown(count, {0, 2, 4}), range, 1.0);
@@ -410,7 +558,8 @@ std::vector<Test> Get_graph_tests() {
         Make_test("Graphs: where points are calculated", Test_samples),
         Make_test("Graphs: points in the background", Test_plotter),
         Make_test("Graphs: curves, title, picture name", Test_curves),
-        Make_test("Graphs: zeros, crossings and the trace", Test_markers),
+        Make_test("Graphs: zeros, crossings, minima, maxima and the trace", Test_markers),
+        Make_test("Graphs: curves (x(t), y(t))", Test_parameter_curves),
         Make_test("Graphs: /graph", Test_graph_command),
         Make_test("Graphs: saved with the session", Test_graphs_in_files),
         Make_test("Graphs: PNG files", Test_png),

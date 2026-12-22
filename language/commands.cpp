@@ -277,14 +277,14 @@ namespace {
     void Run_graph(const Arguments& arguments, Command_context&, Command_result& result) {
         const std::vector<std::string> texts = lang::Split_functions(Join_words(arguments));
         if (texts.empty()) {
-            Add_error(result, "Write the functions of x, like /graph x^2; Sin(x)");
+            Add_error(result, "Write the functions of x, like /graph x^2; Sin(x), or curves like (Cos(t), Sin(t))");
             return;
         }
         // Checked here, so a typo shows up in the console at once
         bool all_fine = true;
         for (const std::string& text : texts) {
             try {
-                if (lang::Parse(text)->kind == dLanguage::Node_kind::DEFINE) {
+                if (lang::Parse_graph_function(text).Has_definition()) {
                     Add_error(result, text + ": define functions first, then draw them: /graph f(x)");
                     all_fine = false;
                 }
@@ -357,7 +357,7 @@ namespace {
         {"settings", "", "", "Show the settings of this tab (change them with Ctrl+,)", Run_settings},
         {"save", "", "[name]", "Save this tab: variables, functions, settings, lines", Run_save},
         {"load", "", "[name]", "Load a saved session into this tab; without a name: list them", Run_load},
-        {"graph", "", "f(x); g(x)", "Draw functions of x in a graph tab: /graph x^2; Sin(x)", Run_graph},
+        {"graph", "", "f(x); g(x)", "Draw functions of x, or curves (x(t), y(t)), in a graph tab: /graph x^2; (Cos(t), Sin(t))", Run_graph},
         {"exit", "quit", "", "Close the program", Run_exit},
     }};
 
@@ -497,6 +497,58 @@ namespace lang {
         }
         text += "\n" + std::string(CONSTANTS_NOTE);
         return text;
+    }
+
+    std::optional<Curve_parts> Split_curve(std::string_view text) {
+        const std::size_t first = text.find_first_not_of(" \t");
+        const std::size_t last = text.find_last_not_of(" \t");
+        if (first == std::string_view::npos || text[first] != '(' || text[last] != ')') {
+            return std::nullopt;
+        }
+        // The "(" at the start must close at the end, with exactly one "," directly inside
+        int depth = 0;
+        std::optional<std::size_t> comma;
+        for (std::size_t i = first; i <= last; i++) {
+            const char c = text[i];
+            if (c == '(' || c == '[') {
+                depth++;
+            } else if (c == ')' || c == ']') {
+                depth--;
+                if (depth == 0 && i != last) {
+                    return std::nullopt; // Like "(a, b) + (c, d)"
+                }
+            } else if (c == ',' && depth == 1) {
+                if (comma) {
+                    return std::nullopt; // Three parts
+                }
+                comma = i;
+            }
+        }
+        if (!comma || depth != 0) {
+            return std::nullopt;
+        }
+        return Curve_parts{text.substr(first + 1, *comma - first - 1), first + 1, text.substr(*comma + 1, last - *comma - 1), *comma + 1};
+    }
+
+    bool Graph_trees::Has_definition() const {
+        return (this->x && this->x->kind == dLanguage::Node_kind::DEFINE) || (this->y && this->y->kind == dLanguage::Node_kind::DEFINE);
+    }
+
+    Graph_trees Parse_graph_function(std::string_view text) {
+        const std::optional<Curve_parts> curve = Split_curve(text);
+        if (!curve) {
+            return Graph_trees{nullptr, lang::Parse(text)};
+        }
+        // Each part on its own, with errors at their place in the whole text
+        const auto parse_part = [](std::string_view part, std::size_t start) -> std::shared_ptr<const dLanguage::Node> {
+            try {
+                return lang::Parse(part);
+            } catch (const Language_error& e) {
+                const dLanguage::Span span = e.Get_span();
+                throw Language_error(e.what(), dLanguage::Span{span.position + start, span.length}, e.Get_detail());
+            }
+        };
+        return Graph_trees{parse_part(curve->x, curve->x_start), parse_part(curve->y, curve->y_start)};
     }
 
     std::vector<std::string> Split_functions(std::string_view text) {

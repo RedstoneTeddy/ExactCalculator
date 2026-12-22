@@ -150,7 +150,7 @@ namespace {
         std::int64_t value = 0;
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
         if (error == std::errc::result_out_of_range || value > num::MAX_DECIMAL_EXPONENT) {
-            throw std::runtime_error(negative ? "The number is too small (too close to zero)" : "The number is too big");
+            throw std::runtime_error(negative ? num::TOO_SMALL_MESSAGE : num::TOO_BIG_MESSAGE);
         }
         return negative ? -value : value;
     }
@@ -399,7 +399,7 @@ namespace num {
 
         if (Is_huge_exponent(exponent)) { // Any other base would go far beyond the largest exponent of a decimal
             const bool grows = (Compare(Abs(base), Number::From_int(1)) > 0) == (exponent.Sign() > 0);
-            throw std::runtime_error(grows ? "The number is too big" : "The number is too small (too close to zero)");
+            throw std::runtime_error(grows ? num::TOO_BIG_MESSAGE : num::TOO_SMALL_MESSAGE);
         }
         const std::int64_t count = To_exact_fraction(exponent, precision).numerator.To_int64();
 

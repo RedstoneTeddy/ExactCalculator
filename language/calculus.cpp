@@ -1,4 +1,4 @@
-#include "calculus.hpp"
+﻿#include "calculus.hpp"
 
 #include <algorithm>
 #include <array>
@@ -287,6 +287,15 @@ namespace {
             if (name == "Tan") {
                 return Inverse(Square(Call("Cos", u(), span), span), span);
             }
+            if (name == "Sec") {
+                return Times(Clone(node), Call("Tan", u(), span), span);
+            }
+            if (name == "Csc") {
+                return Negative(Times(Clone(node), Call("Cot", u(), span), span), span);
+            }
+            if (name == "Cot") {
+                return Negative(Inverse(Square(Call("Sin", u(), span), span), span), span);
+            }
             if (name == "Asin") {
                 return Inverse(Call("Sqrt", one_minus_square(), span), span);
             }
@@ -364,6 +373,16 @@ namespace {
                     const Node& start = *node.children[0];
                     const bool inner = start.kind == Node_kind::ASSIGN && start.text != x && this->Of(*node.children[2], x);
                     if (inner || (start.kind == Node_kind::ASSIGN && this->Of(*start.children[0], x)) || this->Of(*node.children[1], x)) {
+                        No_derivative(node, name, x);
+                    }
+                    return nullptr;
+                }
+                case fn::Builtin_kind::LIMIT: {
+                    // A limit is a number: fine as long as it does not depend on x
+                    const Node& start = *node.children[0];
+                    const bool inner = start.kind == Node_kind::ASSIGN && start.text != x && this->Of(*node.children[1], x);
+                    const bool point = start.kind == Node_kind::ASSIGN && this->Of(*start.children[0], x);
+                    if (inner || point || (node.children.size() > 2 && this->Of(*node.children[2], x))) {
                         No_derivative(node, name, x);
                     }
                     return nullptr;
@@ -679,7 +698,7 @@ namespace {
             }
             const bool loop = builtin->kind == fn::Builtin_kind::SUM || builtin->kind == fn::Builtin_kind::PRODUCT
                            || builtin->kind == fn::Builtin_kind::SOLVE || builtin->kind == fn::Builtin_kind::DERIVATIVE
-                           || builtin->kind == fn::Builtin_kind::INTEGRAL;
+                           || builtin->kind == fn::Builtin_kind::INTEGRAL || builtin->kind == fn::Builtin_kind::LIMIT;
             if (!loop || node.children.size() < 2 || node.children[0]->kind != Node_kind::ASSIGN) {
                 return this->Constant(node, degrees);
             }
@@ -741,6 +760,159 @@ namespace {
         const Decimal one_minus_q = fn::Multiply_d(e_2s, q, digits);
         return {q, fn::Multiply_d(fn::Multiply_d(pi, cosh, digits), fn::Multiply_d(q, one_minus_q, digits), digits)};
     }
+
+    // x with "more_digits" more digits
+    using Point_with_digits = std::function<Number(std::int64_t more_digits)>;
+
+    // f at a point at "distance" from an end, with "more" digits. Very close to an end, a formula like Exp(x) - 1
+    // can cancel to 0 (then x^3 / (Exp(x) - 1) divides by 0): then once more, with as many more digits as the
+    // distance has zeros after the point.
+    Number Value_near_end(const lang::Real_function_with_digits& f, const Point_with_digits& point, std::int64_t more,
+                          const Decimal& distance) {
+        try {
+            return f(point(more), more);
+        } catch (const num::Cancelled_error&) {
+            throw;
+        } catch (const std::runtime_error&) {
+            const std::int64_t zeros = -Top(distance);
+            if (zeros < 10) {
+                throw;
+            }
+            const std::int64_t retry = more + zeros + 10;
+            return f(point(retry), retry);
+        }
+    }
+
+    // f at the distance length * q from the start (from_end false) or the end of the interval. Nothing when f is
+    // too big or too small for a number there (only far out towards Inf).
+    using Value_at = std::function<std::optional<Decimal>(const Decimal& q, bool from_end)>;
+
+    // The tanh-sinh rule for an interval of this length, with "digits" correct digits (relative to the integral of
+    // |f|). All steps calculate with "inner" digits.
+    // "to_infinity": [0, 1] stands for [a, Inf) (more levels, another message when it does not work).
+    Decimal Tanh_sinh(const Decimal& length, const Value_at& value_at, std::int64_t digits, std::int64_t inner,
+                      bool to_infinity, const std::atomic<bool>* cancel) {
+        const std::int64_t cut = 3 * digits + 30; // The ends are used down to q = 10^-cut
+        const Decimal pi = fn::Pi(inner + 5, cancel);
+        const Decimal ln10 = fn::Ln10(inner + 20, cancel);
+        Decimal sum;      // The sum of w f(x)
+        Decimal size_sum; // The sum of w |f(x)|, for the size of the integral
+        Decimal last_term; // At the outermost point of the first level
+        // Beyond t = cut_at a side counts as 0: f had no number there any more, after its terms were already tiny
+        std::array<std::optional<double>, 2> cut_at;
+        std::array<std::optional<Decimal>, 2> side_term; // The term of the point before on the first level
+        std::array<double, 2> side_t{};                    // And its t
+        const auto value_of = [&](const Quadrature_node& node, bool from_end, double t, bool first_level) {
+            const std::size_t side = from_end ? 1 : 0;
+            if (cut_at[side] && t > *cut_at[side]) {
+                return Decimal{};
+            }
+            const std::optional<Decimal> value = value_at(node.q, from_end);
+            if (!value) {
+                const std::optional<Decimal>& before = side_term[side];
+                const bool tiny = first_level && before
+                               && (before->mantissa.Is_zero() || Top(*before) < Top(size_sum) - digits - 10);
+                if (!tiny) {
+                    throw std::runtime_error("This integral can not be calculated: far out, f is too big or too small for any "
+                                             "number before it got small (maybe the integral is infinite)");
+                }
+                cut_at[side] = side_t[side]; // The points between are even further out
+                return Decimal{};
+            }
+            if (first_level) {
+                side_term[side] = Absolute(fn::Multiply_d(node.weight, *value, inner));
+                side_t[side] = t;
+            }
+            return *value;
+        };
+        const auto add = [&](const Quadrature_node& node, double t, bool first_level) {
+            const Decimal left = value_of(node, false, t, first_level);
+            const Decimal right = value_of(node, true, t, first_level);
+            sum = fn::Add_d(sum, fn::Multiply_d(node.weight, fn::Add_d(left, right, inner), inner), inner);
+            last_term = fn::Multiply_d(node.weight, fn::Add_d(Absolute(left), Absolute(right), inner), inner);
+            size_sum = fn::Add_d(size_sum, last_term, inner);
+        };
+
+        // Level 0: t = 0, 1, 2, ... with step 1, until the points are closer than 10^-cut to the ends
+        const Decimal middle_weight = fn::Divide_d(pi, fn::Whole(4), inner);
+        {
+            const std::optional<Decimal> middle = value_at(Decimal{BigInt(5), -1}, false);
+            if (!middle) {
+                throw std::runtime_error("This integral can not be calculated: f is too big or too small for any number");
+            }
+            const Decimal& value = *middle;
+            sum = fn::Multiply_d(middle_weight, value, inner);
+            size_sum = fn::Multiply_d(middle_weight, Absolute(value), inner);
+        }
+        const Decimal e = fn::Exp_of_decimal(fn::Whole(1), inner + 5, cancel);
+        Decimal e_t = e;
+        std::int64_t t_end = 1; // The first whole t that is not used any more
+        Decimal outer_term;
+        for (;; t_end++) {
+            const Quadrature_node node = Node_at(e_t, pi, ln10, inner, cancel);
+            if (Top(node.q) < -cut) {
+                break;
+            }
+            add(node, static_cast<double>(t_end), true);
+            outer_term = last_term;
+            e_t = fn::Multiply_d(e_t, e, inner + 5);
+        }
+        Decimal before = fn::Multiply_d(length, sum, inner);
+        std::int64_t correct_before = 0; // About the correct digits of the level before, from its change
+
+        // The error shrinks like e^(-c / h): each level doubles the correct digits, so more digits need only a few
+        // more levels. A smooth f is done after about 6 levels with 120 digits.
+        const int last_level = std::min(lang::MAX_INTEGRAL_LEVEL, 5 + static_cast<int>(std::bit_width(static_cast<std::uint64_t>(digits) / 16)))
+                             + (to_infinity ? lang::MORE_LEVELS_TO_INFINITY : 0);
+        for (int level = 1; level <= last_level; level++) {
+            // The new points t = h, 3h, 5h, ... with h = 2^-level: e^t from e^h and e^2h
+            const Decimal h{num::Power(BigInt(5), static_cast<std::uint64_t>(level)), -level};
+            const Decimal e_h = fn::Exp_of_decimal(h, inner + 10, cancel);
+            const Decimal e_2h = fn::Multiply_d(e_h, e_h, inner + 10);
+            e_t = e_h;
+            const std::int64_t count = t_end << (level - 1); // Odd multiples of h below t_end
+            const double step = std::ldexp(1.0, -level);
+            for (std::int64_t i = 0; i < count; i++) {
+                add(Node_at(e_t, pi, ln10, inner, cancel), static_cast<double>(2 * i + 1) * step, false);
+                e_t = fn::Multiply_d(e_t, e_2h, inner + 10);
+            }
+            const Decimal now = fn::Multiply_d(fn::Multiply_d(length, sum, inner), h, inner);
+            const Decimal change = Absolute(fn::Subtract_d(now, before, inner));
+            const Decimal size = Absolute(fn::Multiply_d(fn::Multiply_d(length, size_sum, inner), h, inner));
+            before = now;
+            if (size.mantissa.Is_zero()) {
+                return Decimal{}; // f is 0 at all points
+            }
+            // The points closest to the ends must not matter, otherwise f grows too fast there
+            const Decimal end_part = Absolute(fn::Multiply_d(length, outer_term, inner));
+            const bool ends_too_big = !end_part.mantissa.Is_zero() && Top(end_part) >= Top(size) - digits - 2;
+            // The change shows the error of the level before. Each level about doubles the correct digits, so when
+            // that was seen already, this level has twice as many.
+            const std::int64_t correct = change.mantissa.Is_zero() ? 2 * digits : Top(size) - Top(change);
+            const bool doubling = 2 * correct >= digits + 6 && 10 * correct >= 16 * correct_before && correct_before > 0;
+            const bool converged = correct > digits + 2 || doubling;
+            correct_before = correct;
+            if (ends_too_big && level >= 2) {
+                // The part beyond the outermost points is about as big: more points can not help
+                throw std::runtime_error("This integral can not be calculated to all digits: f grows too fast at an end "
+                                         "(maybe the integral is infinite)");
+            }
+            if (level >= 3 && converged) {
+                return now;
+            }
+            if (level >= 6 && correct < 4) {
+                break; // A smooth f has more than 10 digits by now: this does not converge (Sin(x)/x towards Inf)
+            }
+        }
+        if (to_infinity) {
+            throw std::runtime_error("This integral did not reach all digits. Towards Inf, f must get small fast and smoothly "
+                                     "(like Exp(-x) or 1/x^2), not keep swinging (like Sin(x)/x). A jump or a kink also slows "
+                                     "it down: split the integral there");
+        }
+        throw std::runtime_error("This integral did not reach all digits. Is f smooth from a to b? A jump or a kink slows "
+                                 "it down: split the integral there, like Integral(x=a, c, f) + Integral(x=c, b, f)");
+    }
+
 }
 
 namespace lang {
@@ -797,10 +969,7 @@ namespace lang {
 
     num::Decimal Integrate_numerically(const num::Number& a, const num::Number& b, const Real_function_with_digits& f,
                                        std::int64_t digits, const std::atomic<bool>* cancel) {
-        const std::int64_t inner = digits + 15;                 // The digits of all steps
-        const std::int64_t cut = 3 * digits + 30;               // The ends are used down to q = 10^-cut
-        const Decimal pi = fn::Pi(inner + 5, cancel);
-        const Decimal ln10 = fn::Ln10(inner + 20, cancel);
+        const std::int64_t inner = digits + 15; // The digits of all steps
         const Number length_number = num::Subtract(b, a, Digits_precision(inner));
         const Decimal length = fn::To_decimal(length_number, inner);
 
@@ -809,86 +978,133 @@ namespace lang {
             const Decimal distance = fn::Multiply_d(length, q, inner);
             const Number& end = from_b ? b : a;
             const std::int64_t more = end.Is_zero() ? 0 : std::max<std::int64_t>(0, Top(fn::To_decimal(end, 3)) - Top(distance));
-            const dNumber::Precision precision = Digits_precision(inner + more + 2);
             const Number step = Number::From_decimal(distance, false);
-            const Number x = from_b ? num::Subtract(b, step, precision) : num::Add(a, step, precision);
-            return fn::To_decimal(f(x, more), inner);
+            const auto point = [&](std::int64_t digits_more) {
+                const dNumber::Precision precision = Digits_precision(inner + digits_more + 2);
+                return from_b ? num::Subtract(b, step, precision) : num::Add(a, step, precision);
+            };
+            return std::optional<Decimal>(fn::To_decimal(Value_near_end(f, point, more, distance), inner));
         };
-        Decimal sum;      // The sum of w f(x)
-        Decimal size_sum; // The sum of w |f(x)|, for the size of the integral
-        Decimal last_term; // At the outermost point of the first level
-        const auto add = [&](const Quadrature_node& node) {
-            const Decimal left = value_at(node.q, false);
-            const Decimal right = value_at(node.q, true);
-            sum = fn::Add_d(sum, fn::Multiply_d(node.weight, fn::Add_d(left, right, inner), inner), inner);
-            last_term = fn::Multiply_d(node.weight, fn::Add_d(Absolute(left), Absolute(right), inner), inner);
-            size_sum = fn::Add_d(size_sum, last_term, inner);
+        return Tanh_sinh(length, value_at, digits, inner, false, cancel);
+    }
+
+    num::Decimal Integrate_to_infinity(const num::Number& a, int direction, const Real_function_with_digits& f,
+                                       std::int64_t digits, const std::atomic<bool>* cancel) {
+        const std::int64_t inner = digits + 15;
+        // x = a + u / (1 - u) for u from 0 to 1 (or a - u / (1 - u) towards -Inf), so dx = du / (1 - u)^2.
+        // u = q is close to a, u = 1 - q is far out.
+        const auto value_at = [&](const Decimal& q, bool far_out) {
+            const Decimal one_minus_q = fn::Subtract_d(fn::Whole(1), q, inner);
+            const Decimal& u = far_out ? one_minus_q : q;
+            const Decimal& rest = far_out ? q : one_minus_q; // 1 - u
+            const Decimal step = fn::Divide_d(u, rest, inner);
+            const std::int64_t more = far_out || a.Is_zero() ? 0 : std::max<std::int64_t>(0, Top(fn::To_decimal(a, 3)) - Top(step));
+            const Number distance = Number::From_decimal(direction > 0 ? step : num::Negate(step), false);
+            const auto point = [&](std::int64_t digits_more) {
+                return num::Add(a, distance, Digits_precision(inner + digits_more + 2));
+            };
+            Decimal value;
+            try {
+                value = fn::To_decimal(Value_near_end(f, point, more, step), inner);
+            } catch (const std::runtime_error& e) {
+                // Like Exp(-x) at x = 10^300: closer to 0 than any number can be. Or Exp(x) / Exp(2x) there, where a
+                // part is too big. Tanh_sinh decides whether f was small enough before.
+                const std::string_view message = e.what();
+                if (!far_out || (message != num::TOO_SMALL_MESSAGE && message != num::TOO_BIG_MESSAGE)) {
+                    throw;
+                }
+                return std::optional<Decimal>();
+            }
+            return std::optional<Decimal>(fn::Divide_d(value, fn::Multiply_d(rest, rest, inner), inner));
+        };
+        return Tanh_sinh(fn::Whole(1), value_at, digits, inner, true, cancel);
+    }
+
+    std::unique_ptr<dLanguage::Node> Lhopital_quotient(const dLanguage::Node& quotient, const std::string& name,
+                                                       Derivative_tools& tools) {
+        Differentiator differentiator(tools);
+        Tree top = differentiator.Of(*quotient.children[0], name);
+        Tree bottom = differentiator.Of(*quotient.children[1], name);
+        if (!bottom) {
+            return nullptr;
+        }
+        return Binary(Operation::DIVIDE, Or_zero(std::move(top), quotient.span), std::move(bottom), quotient.span);
+    }
+
+    Limit_side Limit_from_one_side(const Limit_function& f, std::int64_t digits, bool at_infinity, const std::atomic<bool>* cancel) {
+        // The same to "wanted" digits
+        const auto agree = [&](const Decimal& a, const Decimal& b, std::int64_t wanted) {
+            if (a.mantissa.Is_zero() || b.mantissa.Is_zero()) {
+                return a.mantissa.Is_zero() && b.mantissa.Is_zero();
+            }
+            const Decimal difference = fn::Subtract_d(a, b, wanted + 10);
+            return difference.mantissa.Is_zero() || Top(difference) < std::max(Top(a), Top(b)) - wanted;
+        };
+        // f at one point, with so many digits that more do not change it: close to the point a 0/0 loses digits
+        const auto value_at = [&](std::int64_t m) -> std::optional<Decimal> {
+            std::int64_t working = digits + 2 * m + 30;
+            std::optional<Decimal> value = f(m, working);
+            for (int attempt = 0; value && attempt < 4; attempt++) {
+                num::Check_cancel(cancel);
+                working += m + 20;
+                const std::optional<Decimal> better = f(m, working);
+                if (!better) {
+                    return std::nullopt;
+                }
+                if (agree(*value, *better, digits + 5)) {
+                    return better;
+                }
+                value = better;
+            }
+            if (!value) {
+                return std::nullopt;
+            }
+            throw std::runtime_error("This limit can not be calculated to all digits: f loses too many digits close to the point");
         };
 
-        // Level 0: t = 0, 1, 2, ... with step 1, until the points are closer than 10^-cut to the ends
-        const Decimal middle_weight = fn::Divide_d(pi, fn::Whole(4), inner);
-        {
-            const Decimal value = value_at(Decimal{BigInt(5), -1}, false);
-            sum = fn::Multiply_d(middle_weight, value, inner);
-            size_sum = fn::Multiply_d(middle_weight, Absolute(value), inner);
-        }
-        const Decimal e = fn::Exp_of_decimal(fn::Whole(1), inner + 5, cancel);
-        Decimal e_t = e;
-        std::int64_t t_end = 1; // The first whole t that is not used any more
-        Decimal outer_term;
-        for (;; t_end++) {
-            const Quadrature_node node = Node_at(e_t, pi, ln10, inner, cancel);
-            if (Top(node.q) < -cut) {
+        // Each step halves the digits of the distance, so the change of a smooth f shrinks to its square
+        const std::int64_t last_m = 2 * (digits + 10);
+        std::vector<std::pair<std::int64_t, Decimal>> values;
+        for (std::int64_t m = at_infinity ? 1 : 4;; m *= 2) {
+            num::Check_cancel(cancel);
+            const std::optional<Decimal> value = value_at(m);
+            if (value) {
+                if (!values.empty() && agree(values.back().second, *value, digits + 2)) {
+                    return value->mantissa.Is_zero() ? Limit_side{Limit_kind::ZERO, {}, 0} : Limit_side{Limit_kind::VALUE, *value, 0};
+                }
+                values.emplace_back(m, *value);
+            } else if (!values.empty()) {
+                break; // Like Exp(x) far out: too big for any number. Then the values so far decide.
+            }
+            if (m >= last_m) {
                 break;
             }
-            add(node);
-            outer_term = last_term;
-            e_t = fn::Multiply_d(e_t, e, inner + 5);
         }
-        Decimal before = fn::Multiply_d(length, sum, inner);
-        std::int64_t correct_before = 0; // About the correct digits of the level before, from its change
-
-        // The error shrinks like e^(-c / h): each level doubles the correct digits, so more digits need only a few
-        // more levels. A smooth f is done after about 6 levels with 120 digits.
-        const int last_level = std::min(MAX_INTEGRAL_LEVEL, 5 + static_cast<int>(std::bit_width(static_cast<std::uint64_t>(digits) / 16)));
-        for (int level = 1; level <= last_level; level++) {
-            // The new points t = h, 3h, 5h, ... with h = 2^-level: e^t from e^h and e^2h
-            const Decimal h{num::Power(BigInt(5), static_cast<std::uint64_t>(level)), -level};
-            const Decimal e_h = fn::Exp_of_decimal(h, inner + 10, cancel);
-            const Decimal e_2h = fn::Multiply_d(e_h, e_h, inner + 10);
-            e_t = e_h;
-            const std::int64_t count = t_end << (level - 1); // Odd multiples of h below t_end
-            for (std::int64_t i = 0; i < count; i++) {
-                add(Node_at(e_t, pi, ln10, inner, cancel));
-                e_t = fn::Multiply_d(e_t, e_2h, inner + 10);
-            }
-            const Decimal now = fn::Multiply_d(fn::Multiply_d(length, sum, inner), h, inner);
-            const Decimal change = Absolute(fn::Subtract_d(now, before, inner));
-            const Decimal size = Absolute(fn::Multiply_d(fn::Multiply_d(length, size_sum, inner), h, inner));
-            before = now;
-            if (size.mantissa.Is_zero()) {
-                return Decimal{}; // f is 0 at all points
-            }
-            // The points closest to the ends must not matter, otherwise f grows too fast there
-            const Decimal end_part = Absolute(fn::Multiply_d(length, outer_term, inner));
-            const bool ends_too_big = !end_part.mantissa.Is_zero() && Top(end_part) >= Top(size) - digits - 2;
-            // The change shows the error of the level before. Each level about doubles the correct digits, so when
-            // that was seen already, this level has twice as many.
-            const std::int64_t correct = change.mantissa.Is_zero() ? 2 * digits : Top(size) - Top(change);
-            const bool doubling = 2 * correct >= digits + 6 && 10 * correct >= 16 * correct_before && correct_before > 0;
-            const bool converged = correct > digits + 2 || doubling;
-            correct_before = correct;
-            if (ends_too_big && level >= 2) {
-                // The part beyond the outermost points is about as big: more points can not help
-                throw std::runtime_error("This integral can not be calculated to all digits: f grows too fast at an end "
-                                         "(maybe the integral is infinite)");
-            }
-            if (level >= 3 && converged) {
-                return now;
-            }
+        if (values.empty()) {
+            return {Limit_kind::NO_VALUE, {}, 0};
         }
-        throw std::runtime_error("This integral did not reach all digits. Is f smooth from a to b? A jump or a kink slows "
-                                 "it down: split the integral there, like Integral(x=a, c, f) + Integral(x=c, b, f)");
+        if (values.size() < 2) {
+            return {Limit_kind::UNKNOWN, {}, 0};
+        }
+        // The last two did not agree: f shrinks or grows by many digits, or it does not settle down
+        const auto& [m_before, before] = values[values.size() - 2];
+        const Decimal& last = values.back().second;
+        if (last.mantissa.Is_zero()) {
+            return {Limit_kind::ZERO, {}, 0};
+        }
+        if (before.mantissa.Is_zero()) {
+            return {Limit_kind::UNKNOWN, {}, 0};
+        }
+        const std::int64_t change = Top(last) - Top(before);
+        const std::int64_t needed = std::max<std::int64_t>(1, m_before / 8);
+        if (change <= -needed) {
+            return {Limit_kind::ZERO, {}, 0};
+        }
+        const bool same_sign = last.mantissa.Is_negative() == before.mantissa.Is_negative();
+        if (change >= needed && same_sign) {
+            return {Limit_kind::INFINITE, {}, last.mantissa.Is_negative() ? -1 : 1};
+        }
+        return {Limit_kind::UNKNOWN, {}, 0};
     }
 
     Zero Find_zero(const num::Number& a, const num::Number& b, const Real_function& f, const dNumber::Precision& precision,

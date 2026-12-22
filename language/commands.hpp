@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -43,6 +44,26 @@ namespace lang {
 
     // "x^2; Sin(x)" -> {"x^2", "Sin(x)"}: split at ";", without spaces at both ends and without empty parts
     std::vector<std::string> Split_functions(std::string_view text);
+
+    // A curve with a parameter t is written like a point: "(Cos(t), Sin(t))". Its two parts, and where each starts
+    // in the text. Nothing for anything else, like a function of x (that has no "," outside of calls and lists).
+    struct Curve_parts {
+        std::string_view x;
+        std::size_t x_start = 0;
+        std::string_view y;
+        std::size_t y_start = 0;
+    };
+    std::optional<Curve_parts> Split_curve(std::string_view text);
+
+    // The trees of a function in a graph: "y" for a function of x, "x" and "y" for a curve (x(t), y(t)). Throws a
+    // Language_error with its place in the whole text. A definition (f(x) := ...) is parsed, the caller rejects it.
+    struct Graph_trees {
+        std::shared_ptr<const dLanguage::Node> x; // Only for a curve
+        std::shared_ptr<const dLanguage::Node> y;
+        bool Is_curve() const { return this->x != nullptr; }
+        bool Has_definition() const;
+    };
+    Graph_trees Parse_graph_function(std::string_view text);
 
     // A line that starts with "/": "/func Round", "/why", ... Never throws; errors are ERROR lines.
     Command_result Run_command(std::string_view line, Command_context& context);
