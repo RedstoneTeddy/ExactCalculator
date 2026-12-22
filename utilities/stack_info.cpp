@@ -36,7 +36,13 @@ namespace util {
     }
 
     std::uintptr_t Get_stack_position() {
-        volatile char here = 0;
-        return reinterpret_cast<std::uintptr_t>(&here);
+        #if defined(__GNUC__) || defined(__clang__)
+            // The frame of this function is always on the real stack. A local variable is not: AddressSanitizer can
+            // put it into a "fake stack" on the heap, and then the recursion guard of the evaluator never stopped.
+            return reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0));
+        #else
+            volatile char here = 0;
+            return reinterpret_cast<std::uintptr_t>(&here);
+        #endif
     }
 }

@@ -24,30 +24,34 @@ line starts it with `ans`, so `* 2` doubles the last result.
 | Variables | `a = 2.5`, then `a * 4` |
 | Exact where possible | `1/3 * 3 = 1`, `Sqrt(9/4) = 3/2`, `8^(2/3) = 4` |
 | Conditions (like in C, `0` is false) | `a < 3`, `a == b & !c`, `If(a > 0, a, -a)` |
-| Loops | `Sum(k=1, 100, k^2)`, `Prod(k=1, 5, k)` (any name except `i`, which is kept for complex numbers) |
+| Loops | `Sum(k=1, 100, k^2)`, `Prod(k=1, 5, k)` (any name except `i`, which is the imaginary unit) |
 | Solve, derive, integrate, limits | `Solve(x=1, 2, x^2 - 2)`, `Derivative(x=3, x^3) = 27`, `Integral(x=0, 1, x^2) = 1/3`, `Integral(x=0, Inf, Exp(-x)) ≈ 1`, `Limit(x=0, Sin(x)/x) = 1` |
 | Own functions (also recursive) | `f(x, y) := x*y + 2`, `fac(n) := If(n < 2, 1, n * fac(n - 1))` |
 | Lists, math goes item by item | `x = [5, 1, 2, 8]`, `x[0]`, `x[-1]`, `x[0] = 7`, `x * 2`, `Sqrt([4, 9])`, `Range(1, 5)^2` |
+| Complex numbers | `(3 + 4i) * (1 - 2i) = 11 - 2i`, `(1 + i)^2 = 2i`, `Sqrt(3 + 4i) = 2 + i`, `Abs(3 + 4i) = 5`, `Exp(Pi*i) ≈ -1` |
+| Matrices (lists of rows) | `[[1, 2], [3, 4]] @ [[5, 6], [7, 8]]`, `Det([[1, 2], [3, 4]]) = -2`, `Inv(A)`, `Linsolve(A, b)`, `Mpow([[1, 1], [1, 0]], 10)` |
 | Graphs | `/graph x^2; Sin(x); a*Cos(x)`, curves like `/graph (Cos(t), Sin(t))` |
 
-**Functions** (78 in all):
+**Functions** (92 in all):
 
 | Group | Functions |
 |---|---|
 | Powers, roots, logarithms | `Sqrt`, `Cbrt`, `Root`, `Exp`, `Ln`, `Log`, `Hypot` |
 | Angles (in radians) | `Sin`, `Cos`, `Tan`, `Sec`, `Csc`, `Cot`, `Asin`, `Acos`, `Atan`, `Atan2`, `Deg`, `Rad`, and `Sinh`, `Cosh`, `Tanh`, `Asinh`, `Acosh`, `Atanh` |
+| Complex numbers | `Re`, `Im`, `Conj`, `Arg` (and most functions above take complex numbers too) |
 | Rounding and parts | `Abs`, `Sign`, `Round`, `Floor`, `Ceil`, `Trunc`, `Frac`, `Num`, `Den`, `Fraction`, `Min`, `Max` |
 | Whole numbers | `Gcd`, `Lcm`, `Isprime`, `Nthprime`, `Factor`, `Divisors`, `Phi`, `Fib`, `Fac`, `Choose`, `Perm` |
 | Random | `RandomInt`, `Random` |
 | Conditions and loops | `If`, `Sum`, `Prod` |
 | Lists | `Len`, `Sort`, `Reverse`, `Unique`, `Count`, `Find`, `Slice`, `Concat`, `Cumsum`, `Range`, `Dot`, `Norm`, `Cross` |
+| Matrices and vectors | `Det`, `Inv`, `Transpose`, `Trace`, `Rank`, `Rref`, `Linsolve`, `Identity`, `Mpow`, `Shape`, and `@` for the matrix product (`*` stays item by item) |
 | Statistics | `Avg`, `Median`, `Mode`, `Var`, `Stdev`, `Varp`, `Stdevp`, `Quantile` |
 | Calculus | `Solve`, `Derivative`, `Integral`, `Limit` |
 
 `Sum`, `Prod`, `Min`, `Max`, `Gcd`, `Lcm` and the statistics also take a single list. `Derivative` works with the
 formula, so `Derivative(x=2, 1/x) = -1/4` is exact. `Integral` is exact for polynomials and otherwise calculated
 numerically to all N digits, also to `Inf`. `Limit` is exact where it can be (`Limit(x=0, (1 - Cos(x))/x^2) = 0.5`),
-otherwise calculated numerically (`Limit(x=Inf, (1 + 1/x)^x) ≈ 2.718281828…`), also from one side: `Limit(x=0, Abs(x)/x, 1) ≈ 1`. `Solve` finds a zero to all N digits, and is exact when the zero is a simple fraction. Constants: `Pi`, `E`, `G` (measured, so never exact), `C` (exact) and `U`. `Pi` works
+otherwise calculated numerically (`Limit(x=Inf, (1 + 1/x)^x) ≈ 2.718281828…`), also from one side: `Limit(x=0, Abs(x)/x, 1) ≈ 1`. `Solve` finds a zero to all N digits, and is exact when the zero is a simple fraction. Constants: `Pi`, `E`, `G` (measured, so never exact), `C` (exact), `U` and the imaginary unit `i` (also `4i`, `0.5i`). `Pi` works
 in any case; `E`, `G`, `C` and `U` only as capitals, so `e`, `g`, `c` and `u` stay free for variables. `Inf` is no number: it is
 only an end of `Integral` or the point of `Limit`.
 `/func` lists everything by category, `/func Round` shows the details of one function.
@@ -55,7 +59,8 @@ only an end of `Integral` or the point of `Limit`.
 **Exact or rounded:** a result that is exact is shown with `=`, a rounded one with `≈`. `/why` shows which part of
 the calculation was rounded and why. How many digits are calculated (N, plus G guard digits) and shown is set in the
 settings (`Ctrl+,`), for all tabs or only for one tab; the buttons Fast (16 digits), Normal (100) and Precise (1000)
-set it in one click. The settings can also show how long each calculation took, put long numbers into groups
+set it in one click. With the setting "Complex results" on, `Sqrt(-4) = 2i` and `Ln(-1) ≈ 3.14…i` instead of an
+error (with `i` in the input, complex numbers always work). The settings can also show how long each calculation took, put long numbers into groups
 (`1 234 567`), and switch to a light theme. `Ctrl` + mouse wheel makes the font bigger or smaller (over a graph it
 zooms y instead).
 

@@ -282,11 +282,11 @@ Every tree node knows its position in the input, so an error can point at the ex
 | Topic | Decision |
 |---|---|
 | Brackets | `( )` for both function calls and grouping. `{ }` are not used; they stay free for later ideas. |
-| Multiplication | Only with `*`. `x(3)` is a function call, never "x times 3". `2x` is an error. |
+| Multiplication | Only with `*`. `x(3)` is a function call, never "x times 3". `2x` is an error (but `2i` is an imaginary number, section 5.9). `@` is the matrix product (section 5.10). |
 | Power | `^`, right to left: `2^3^2 = 2^9`. `-2^2 = -4` (like in math). |
 | Variables | `x = 5^3` |
 | User functions | `f(x, y) := x*y + 2`, then `f(3, 5)`. Details in section 5.6. |
-| Numbers | `12`, `3.25`, and scientific input directly after digits: `1.5e10`, `2e-3`. No clash with a variable `e`, because `2e` alone is not allowed. |
+| Numbers | `12`, `3.25`, and scientific input directly after digits: `1.5e10`, `2e-3`. No clash with a variable `e`, because `2e` alone is not allowed. An `i` directly behind a number makes it imaginary: `4i`, `0.5i`, `1e3i`. |
 | Lists | `x = [5, 1, 2, 8]`, index from 0: `x[0] = 5`. Negative indices count from the end, like Python: `x[-1] = 8`. |
 | Power of zero | `0^0 = 1` |
 | Modulo | Like Python: the result has the sign of the divisor b, so `a = q·b + r` with a whole q. `-7 % 3 = 2`, `7 % -3 = -2`, `-7 % -3 = -1`. With a positive b the result is always between 0 and b, so `x % 2 == 1` finds odd numbers also for negative x. Works for fractions and decimals too: `5.5 % 2 = 1.5`. `a % 0` is an error, like division by zero. |
@@ -304,12 +304,12 @@ Every tree node knows its position in the input, so an error can point at the ex
 | Limits | 200 brackets, signs or `^` inside each other, and 1000 levels in the tree (`1+1+...+1` with 1000 ones). Both keep the recursive parser and evaluator far away from a stack overflow. |
 | Commands | Lines that start with `/` are commands, in any case. See the table below. The GUI also has menu buttons for some of them. |
 
-Order of operators, from strongest to weakest: `( ) [ ]` and calls → `^` → unary `-` and `!` → `* / %` → `+ -` →
+Order of operators, from strongest to weakest: `( ) [ ]` and calls → `^` → unary `-` and `!` → `* / % @` → `+ -` →
 `< > <= >=` → `== !=` → `&` → `|` → `=` and `:=`.
 
 ### 5.3 Values and lists
 
-A value is either a number or a list. Lists work like numpy arrays:
+A value is a real number, a complex number (section 5.9) or a list. Lists work like numpy arrays:
 
 | Topic | Decision |
 |---|---|
@@ -320,7 +320,7 @@ A value is either a number or a list. Lists work like numpy arrays:
 | List functions | `Len`, `Sum`, `Avg`, `Median`, `Min`, `Max`, `Sort` |
 | Same name, other use | Functions can have several versions with a different number of arguments: `Sum(list)` adds a list, `Sum(k=1, 5, k^2)` is the loop. |
 | If with a list | Element by element, like numpy's `where`: `If([1, 0, 1], 5, 7) = [5, 7, 5]` |
-| Lists in lists | Allowed: `[[1, 2], [3, 4]]`. Element-wise math goes into the inner lists. No matrix math for now, but the `Value` type leaves room for it later. |
+| Lists in lists | Allowed: `[[1, 2], [3, 4]]`. Element-wise math goes into the inner lists. A list of rows of the same length is also a matrix: `@`, `Det`, `Inv`, ... (section 5.10). `*` stays item by item. |
 
 **How lists work (milestone 7):**
 
@@ -591,9 +591,9 @@ deletes one, `/reset` deletes all of them.
   equal items stays), `Count`, `Find` (−1 if not there), `Slice` (like Python, indices outside stop at the end),
   `Concat`, `Dot`, `Norm`, `Cross`, `Quantile`. Comparisons of rounded numbers make the result not exact.
   `Cumsum` and `Sort` are `LIST_RESULT` (numbers in, a list out), `Factor` and `Divisors` `NUMBER_TO_LIST`.
-- **`i` is kept for complex numbers** (they come later): it can not be a variable, a list item, a function, a
-  parameter or the variable of `Sum`, `Prod`, `Solve`, `Derivative` or `Integral`. Reading `i` says the same. Files
-  with a variable or function `i` load without it. Only the small `i`; `I` is a normal name.
+- **`i` is kept for complex numbers** (since milestone 13 it is the imaginary unit, section 5.9): it can not be a
+  variable, a list item, a function, a parameter or the variable of `Sum`, `Prod`, `Solve`, `Derivative`, `Integral`
+  or `Limit`. Files with a variable or function `i` load without it. Only the small `i`; `I` is a normal name.
 
 **Derivative, Integral and Solve** (`language/calculus.cpp`) are written like `Sum`: `Derivative(x=a, f)`,
 `Integral(x=a, b, f)`, `Solve(x=a, b, f)`. x only exists inside f.
@@ -660,6 +660,93 @@ deletes one, `/reset` deletes all of them.
   multiplies; for n with 17 or more digits it now goes through `Exp(n · Ln(x))` (`Huge_whole_power`), with
   `x − 1` for `Ln` when x is close to 1.
 
+### 5.9 Complex numbers (milestone 13)
+
+```
+> (3 + 4i) * (1 - 2i)          > Sqrt(3 + 4i)          > Exp(Pi*i)
+= 11 - 2i                      = 2 + i                 ≈ -1
+```
+
+- **Type:** `num::Complex` (`number/complex.hpp`) is two `Number`s, the real and the imaginary part, each a fraction
+  or a decimal with its own exact flag. It is exact when both parts are. `lang::Value` is a real number, a complex
+  number or a list. A complex result whose imaginary part is 0 becomes a real number; when that 0 was rounded, the
+  real part is marked as rounded (`Exp(Pi*i) ≈ -1`).
+- **Input:** `i` is the imaginary unit (only the small `i`, see section 5.7), and a number with an `i` directly behind it is
+  imaginary: `4i`, `0.5i`, `1e3i` (the tokenizer reads it as one number). `2x` stays an error.
+- **Exact 0 stays exact:** in a product, an exact 0 part gives an exact 0, also next to a rounded number:
+  `(2 + 0i) * (1 + Pi*i)` has the exact real part 2. (For real numbers `0 * Pi` is a rounded 0, but there both
+  sides come from the same calculation; the parts of a complex number do not.) `num::Multiply_parts` and the others
+  do this for all of the complex math.
+- **Math:** `+ - * /` with the usual formulas (`Divide` by a real number divides the parts). `==` and `!=` compare
+  both parts exactly. `< > <= >=` and `%` give "Complex numbers can not be compared with < (only with == and !=)" and
+  "% needs real numbers". As a condition (`If`, `&`, `|`, `!`) a complex number is never 0, so it is true.
+- **Powers:** a whole exponent up to 10^6 multiplies by squaring, with loop precision, so `(1 + i)^2 = 2i` is exact.
+  The exponent 1/2 is `Sqrt`. Every other power is `Exp(y · Ln(x))` with the principal `Ln`, and with more digits
+  when `y · Ln(x)` is big (`fn::Complex_power`).
+- **Functions** (`functions/complex_functions.cpp`, category "Complex numbers"): the new `Re`, `Im`, `Conj` and `Arg`,
+  and complex versions of `Sqrt`, `Root`, `Cbrt`, `Exp`, `Ln`, `Log`, `Abs`, `Sign`, the trigonometric and the
+  hyperbolic functions and their inverses (27 in the table `fn::Find_complex_version`). They are built from the real
+  functions of the parts, so they are exact where the math allows it: `Sqrt(-4) = 2i` (with the setting below),
+  `Sqrt(3 + 4i) = 2 + i`, `Abs(3 + 4i) = 5`, `Sign(3 + 4i) = 0.6 + 0.8i`. They calculate with 10 more digits, and with
+  as many more as cancel near 0 or 1 (`Ln` close to 1, `Asinh` and `Atanh` close to 0, `Acos` close to 1). Functions
+  without a complex version give "Floor needs real numbers, not complex numbers", at the argument.
+- **Branch cuts:** the principal values of DLMF (chapter 4), the same as Python's `cmath`: `Ln(z)` has its angle in
+  (−Pi, Pi], `Sqrt(z)` a real part >= 0, `Asin(2) = Pi/2 − 1.3169…i`, `Atanh(2) = 0.5493… + Pi/2 i`,
+  `Atan(2i) = Pi/2 + 0.5493…i`. `Atan(±i)` and `Ln(0)` are errors.
+- **The setting "Complex results"** (off by default, for all tabs or one, `dNumber::Precision::complex_results`,
+  because it has to reach every calculation): it decides what happens with *real* numbers that have no real result.
+  Off: `Sqrt(-4)`, `Ln(-1)`, `Asin(2)`, `Acosh(0)`, `Log(-1, 2)` and `(-4)^0.5` stay errors, like on most
+  calculators. On: they give complex results (`Sqrt(-4) = 2i`, `Ln(-1) ≈ 3.14…i`). Each complex version says
+  which real arguments need it (`needs_complex`). Odd roots stay real: `Cbrt(-8)` and `Root(3, -8)` are always −2.
+  But `(-8)^(1/3)` is −2 with the setting off and the principal value `1 + 1.732…i` with it on, like `cmath`. With
+  `i` in the input, complex numbers always work, also with the setting off.
+- **Where only real numbers make sense** a complex number is a marked error: comparisons, `%`, rounding, whole numbers,
+  `Min`/`Max`, `Sort`, statistics, list indices, `Range`, the limits of loops, and the f of `Integral`, `Solve` and
+  `Limit` ("Solve needs f to be a real number, not a complex number"). `Derivative` works: `Derivative(x=1, i*x^2) = 2i`.
+  In a graph a complex value leaves a gap, like an error.
+- **Lists:** item by item as always (`[1 + i, 2] * i = [-1 + i, 2i]`). `Sum(list)` and `Prod(list)` add and multiply
+  complex numbers too. `lang::Element_wise` takes a `Scalar_functions`: the real function, the complex one (or null)
+  and the error for a complex number.
+- **Text:** `3 - 4i`, `2i`, `-i`, `i`; each part like a real number. The fraction behind it only when both parts are
+  short fractions and one is cut: `0.3333333333… + 0.5i (1/3 + i/2)`. As input text (copy, double-click)
+  `1/3 + i/2`, so it can be typed in again.
+- **/why:** "Sqrt of this number is not a fraction, …", "This power is not a fraction, …", at the call or the `^`.
+- **Files:** a complex value is saved as `{"complex": [<real part>, <imaginary part>]}`, each part like a number
+  (`{"fraction": "1/3", "exact": true}`); the setting as `"complex_results"` (section 9).
+- **Stack:** the complex math made the frame of the recursive `Evaluate_node` bigger, so recursion 1000 deep no
+  longer fit into the 8 MB of Linux. The math of an operation is now in its own function, outside the path of the
+  recursion: the frame went from 1616 to 752 bytes.
+
+### 5.10 Matrices (milestone 13)
+
+```
+> [[1, 2], [3, 4]] @ [[5, 6], [7, 8]]      > Inv([[1, 2], [3, 4]])          > Mpow([[1, 1], [1, 0]], 10)
+= [[19, 22], [43, 50]]                     = [[-2, 1], [1.5, -0.5]]         = [[89, 55], [55, 34]]
+```
+
+- **No new type:** a matrix is a list of rows of the same length, `[[1, 2], [3, 4]]` (2 x 2), a vector a list of
+  numbers. The numbers may be complex. `language/matrix.cpp` reads them into a plain `Matrix` (rows, columns, the
+  numbers row after row) and gives a list back. Rows of different lengths are an error that marks the matrix.
+- **`@`** is the matrix product, as strong as `*`: matrix @ matrix, matrix @ vector (the vector is a column, the
+  result a vector), vector @ matrix (a row), and vector @ vector (the dot product, a number). `*` stays item by item,
+  like numpy. Errors: "@ multiplies matrices and vectors, for numbers use *", "The matrices do not fit: 2 x 2 and 1 x 3
+  (the columns of the first must match the rows of the second)", marked at the side that does not fit.
+- **Functions** (category "Matrices and vectors", kind `VALUES`): `Det`, `Inv`, `Transpose` (a vector becomes a column;
+  no conjugate), `Trace`, `Rank`, `Rref`, `Linsolve(A, b)` (b a vector or a matrix of several right sides),
+  `Identity(n)`, `Mpow(A, n)` (by squaring, `Inv` for n < 0, |n| up to 10^9) and `Shape`. `Dot` and `Norm` of
+  section 5.7 take complex numbers too; `Dot` does not conjugate, so `Dot([1, i], [1, i]) = 0`.
+- **Exact:** Gauss-Jordan elimination with fractions, so exact matrices give exact results: `Det` of the 3 x 3 Hilbert
+  matrix is exactly 1/2160, `Inv(A) @ A == Identity(n)` is exactly true. The pivot is the biggest number of its
+  column, which keeps rounding errors small for rounded matrices. They calculate with one more digit per factor of 10
+  in the n^3 steps (`fn::Loop_precision`) and round at the end.
+- **Rounded and singular:** a rounded number smaller than the biggest number of the matrix times 10^-N counts as 0, its
+  digits are only rounding errors. So `Det([[Sqrt(2), Sqrt(8)], [1, 2]]) ≈ 0` (rounded, not exact), and `Inv` of it
+  says "This matrix has no inverse: its determinant is 0". `Linsolve` says "This system has no single solution".
+- **Limits:** `Det`, `Inv`, `Rref`, `Linsolve` and `Mpow` take at most 1000 x 1000 (`MAX_MATRIX_SIZE`, n^3 steps), and
+  they check Cancel.
+- **Derivatives** go through `@`, `Transpose` and `Trace` (`Derivative(x=2, [[x, 1], [0, x]] @ [x, 1]) = [4, 1]`), not
+  through `Det`, `Inv`, ... when they depend on x ("A derivative can not go through Det when it depends on x").
+
 ## 6. Sessions and threads
 
 A **session** belongs to one console tab. It owns:
@@ -680,8 +767,8 @@ Precision and output settings exist on two levels:
 | Session | Settings window, the tab of that console | the session file (`/save`) |
 
 Every session setting is empty at first, so the default is used. When the user sets it, the session setting wins for
-that tab. All settings work this way: N, G, D, notation, `a` and `b`, the fraction behind a number and the time
-behind a result.
+that tab. All settings work this way: N, G, D, notation, `a` and `b`, the fraction behind a number, the time
+behind a result and "Complex results" (section 5.9).
 
 ```cpp
 namespace lang {
@@ -693,6 +780,7 @@ namespace lang {
         std::optional<dNumber::Notation> notation;
         std::optional<int32_t> scientific_from;     // a
         std::optional<int32_t> scientific_below;    // b
+        std::optional<bool> complex_results;        // Sqrt(-4) = 2i instead of an error (section 5.9)
     };
 
     // The values a calculation really uses: session setting if set, otherwise the default
@@ -843,7 +931,7 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
     `/func Name`. The search also looks in the details, and opens them when only they match. The categories come from the builtin table (`fn::Function_category`), so
     `/func` lists them the same way.
 - **Settings** are saved in `settings.json` next to the executable: default N and G, output digits D, notation and
-  its limits `a` and `b`, digit groups, font size, scale, theme, "open the last tabs at the start" and the recent
+  its limits `a` and `b`, digit groups, complex results, font size, scale, theme, "open the last tabs at the start" and the recent
   sessions. `Ctrl` + mouse wheel changes the font size by one pixel per step
   (`lang::Font_size_after_wheel`: touchpad steps add up, turning the other way starts from 0), except over a graph,
   where it zooms only y. The size is used from the next frame on and saved like a change in the settings window. A session can set its own N, G and output settings, which
@@ -951,8 +1039,10 @@ where the picture was saved.
     can not be read is left out with an error line; a broken view shows the usual area.
     Not saved: the state of the random generator.
   - Values keep every digit and their exact flag: `{"fraction": "1/3", "exact": true}`,
-    `{"decimal": "14142135623730950488e-19", "exact": false}`, and lists as `{"list": [values]}`. Loading never
-    rounds them, also when the computer has a smaller N.
+    `{"decimal": "14142135623730950488e-19", "exact": false}`, complex numbers as
+    `{"complex": [{"fraction": "3", "exact": true}, {"fraction": "-4", "exact": true}]}` (real part, imaginary part)
+    and lists as `{"list": [values]}`. Loading never rounds them, also when the computer has a smaller N. The own
+    setting "Complex results" of a tab is saved as `"complex_results"`, like the other settings.
   - `/load` replaces everything of the tab. Then come the loaded lines, the `/load` line and "Loaded …: 2 variables,
     1 function". The tab remembers its file, so `/save` alone saves there again. Saving into a file that another tab
     or session wrote says "(the old file was replaced)".
@@ -983,7 +1073,7 @@ where the picture was saved.
 | 10 | Easier to use (done) | Section 7: Tab completion, ans for an operator, welcome, double-click and all digits of a result, digit groups, precision presets, unsaved changes, the last tabs at the start, recent sessions and dropped files, `/undo`, the variables panel, a light theme. Section 8: legend, trace, zeros and crossings. |
 | 11 | More functions (done) | Section 5.7: `Cbrt`, `Hypot`, `Atan2`, `Deg`, `Rad`, the hyperbolic functions, `Sign`, `Trunc`, `Frac`, `Num`, `Den`, `Fraction`, `Isprime`, `Factor`, `Divisors`, `Phi`, `Fib`, statistics, more list functions, `Solve`, `Derivative`, `Integral`. `i` is kept for complex numbers. |
 | 12 | Limits and curves (done) | Section 5.8: `Limit`, `Inf` as an end of `Integral`, `Sec`, `Csc`, `Cot`, powers with huge whole exponents. Section 8: curves (x(t), y(t)) with their t range, minima and maxima. |
-| 13 | Next | Matrices and complex numbers |
+| 13 | Matrices and complex numbers (done) | Section 5.9: `i`, `4i`, complex math and 27 functions with complex versions (with the new `Re`, `Im`, `Conj`, `Arg`), the setting "Complex results", complex values in session files. Section 5.10: `@`, `Det`, `Inv`, `Transpose`, `Trace`, `Rank`, `Rref`, `Linsolve`, `Identity`, `Mpow`, `Shape`, exact with fractions. |
 
 After milestones 2 and 3 there is a working calculator again. Everything after that adds features.
 
@@ -1009,6 +1099,11 @@ Rules:
 - Bug fixes: first a test that fails because of the bug, then the fix.
 - Never wait a fixed time for another thread; wait for a condition with a timeout.
 - UI and OpenGL code are not tested automatically; say so when they changed.
+- Before a milestone is done, the tests also run once with AddressSanitizer and UBSan on Linux:
+  `make tests LINUX_CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -std=c++23 -isystem include"`
+  in a copy of the project (or after `make clean`), with `ulimit -s 65536`: the frames of a sanitized build are
+  several times bigger, so the recursion tests would stop early in 8 MB. The recursion guard reads the stack with
+  `__builtin_frame_address`, because AddressSanitizer moves local variables to a "fake stack" on the heap.
 - `make benchmark` measures `*`, `/`, `Sqrt`, `Pi` and more with 100, 1000 and 10000 digits, so we see when a faster
   algorithm (like Karatsuba) is needed.
 

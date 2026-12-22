@@ -172,6 +172,16 @@ namespace {
         Check_text("Sum limits", Marked_error("Sum(k=1, i, k)"), "Sum(k=1, i, k)\n         ^ Expected a real number here, not a complex number");
     }
 
+    // /why marks where a complex result was rounded, with the same words as for real numbers
+    void Test_why() {
+        const std::string digits = "120 (N + G) digits";
+        Check_text("Exact", Losses("(1 + i)^2 + Sqrt(3 + 4i)"), "");
+        Check_text("Function", Losses("1 + Sqrt(i)"), "4+7: Sqrt of this number is not a fraction, so it was rounded to " + digits);
+        Check_text("Power", Losses("1 + (1 + i)^(1/3)"), "4+13: This power is not a fraction, so it was rounded to " + digits);
+        Check_text("Power with the setting", Losses("(-8)^(1/3)", Complex_mode()),
+                   "0+10: This power is not a fraction, so it was rounded to " + digits);
+    }
+
     // Random numbers against std::complex<double>, away from the branch cuts (the imaginary part is at least 0.1)
     void Test_random(std::mt19937_64& random) {
         using C = std::complex<double>;
@@ -215,6 +225,7 @@ std::vector<Test> Get_complex_tests() {
         Make_test("Complex: functions", Test_functions),
         Make_test("Complex: real numbers outside the domain", Test_branch_cuts),
         Make_test("Complex: errors", Test_errors),
+        Make_test("Complex: /why", Test_why),
         Make_random_test("Complex: random against std::complex", Test_random),
     };
 }

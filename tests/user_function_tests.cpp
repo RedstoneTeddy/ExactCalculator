@@ -2,10 +2,13 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../language/console.hpp"
+#include "../utilities/stack_info.hpp"
 #include "calculation_tools.hpp"
 
 // Tests for user functions: f(x, y) := ... (language/evaluator, language/session, language/console)
@@ -126,6 +129,25 @@ namespace {
             Check_text("4000 deep", Result_after({"down(n) := If(n == 0, 0, 1 + down(n - 1))", "down(4000)"}), "= 4000");
         #endif
         Check("5001 deep", Full_error_after({"down(n) := If(n == 0, 0, 1 + down(n - 1))"}, "down(5001)").contains("Too many function calls"));
+    }
+
+    // The evaluator stops a deep recursion by comparing the stack position with the end of the stack. That only works
+    // when the position really is on the stack: with AddressSanitizer, a local variable can live in a "fake stack"
+    // on the heap, and the address of one said nothing about the stack (the recursion test then crashed).
+    void Test_stack_position() {
+        const auto check_here = [](const std::string& where) {
+            const std::uintptr_t limit = util::Get_stack_limit();
+            if (limit == 0) {
+                return; // Not known on this system: the evaluator then uses a fixed budget
+            }
+            const std::uintptr_t position = util::Get_stack_position();
+            constexpr std::uintptr_t MAX_STACK = std::uintptr_t{1} << 30; // Far more than any stack we use (64 MB)
+            Check(where + ": above the end of the stack", position > limit);
+            Check(where + ": inside the stack", position - limit < MAX_STACK);
+        };
+        check_here("Main thread");
+        std::thread thread([&] { check_here("Other thread"); });
+        thread.join();
     }
 
     void Test_definition_errors() {
@@ -250,6 +272,7 @@ std::vector<Test> Get_user_function_tests() {
         Make_test("User functions: definitions and calls", Test_definitions_and_calls),
         Make_test("User functions: names", Test_names),
         Make_test("User functions: recursion", Test_recursion),
+        Make_test("User functions: the stack position is on the stack", Test_stack_position),
         Make_test("User functions: definition errors", Test_definition_errors),
         Make_test("User functions: errors in a call", Test_call_errors),
         Make_test("User functions: /why", Test_why),

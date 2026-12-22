@@ -94,14 +94,19 @@ namespace {
         return static_cast<std::int64_t>(std::min(std::ceil(-log10), static_cast<double>(MAX_MORE_DIGITS))) + 2;
     }
 
-    // The parts rounded to N + G digits. A rounded result gets its reason for /why.
-    Complex Finish(const Complex& z, Call_context& context, std::string_view name) {
+    // The parts rounded to N + G digits. A rounded result gets its reason for /why: "<what> is not a fraction, ..."
+    Complex Finish_as(const Complex& z, Call_context& context, std::string_view what) {
         const Number real = fn::Round_to_precision(z.Get_real(), context.precision);
         const Number imaginary = fn::Round_to_precision(z.Get_imaginary(), context.precision);
         if (!real.Is_exact() || !imaginary.Is_exact()) {
-            context.loss_reason = fn::Not_a_fraction_reason(std::string(name) + " of this number", context.precision);
+            context.loss_reason = fn::Not_a_fraction_reason(what, context.precision);
         }
         return Complex(real, imaginary);
+    }
+
+    // The same for a function: "Sqrt of this number is not a fraction, ..."
+    Complex Finish(const Complex& z, Call_context& context, std::string_view name) {
+        return Finish_as(z, context, std::string(name) + " of this number");
     }
 
     // ---- The functions with the digits of "context", not rounded at the end ----
@@ -438,7 +443,7 @@ namespace fn {
         if (exponent.Is_real() && exponent.Get_real().Is_integer() && std::fabs(exponent.Get_real().To_double()) <= MAX_MULTIPLIED) {
             const std::int64_t n = To_small_integer(Arguments{exponent.Get_real()}, 0, "^", -1'000'000, 1'000'000, context.precision);
             const Precision steps = Loop_precision(context.precision, static_cast<std::uint64_t>(n < 0 ? -n : n));
-            Complex result = Finish(num::Power(base, n, steps), context, "This power");
+            Complex result = Finish_as(num::Power(base, n, steps), context, "This power");
             if (!exact) {
                 result = Complex(With_exact(result.Get_real(), false, context.precision), With_exact(result.Get_imaginary(), false, context.precision));
             }
@@ -455,7 +460,7 @@ namespace fn {
             return Sqrt_complex({base}, context);
         }
         Call_context inner = With_digits(context, EXTRA_DIGITS);
-        return Finish(Power_by_exp_ln(base, exponent, inner), context, "This power");
+        return Finish_as(Power_by_exp_ln(base, exponent, inner), context, "This power");
     }
 
     bool Power_needs_complex(const num::Number& base, const num::Number& exponent) {
