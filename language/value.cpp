@@ -1,0 +1,147 @@
+#include "value.hpp"
+
+#include <algorithm>
+#include <optional>
+#include <stdexcept>
+
+#include "../functions/function_tools.hpp"
+#include "../number/cancel.hpp"
+#include "../number/number_text.hpp"
+
+// "Library-private" functions
+namespace {
+    using lang::Value;
+
+    std::string Items_text(std::size_t count) {
+        return std::to_string(count) + (count == 1 ? " item" : " items");
+    }
+
+    Value Element_wise_of(const std::vector<const Value*>& values, const lang::Number_function& function,
+                          const std::atomic<bool>* cancel) {
+        // The length of the lists at this level, from the first list
+        std::optional<std::size_t> length;
+        for (std::size_t i = 0; i < values.size(); i++) {
+            if (!values[i]->Is_list()) {
+                continue;
+            }
+            const std::size_t count = values[i]->Get_items().size();
+            if (!length) {
+                length = count;
+            } else if (count != *length) {
+                throw fn::Argument_error(i, "The lists do not have the same length: " + Items_text(*length) + " and "
+                                            + Items_text(count));
+            }
+        }
+        if (!length) {
+            num::Check_cancel(cancel);
+            std::vector<num::Number> numbers;
+            numbers.reserve(values.size());
+            for (const Value* value : values) {
+                numbers.push_back(value->Get_number());
+            }
+            return function(numbers);
+        }
+        std::vector<Value> items;
+        items.reserve(*length);
+        std::vector<const Value*> part(values.size());
+        for (std::size_t item = 0; item < *length; item++) {
+            for (std::size_t i = 0; i < values.size(); i++) {
+                part[i] = values[i]->Is_list() ? &values[i]->Get_items()[item] : values[i];
+            }
+            items.push_back(Element_wise_of(part, function, cancel));
+        }
+        return Value::Make_list(std::move(items));
+    }
+
+    // "budget": how many more numbers may be shown
+    void Append_text(std::string& text, const Value& value, const dNumber::Output_settings& output,
+                     const dNumber::Precision& precision, std::size_t& budget) {
+        if (!value.Is_list()) {
+            text += num::To_text(value.Get_number(), output, precision);
+            budget -= std::min<std::size_t>(budget, 1);
+            return;
+        }
+        const std::vector<Value>& items = value.Get_items();
+        text += "[";
+        for (std::size_t i = 0; i < items.size(); i++) {
+            if (i > 0) {
+                text += ", ";
+            }
+            if (budget == 0) {
+                text += num::ELLIPSIS + " (" + Items_text(items.size()) + ")";
+                break;
+            }
+            Append_text(text, items[i], output, precision, budget);
+        }
+        text += "]";
+    }
+}
+
+namespace lang {
+
+    Value::Value() : data(num::Number::From_int(0)) {}
+
+    Value::Value(num::Number number) : data(std::move(number)) {}
+
+    Value Value::Make_list(std::vector<Value> items) {
+        if (items.size() > MAX_LIST_LENGTH) {
+            throw std::runtime_error("A list can have at most " + std::to_string(MAX_LIST_LENGTH) + " items");
+        }
+        auto list = std::make_shared<List>();
+        for (const Value& item : items) {
+            list->exact = list->exact && item.Is_exact();
+            list->depth = std::max(list->depth, item.Get_depth() + 1);
+        }
+        if (list->depth > MAX_LIST_DEPTH) {
+            throw std::runtime_error("Lists can be at most " + std::to_string(MAX_LIST_DEPTH) + " levels inside each other");
+        }
+        list->items = std::move(items);
+        Value value;
+        value.data = std::shared_ptr<const List>(std::move(list));
+        return value;
+    }
+
+    const num::Number& Value::Get_number() const {
+        if (this->Is_list()) {
+            throw std::runtime_error("Expected a number here, not a list");
+        }
+        return std::get<num::Number>(this->data);
+    }
+
+    const std::vector<Value>& Value::Get_items() const {
+        if (!this->Is_list()) {
+            throw std::runtime_error("Expected a list here, not a number");
+        }
+        return std::get<1>(this->data)->items;
+    }
+
+    bool Value::Is_exact() const {
+        return this->Is_list() ? std::get<1>(this->data)->exact : std::get<num::Number>(this->data).Is_exact();
+    }
+
+    std::size_t Value::Get_depth() const {
+        return this->Is_list() ? std::get<1>(this->data)->depth : 0;
+    }
+
+    Value Element_wise(std::span<const Value> values, const Number_function& function, const std::atomic<bool>* cancel) {
+        std::vector<const Value*> pointers;
+        pointers.reserve(values.size());
+        for (const Value& value : values) {
+            pointers.push_back(&value);
+        }
+        return Element_wise_of(pointers, function, cancel);
+    }
+
+    Value Element_wise(const Value& value, const std::function<num::Number(const num::Number&)>& function) {
+        return Element_wise(std::span<const Value>(&value, 1), [&](const std::vector<num::Number>& numbers) {
+            return function(numbers[0]);
+        });
+    }
+
+    std::string Value_to_text(const Value& value, const dNumber::Output_settings& output, const dNumber::Precision& precision) {
+        std::string text;
+        std::size_t budget = MAX_SHOWN_ITEMS;
+        Append_text(text, value, output, precision, budget);
+        return text;
+    }
+}

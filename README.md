@@ -1,0 +1,110 @@
+# ExactCalculator
+
+A calculator that works with as many digits as you want, and tells you when a result is exact.
+
+You type a calculation like in a Python console and get the result. Numbers stay exact fractions as long as possible,
+so `1/3 * 3` is exactly `1`. When a function can not give an exact result (`Sqrt(2)`, `Pi`, `Sin(1)`), it is
+calculated with as many digits as you choose (for example 100 or 1000), and the result is marked with `≈`.
+`/why` shows which part of the calculation was rounded.
+
+> **Status:** rewritten from scratch in C++ for Windows and Linux; all planned milestones are done. How it works
+> inside is in [docs/PLAN.md](docs/PLAN.md). The older version (Python with a C++ backend) is on the `main` branch.
+
+## Using it
+
+Type a calculation and press Enter. The input line is colored while you type: numbers, built-in functions and
+constants each have their own soft color, the bracket at the cursor and its partner are marked, and text that can not
+be read (like `2x`) is underlined in red. While the cursor is inside a call, a small box above the input line shows
+its arguments.
+
+| What | Example |
+|---|---|
+| Math | `+ - * / % ^`, brackets, `ans` for the last result |
+| Variables | `a = 2.5`, then `a * 4` |
+| Exact where possible | `1/3 * 3 = 1`, `Sqrt(9/4) = 3/2`, `8^(2/3) = 4` |
+| Conditions (like in C, `0` is false) | `a < 3`, `a == b & !c`, `If(a > 0, a, -a)` |
+| Loops | `Sum(i=1, 100, i^2)`, `Prod(i=1, 5, i)` |
+| Own functions (also recursive) | `f(x, y) := x*y + 2`, `fac(n) := If(n < 2, 1, n * fac(n - 1))` |
+| Lists, math goes item by item | `x = [5, 1, 2, 8]`, `x[0]`, `x[-1]`, `x[0] = 7`, `x * 2`, `Sqrt([4, 9])`, `Range(1, 5)^2` |
+| Graphs | `/graph x^2; Sin(x); a*Cos(x)` |
+
+**Functions:** `Sqrt`, `Root`, `Exp`, `Ln`, `Log`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan` (in radians), `Abs`,
+`Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`, `Nthprime`, `RandomInt`, `Random`, `If`,
+`Sum`, `Prod`, and for lists `Len`, `Avg`, `Median`, `Sort` and `Range`. `Sum`, `Prod`, `Min`, `Max`, `Gcd` and
+`Lcm` also take a single list. Constants: `Pi`, `E`, `G` (measured, so never exact), `C` (exact) and `U`. `Pi` works
+in any case; `E`, `G`, `C` and `U` only as capitals, so `e`, `g`, `c` and `u` stay free for variables.
+`/func` lists everything by category, `/func Round` shows the details of one function.
+
+**Exact or rounded:** a result that is exact is shown with `=`, a rounded one with `≈`. `/why` shows which part of
+the calculation was rounded and why. How many digits are calculated (N, plus G guard digits) and shown is set in the
+settings (`Ctrl+,`), for all tabs or only for one tab. The settings can also show how long each calculation took. `Ctrl` + mouse wheel makes the font bigger or smaller (over a graph it zooms y instead).
+
+**Tabs:** every console tab has its own variables. `Ctrl+T` opens a new one, a right-click on a tab gives it a name.
+Tabs can be put side by side or dragged out as floating panels inside the window. A long calculation can be stopped with Cancel or Escape.
+
+**Older lines:** Up and Down go through older inputs; a double-click puts an old input into the input line again.
+Click older lines to select them (Shift+click or drag for more), `Ctrl+C` copies them.
+
+**Graphs:** `/graph x^2; Sin(x); a*Cos(x)` opens a graph tab. It uses the variables and functions of its console and
+draws again when they change (`a = 3`). On the left you can change, add, hide and remove functions and pick their
+colors. Drag to move, the mouse wheel zooms (with Shift only x, with Ctrl only y). "Export PNG" saves the current view
+as a picture in the folder `graphs` next to the program.
+
+**Saving:** `/save name` saves the tab (variables, functions, settings, lines and graphs) into the folder `sessions`
+next to the program, `/load name` loads it again (also in the File menu, `Ctrl+S` and `Ctrl+O`).
+
+**Help:** `/help` lists the commands, `/syntax` what you can type. `F1` opens the help window with the same and the
+keys, `F2` the list of functions with a search field. The settings are saved in `settings.json` next to the program.
+
+## Building
+
+ExactCalculator is built with `make` and g++ (C++23). Typing `make` alone only shows the help text.
+
+```
+make windows      # output/ExactCalculator.exe
+make linux        # output/ExactCalculator
+make tests        # build and run all tests (no window or graphics card needed)
+make benchmark    # speed test of the number core and the functions
+make clean        # delete build/ and output/
+```
+
+Compiling runs in parallel with one job per CPU core. Use `JOBS=4` to change that.
+
+The test program can run only some tests, and repeat random tests with the same numbers:
+
+```
+./build/tests Framework          # only tests with "Framework" in their name
+./build/tests --seed 12345       # random tests use this seed (printed when a random test fails)
+```
+
+### Windows (MSYS2 / MinGW-w64)
+
+Install [MSYS2](https://www.msys2.org/) in `C:\msys64`. Then install the compiler, GLFW and FreeType in the MinGW64 shell:
+
+```
+pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-glfw mingw-w64-x86_64-freetype mingw-w64-x86_64-make
+```
+
+Put `C:\msys64\mingw64\bin` first in your `PATH` (the VS Code settings of this project do that for the built-in
+terminal). `make windows` copies the needed DLLs from `C:\msys64\mingw64\bin` into `output/`. If MSYS2 is installed
+somewhere else, change `WIN_FT_CFLAGS`, `WIN_FT_LIBS` and `WINDOWS_RUNTIME_DLL_DIR` in the [Makefile](Makefile).
+
+### Linux
+
+```
+sudo apt install g++ make pkg-config libglfw3-dev libgl-dev
+make linux
+```
+
+g++ 13 or newer is needed (C++23, `std::format`). Tested with g++ 13.3 on Ubuntu 24.04. `make tests` and
+`make benchmark` need no graphics libraries at all. FreeType is linked if `pkg-config` finds it, but the program does
+not need it (ImGui draws the font itself).
+
+## Third-party code
+
+In `include/`: [Dear ImGui](https://github.com/ocornut/imgui) (docking branch), [glad](https://glad.dav1d.de/),
+[nlohmann/json](https://github.com/nlohmann/json), [stb_image](https://github.com/nothings/stb) and
+[miniaudio](https://miniaud.io/). Each has its own license.
+
+The console font is [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) in `assets/fonts/`, under the SIL Open
+Font License (see `assets/fonts/LICENSE.txt`). A monospace font keeps the `^` marks of errors under the right characters.

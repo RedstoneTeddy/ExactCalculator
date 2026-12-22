@@ -1,0 +1,491 @@
+#include "commands.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
+
+#include "../functions/builtins.hpp"
+#include "../functions/constants.hpp"
+#include "../functions/function_help.hpp"
+#include "../utilities/file_handler.hpp"
+#include "language_error.hpp"
+#include "parser.hpp"
+#include "session_file.hpp"
+#include "settings.hpp"
+
+// "Library-private" functions
+namespace {
+    using dConsole::Line;
+    using dConsole::Line_kind;
+    using dSettings::Calculation_settings;
+    using dSettings::Session_settings;
+    using lang::Command_context;
+    using lang::Command_result;
+
+    using Arguments = std::vector<std::string_view>;
+
+    bool Equal_ignoring_case(std::string_view a, std::string_view b) {
+        return std::ranges::equal(a, b, [](char x, char y) {
+            const auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+            return lower(x) == lower(y);
+        });
+    }
+
+    // Splits at spaces: "/delete  x f" -> {"/delete", "x", "f"}
+    Arguments Split_words(std::string_view text) {
+        Arguments words;
+        std::size_t position = 0;
+        while (position < text.size()) {
+            while (position < text.size() && (text[position] == ' ' || text[position] == '\t')) {
+                position++;
+            }
+            const std::size_t start = position;
+            while (position < text.size() && text[position] != ' ' && text[position] != '\t') {
+                position++;
+            }
+            if (position > start) {
+                words.push_back(text.substr(start, position - start));
+            }
+        }
+        return words;
+    }
+
+    // One Line for every line of the text
+    void Add_text(Command_result& result, Line_kind kind, std::string_view text) {
+        std::size_t start = 0;
+        while (true) {
+            const std::size_t end = text.find('\n', start);
+            result.lines.push_back(Line{kind, std::string(text.substr(start, end - start))});
+            if (end == std::string_view::npos) {
+                return;
+            }
+            start = end + 1;
+        }
+    }
+
+    void Add_info(Command_result& result, std::string_view text) { Add_text(result, Line_kind::INFO, text); }
+    void Add_error(Command_result& result, std::string_view text) { Add_text(result, Line_kind::ERROR, text); }
+
+    std::string Origin(bool from_session) {
+        return from_session ? " (this tab)" : " (default)";
+    }
+
+    // ---- /settings: shows them; they are changed in the settings window ----
+
+    struct Integer_setting {
+        std::string_view label; // "N (significant digits)"
+        std::optional<std::int32_t> Session_settings::* session_value;
+        std::int32_t (*default_value)(const Calculation_settings&);
+    };
+
+    const std::array<Integer_setting, 5> INTEGER_SETTINGS = {{
+        {"N (significant digits)", &Session_settings::significant_digits,
+         [](const Calculation_settings& d) { return d.significant_digits; }},
+        {"G (guard digits, in % of N)", &Session_settings::guard_percent, [](const Calculation_settings& d) { return d.guard_percent; }},
+        {"D (shown digits)", &Session_settings::output_digits, [](const Calculation_settings& d) { return d.output.output_digits; }},
+        {"a (Auto: scientific from 10^a)", &Session_settings::scientific_from,
+         [](const Calculation_settings& d) { return d.output.scientific_from; }},
+        {"b (Auto: scientific below 10^-b)", &Session_settings::scientific_below,
+         [](const Calculation_settings& d) { return d.output.scientific_below; }},
+    }};
+
+    std::string On_off(const std::optional<bool>& own, bool default_value) {
+        return std::string(own.value_or(default_value) ? "on" : "off") + Origin(own.has_value());
+    }
+
+    void Run_settings(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (!arguments.empty()) {
+            Add_error(result, "Settings are changed in the settings window (Ctrl+,), /settings only shows them");
+            return;
+        }
+        const Session_settings& own = context.session_settings;
+        const Calculation_settings& defaults = context.defaults;
+        for (const Integer_setting& setting : INTEGER_SETTINGS) {
+            const std::optional<std::int32_t>& value = own.*setting.session_value;
+            Add_info(result, std::format("{} = {}{}", setting.label, value.value_or(setting.default_value(defaults)),
+                                         Origin(value.has_value())));
+        }
+        Add_info(result, "Notation = " + std::string(lang::Notation_to_text(own.notation.value_or(defaults.output.notation)))
+                         + Origin(own.notation.has_value()));
+        Add_info(result, "Fraction behind the number = " + On_off(own.show_fraction, defaults.output.show_fraction));
+        Add_info(result, "Time behind the result = " + On_off(own.show_time, defaults.show_time));
+        const dSettings::Effective_settings effective = lang::Get_effective_settings(defaults, own);
+        Add_info(result, std::format("Calculations use N + G = {} digits", effective.precision.Working_digits()));
+        Add_info(result, std::string(lang::SETTINGS_NOTE));
+    }
+
+    void Run_why(const Arguments&, Command_context& context, Command_result& result) {
+        Add_info(result, context.session.Explain_last_result());
+    }
+
+    void Run_vars(const Arguments&, Command_context& context, Command_result& result) {
+        const dSettings::Effective_settings effective = lang::Get_effective_settings(context.defaults, context.session_settings);
+        const lang::Variables& variables = context.session.Get_variables();
+        if (variables.values.empty() && variables.functions.empty() && !variables.ans) {
+            Add_info(result, "There are no variables yet");
+            return;
+        }
+        for (const auto& [name, value] : variables.values) { // A std::map, so sorted by name
+            Add_info(result, name + " " + lang::Result_to_text(value, effective.output, effective.precision));
+        }
+        for (const auto& [name, function] : variables.functions) {
+            Add_info(result, function.text);
+        }
+        if (variables.ans) {
+            Add_info(result, "ans " + lang::Result_to_text(*variables.ans, effective.output, effective.precision));
+        }
+    }
+
+    void Run_delete(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (arguments.empty()) {
+            Add_error(result, "Write the names to delete, like /delete x f");
+            return;
+        }
+        for (const std::string_view name : arguments) {
+            if (lang::Is_ans(name)) {
+                Add_error(result, "ans can not be deleted, use /reset to delete everything");
+            } else if (context.session.Delete_name(name)) {
+                Add_info(result, "Deleted " + std::string(name));
+            } else {
+                Add_error(result, "There is no variable or function \"" + std::string(name) + "\"");
+            }
+        }
+    }
+
+    void Run_reset(const Arguments&, Command_context& context, Command_result& result) {
+        context.session.Delete_all();
+        Add_info(result, "Deleted all variables, functions and ans");
+    }
+
+    // "3 variables", "1 function"
+    std::string Count_text(std::size_t count, std::string_view one, std::string_view many) {
+        return std::to_string(count) + " " + std::string(count == 1 ? one : many);
+    }
+
+    // The words again, for a file name with spaces
+    std::string Join_words(const Arguments& arguments) {
+        std::string text;
+        for (const std::string_view word : arguments) {
+            text += (text.empty() ? "" : " ") + std::string(word);
+        }
+        return text;
+    }
+
+    void Run_save(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (context.file == nullptr) {
+            Add_error(result, "This console can not save");
+            return;
+        }
+        std::filesystem::path path;
+        if (arguments.empty()) {
+            if (context.file->empty()) {
+                Add_error(result, "Write a name, like /save my_session");
+                return;
+            }
+            path = *context.file;
+        } else {
+            path = lang::Get_session_path(context.sessions_folder, Join_words(arguments));
+        }
+        const lang::Session_state state{
+            context.session.Get_variables(), context.session.Get_last_input(), context.session.Get_last_losses(),
+            context.session_settings, std::vector<Line>(context.lines.begin(), context.lines.end()),
+            std::vector<std::string>(context.inputs.begin(), context.inputs.end()),
+            context.tab_name == nullptr ? std::string() : *context.tab_name,
+            std::vector<dGraph::Graph>(context.graphs.begin(), context.graphs.end()),
+        };
+        std::error_code ignored;
+        const bool replaced = path != *context.file && std::filesystem::exists(path, ignored);
+        try {
+            if (path.has_parent_path()) {
+                std::filesystem::create_directories(path.parent_path());
+            }
+            util::Write_file(path, lang::Session_to_json(state));
+        } catch (const std::exception& e) {
+            Add_error(result, std::string("Could not save: ") + e.what());
+            return;
+        }
+        *context.file = path;
+        Add_info(result, "Saved to " + util::Path_to_text(path) + (replaced ? " (the old file was replaced)" : ""));
+    }
+
+    void Run_load(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (context.file == nullptr) {
+            Add_error(result, "This console can not load");
+            return;
+        }
+        if (arguments.empty()) {
+            const std::vector<std::string> names = lang::List_session_files(context.sessions_folder);
+            const std::string folder = util::Path_to_text(context.sessions_folder);
+            if (names.empty()) {
+                Add_info(result, "There are no saved sessions in " + folder + " yet. Save one with /save name.");
+                return;
+            }
+            Add_info(result, "Saved sessions in " + folder + ":");
+            for (const std::string& name : names) {
+                Add_info(result, "  " + name);
+            }
+            Add_info(result, "Load one with /load name");
+            return;
+        }
+        const std::filesystem::path path = lang::Get_session_path(context.sessions_folder, Join_words(arguments));
+        const std::optional<std::string> text = util::Try_read_file(path);
+        if (!text) {
+            Add_error(result, "There is no file " + util::Path_to_text(path) + " (see /load for the saved sessions)");
+            return;
+        }
+        std::vector<std::string> problems;
+        lang::Session_state state;
+        try {
+            state = lang::Session_from_json(*text, problems);
+        } catch (const std::exception& e) {
+            Add_error(result, "Could not load " + util::Path_to_text(path) + ": " + e.what());
+            return; // Nothing changed
+        }
+        const std::size_t variable_count = state.variables.values.size();
+        const std::size_t function_count = state.variables.functions.size();
+        context.session.Restore(std::move(state.variables), std::move(state.last_input), std::move(state.last_losses));
+        context.session_settings = state.settings;
+        *context.file = path;
+        if (context.tab_name != nullptr) {
+            *context.tab_name = std::move(state.name); // A file without a name takes the old name away
+        }
+        result.loaded_lines = std::move(state.lines);
+        result.loaded_inputs = std::move(state.inputs);
+        result.loaded_graphs = std::move(state.graphs);
+        Add_info(result, "Loaded " + util::Path_to_text(path) + ": " + Count_text(variable_count, "variable", "variables")
+                         + ", " + Count_text(function_count, "function", "functions"));
+        for (const std::string& problem : problems) {
+            Add_error(result, problem);
+        }
+    }
+
+    void Run_clear(const Arguments&, Command_context&, Command_result& result) {
+        result.clear_console = true;
+    }
+
+    void Run_graph(const Arguments& arguments, Command_context&, Command_result& result) {
+        const std::vector<std::string> texts = lang::Split_functions(Join_words(arguments));
+        if (texts.empty()) {
+            Add_error(result, "Write the functions of x, like /graph x^2; Sin(x)");
+            return;
+        }
+        // Checked here, so a typo shows up in the console at once
+        bool all_fine = true;
+        for (const std::string& text : texts) {
+            try {
+                if (lang::Parse(text)->kind == dLanguage::Node_kind::DEFINE) {
+                    Add_error(result, text + ": define functions first, then draw them: /graph f(x)");
+                    all_fine = false;
+                }
+            } catch (const lang::Language_error& e) {
+                Add_error(result, "In " + text + ":");
+                Add_error(result, lang::Mark_in_input(text, e.Get_span(), e.what()));
+                all_fine = false;
+            }
+        }
+        if (!all_fine) {
+            return;
+        }
+        std::vector<dGraph::Function> functions;
+        std::string list;
+        for (std::size_t i = 0; i < texts.size(); i++) {
+            functions.push_back(dGraph::Function{texts[i], static_cast<int>(i % dGraph::COLOR_COUNT), true});
+            list += (i == 0 ? "" : ", ") + texts[i];
+        }
+        result.new_graph = std::move(functions);
+        Add_info(result, "Opened a graph of " + list);
+    }
+
+    void Run_exit(const Arguments&, Command_context&, Command_result& result) {
+        result.exit = true;
+    }
+
+    void Run_help(const Arguments&, Command_context&, Command_result& result) {
+        Add_info(result, lang::Get_help_text());
+    }
+
+    void Run_syntax(const Arguments&, Command_context&, Command_result& result) {
+        Add_info(result, lang::Get_syntax_text());
+    }
+
+    void Run_functions(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (arguments.empty()) {
+            Add_info(result, lang::Get_functions_text());
+            return;
+        }
+        for (const std::string_view name : arguments) {
+            const lang::Variables& variables = context.session.Get_variables();
+            if (const auto function = variables.functions.find(name); function != variables.functions.end()) {
+                Add_info(result, "Your function: " + function->second.text);
+            } else if (const std::optional<std::string> details = lang::Get_function_details(name)) {
+                Add_info(result, *details);
+            } else {
+                Add_error(result, "There is no function or constant \"" + std::string(name) + "\", see /func for all");
+            }
+        }
+    }
+
+    struct Command {
+        std::string_view name;
+        std::string_view other_name; // Like in the old version, or empty
+        std::string_view arguments;  // For the help text
+        std::string_view description;
+        void (*run)(const Arguments&, Command_context&, Command_result&);
+    };
+
+    const std::array<Command, 13> COMMANDS = {{
+        {"help", "", "", "Show this help", Run_help},
+        {"syntax", "", "", "What you can type: numbers, operators, variables", Run_syntax},
+        {"func", "", "[name]", "All functions by category, or the details of one: /func Round", Run_functions},
+        {"why", "", "", "Show why the last result is not exact", Run_why},
+        {"vars", "get_all", "", "Show all variables and functions", Run_vars},
+        {"delete", "del", "x f ...", "Delete variables and functions", Run_delete},
+        {"reset", "", "", "Delete all variables, functions and ans", Run_reset},
+        {"clear", "", "", "Clear the console", Run_clear},
+        {"settings", "", "", "Show the settings of this tab (change them with Ctrl+,)", Run_settings},
+        {"save", "", "[name]", "Save this tab: variables, functions, settings, lines", Run_save},
+        {"load", "", "[name]", "Load a saved session into this tab; without a name: list them", Run_load},
+        {"graph", "", "f(x); g(x)", "Draw functions of x in a graph tab: /graph x^2; Sin(x)", Run_graph},
+        {"exit", "quit", "", "Close the program", Run_exit},
+    }};
+}
+
+namespace lang {
+
+    Command_result Run_command(std::string_view line, Command_context& context) {
+        Command_result result;
+        Arguments words = Split_words(line);
+        if (words.empty() || words[0].size() < 2) {
+            Add_error(result, "Write a command after the /, see /help");
+            return result;
+        }
+        const std::string_view name = words[0].substr(1);
+        words.erase(words.begin());
+        for (const Command& command : COMMANDS) {
+            if (Equal_ignoring_case(name, command.name) || (!command.other_name.empty() && Equal_ignoring_case(name, command.other_name))) {
+                if (command.run == nullptr) {
+                    Add_error(result, "/" + std::string(command.name) + " comes in a later version");
+                } else {
+                    command.run(words, context, result);
+                }
+                return result;
+            }
+        }
+        Add_error(result, "Unknown command /" + std::string(name) + ", see /help");
+        return result;
+    }
+
+    std::optional<std::string> Get_function_details(std::string_view name) {
+        if (const fn::Constant* constant = fn::Find_constant(name)) {
+            return std::string(constant->name) + " = " + std::string(constant->shown) + "\n  " + std::string(constant->description);
+        }
+        const fn::Builtin* builtin = fn::Find_builtin(name);
+        const fn::Function_help* help = fn::Find_function_help(name);
+        if (builtin == nullptr || help == nullptr) {
+            return std::nullopt;
+        }
+        std::string text = std::string(builtin->usage) + "  (" + std::string(fn::FUNCTION_CATEGORY_NAMES[static_cast<std::size_t>(builtin->category)]) + ")";
+        std::string_view details = help->details;
+        while (!details.empty()) {
+            const std::size_t end = std::min(details.find('\n'), details.size());
+            text += "\n  " + std::string(details.substr(0, end));
+            details.remove_prefix(std::min(end + 1, details.size()));
+        }
+        for (const fn::Parameter_help& parameter : fn::Get_all_parameters(*help)) {
+            text += std::format("\n    {:<6}{}", parameter.name, parameter.description);
+        }
+        return text;
+    }
+
+    std::vector<Command_help> Get_command_help() {
+        std::vector<Command_help> help;
+        for (const Command& command : COMMANDS) {
+            if (command.run == nullptr) {
+                continue; // Planned for a later version
+            }
+            std::string usage = "/" + std::string(command.name) + (command.arguments.empty() ? "" : " " + std::string(command.arguments));
+            if (!command.other_name.empty()) {
+                usage += " (/" + std::string(command.other_name) + ")";
+            }
+            help.push_back(Command_help{std::move(usage), std::string(command.description)});
+        }
+        return help;
+    }
+
+    std::string Get_help_text() {
+        std::string text = "Commands:";
+        for (const Command_help& command : Get_command_help()) {
+            text += std::format("\n  {:<36}{}", command.usage, command.description); // Room for the longest usage and 2 spaces
+        }
+        return text;
+    }
+
+    std::vector<Syntax_help> Get_syntax_help() {
+        return {
+            {"Numbers", "12   3.25   .5   1.5e10   2E-3", ""},
+            {"Operators", "+ - * / % ^", "2^3^2 = 2^9,  -2^2 = -4,  -7 % 3 = 2"},
+            {"Powers", "2^0.5   8^(2/3)   (-8)^(1/3)", "Exact when possible: 8^(2/3) = 4"},
+            {"Compare", "< > <= >= == !=", "Give 1 (true) or 0 (false)"},
+            {"Logic", "& | !", "0 is false, every other number is true"},
+            {"Brackets", "( )", "Multiply with *: 2*x, not 2x"},
+            {"Variables", "x = 5", "Then x * 2. Names are case-sensitive: x and X are two variables."},
+            {"Last result", "ans", "The result of the last line"},
+            {"Lists", "[5, 1, 2]   x[0]   x[-1]", "Index from 0, -1 is the last. Math goes item by item: [1, 2] * 3 = [3, 6]"},
+            {"Change item", "x[0] = 7", "Only for a variable that holds a list. The result is the whole list."},
+            {"Own functions", "f(x, y) := x*y + 2", "Then f(3, 5). Can call itself: fac(n) := If(n < 2, 1, n * fac(n - 1))"},
+            {"Functions", "Sqrt(2)   Max(1, 2, 3)", "Names work in any case: fac(5) = Fac(5). See /func."},
+            {"Constants", "Pi   E   G   C   U", "Sin(Pi/6) = 0.5 (angles in radians). E, G, C, U only as capitals."},
+        };
+    }
+
+    std::string Get_syntax_text() {
+        std::string text = "What you can type:";
+        for (const Syntax_help& row : Get_syntax_help()) {
+            std::string line = std::format("\n  {:<13}{:<32}{}", row.what + ":", row.example, row.note);
+            line.erase(line.find_last_not_of(' ') + 1); // No spaces at the end when there is no note
+            text += line;
+        }
+        text += "\n" + std::string(RESULT_NOTE);
+        return text;
+    }
+
+    std::string Get_functions_text() {
+        std::string text = "Functions (names work in any case):";
+        for (std::size_t category = 0; category < fn::FUNCTION_CATEGORY_NAMES.size(); category++) {
+            text += "\n" + std::string(fn::FUNCTION_CATEGORY_NAMES[category]) + ":";
+            for (const fn::Builtin& builtin : fn::Get_builtins()) {
+                if (static_cast<std::size_t>(builtin.category) == category) {
+                    text += std::format("\n  {:<32}{}", builtin.usage, builtin.description);
+                }
+            }
+        }
+        text += "\nConstants:";
+        for (const fn::Constant& constant : fn::Get_constants()) {
+            text += std::format("\n  {:<32}{}", std::string(constant.name) + " = " + std::string(constant.shown),
+                                constant.description);
+        }
+        text += "\n" + std::string(CONSTANTS_NOTE);
+        return text;
+    }
+
+    std::vector<std::string> Split_functions(std::string_view text) {
+        std::vector<std::string> parts;
+        while (true) {
+            const std::size_t end = std::min(text.find(';'), text.size());
+            const std::string_view part = text.substr(0, end);
+            const std::size_t first = part.find_first_not_of(" \t");
+            if (first != std::string_view::npos) {
+                const std::size_t last = part.find_last_not_of(" \t");
+                parts.emplace_back(part.substr(first, last - first + 1));
+            }
+            if (end == text.size()) {
+                return parts;
+            }
+            text.remove_prefix(end + 1);
+        }
+    }
+}

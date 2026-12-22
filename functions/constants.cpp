@@ -1,0 +1,71 @@
+#include "constants.hpp"
+
+#include <algorithm>
+#include <array>
+
+#include "function_tools.hpp"
+#include "trig_math.hpp"
+
+// "Library-private" functions
+namespace {
+    using dNumber::Precision;
+    using num::BigInt;
+    using num::Number;
+
+    Number Pi_value(const Precision& precision, const std::atomic<bool>* cancel) {
+        return fn::Rounded_result(fn::Pi(precision.Working_digits() + 3, cancel), precision);
+    }
+
+    Number E_value(const Precision& precision, const std::atomic<bool>* cancel) {
+        return fn::Rounded_result(fn::E(precision.Working_digits() + 3, cancel), precision);
+    }
+
+    // mantissa * 10^exponent, a measured value: not exact
+    Number Measured(std::int64_t mantissa, std::int64_t exponent, const Precision& precision) {
+        return Number::From_decimal(num::Make_decimal(BigInt(mantissa), exponent, precision.Working_digits()).value, false);
+    }
+
+    // Gravitational constant in m^3 / (kg s^2), CODATA 2018 and 2022
+    Number G_value(const Precision& precision, const std::atomic<bool>*) {
+        return Measured(667430, -16, precision); // 6.67430e-11
+    }
+
+    // Speed of light in m/s: exact, because the metre is defined by it
+    Number C_value(const Precision& precision, const std::atomic<bool>*) {
+        return Number::From_fraction(num::Fraction{BigInt(299'792'458)}, precision);
+    }
+
+    // Atomic mass constant in kg, CODATA 2022
+    Number U_value(const Precision& precision, const std::atomic<bool>*) {
+        return Measured(166'053'906'892, -38, precision); // 1.66053906892e-27
+    }
+
+    const std::array<fn::Constant, 5> CONSTANTS = {{
+        {"Pi", true, false, Pi_value, "3.14159265...", "Half the way around a circle of radius 1. Also pi or PI."},
+        {"E", false, false, E_value, "2.71828182...", "Euler's number, the base of Ln: Ln(E) = 1. Only as a capital E."},
+        {"G", false, true, G_value, "6.67430e-11", "Gravitational constant in m^3/(kg s^2). Measured, so never exact."},
+        {"C", false, false, C_value, "299792458", "Speed of light in m/s. Exact (the metre is defined by it)."},
+        {"U", false, true, U_value, "1.66053906892e-27", "Atomic mass constant in kg. Measured, so never exact."},
+    }};
+
+    bool Equal_ignoring_case(std::string_view a, std::string_view b) {
+        return std::ranges::equal(a, b, [](char x, char y) {
+            const auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+            return lower(x) == lower(y);
+        });
+    }
+}
+
+namespace fn {
+
+    const Constant* Find_constant(std::string_view name) {
+        const auto found = std::ranges::find_if(CONSTANTS, [&](const Constant& constant) {
+            return constant.any_case ? Equal_ignoring_case(constant.name, name) : constant.name == name;
+        });
+        return found == CONSTANTS.end() ? nullptr : &*found;
+    }
+
+    std::span<const Constant> Get_constants() {
+        return CONSTANTS;
+    }
+}

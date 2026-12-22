@@ -1,0 +1,783 @@
+#include "evaluator.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <stdexcept>
+
+#include "../functions/builtins.hpp"
+#include "../functions/constants.hpp"
+#include "../functions/list_functions.hpp"
+#include "../functions/power_functions.hpp"
+#include "../number/cancel.hpp"
+#include "../number/number_text.hpp"
+#include "../utilities/stack_info.hpp"
+#include "language_error.hpp"
+
+// "Library-private" functions
+namespace {
+    using dLanguage::Node;
+    using dLanguage::Node_kind;
+    using dLanguage::Operation;
+    using lang::Language_error;
+    using lang::Value;
+    using num::Number;
+
+    const std::string APPROXIMATELY = "\xE2\x89\x88"; // "≈" in UTF-8
+
+    // 1 or 0. Not exact, when it was decided with a rounded value: a rounded 0.000…1 might really be 0.
+    Number Make_truth(bool truth, bool exact, const dNumber::Precision& precision) {
+        return Number::From_fraction(num::Fraction{num::BigInt(truth ? 1 : 0)}, precision, exact);
+    }
+
+    bool Is_comparison(Operation operation) {
+        return operation == Operation::LESS || operation == Operation::GREATER || operation == Operation::LESS_EQUAL
+            || operation == Operation::GREATER_EQUAL || operation == Operation::EQUAL || operation == Operation::NOT_EQUAL;
+    }
+
+    bool Comparison_holds(Operation operation, int order) {
+        switch (operation) {
+            case Operation::LESS:          return order < 0;
+            case Operation::GREATER:       return order > 0;
+            case Operation::LESS_EQUAL:    return order <= 0;
+            case Operation::GREATER_EQUAL: return order >= 0;
+            case Operation::EQUAL:         return order == 0;
+            default:                       return order != 0; // NOT_EQUAL
+        }
+    }
+
+    // Sum(i=1, 10^12, i) would run for days. Cancel stops it too, but a clear error is better.
+    constexpr std::uint64_t MAX_LOOP_STEPS = 1'000'000'000;
+
+    // A user function can call itself, and every call needs stack memory (about 4 KB per level of recursion).
+    // The evaluator stops this far before the end of the stack of its thread, so there is room for one more step,
+    // like a built-in function. Measured, not counted, so a debug build with bigger stack frames is safe too.
+    constexpr std::uintptr_t STACK_RESERVE_BYTES = 256 * 1024;
+    // When the end of the stack is not known: use at most this much
+    constexpr std::uintptr_t STACK_FALLBACK_BYTES = 1024 * 1024;
+    // Calls inside each other. Like the recursion limit of Python (1000 there). An endless recursion stops after
+    // about 0.1 s this way. With 8 MB of stack (Linux), the stack check above can stop it earlier, after about 2000.
+    constexpr std::size_t MAX_CALL_DEPTH = 5000;
+    const std::string TOO_DEEP = "Too many function calls inside each other. Does the recursion have an end?";
+
+    std::string Arguments_text(std::size_t count) {
+        return std::to_string(count) + (count == 1 ? " argument" : " arguments");
+    }
+
+    Value List_of(std::vector<Number> numbers) {
+        std::vector<Value> items;
+        items.reserve(numbers.size());
+        for (Number& number : numbers) {
+            items.emplace_back(std::move(number));
+        }
+        return Value::Make_list(std::move(items));
+    }
+
+    bool All_exact(const std::vector<Value>& values) {
+        return std::ranges::all_of(values, [](const Value& value) { return value.Is_exact(); });
+    }
+
+    // Sum(i=1, ...) and Prod(i=1, ...): their "i=1" is not an assignment
+    bool Is_loop_call(const Node& node) {
+        if (node.kind != Node_kind::CALL) {
+            return false;
+        }
+        const fn::Builtin* builtin = fn::Find_builtin(node.text);
+        return builtin != nullptr && (builtin->kind == fn::Builtin_kind::SUM || builtin->kind == fn::Builtin_kind::PRODUCT);
+    }
+
+    // A function only calculates a value. "f(x) := y = x" would change y somewhere in the middle of a line.
+    void Check_no_assignment(const Node& node) {
+        if (node.kind == Node_kind::ASSIGN) {
+            throw Language_error("A function can not change variables, it only calculates a value", node.operator_span);
+        }
+        const bool loop = Is_loop_call(node);
+        for (std::size_t i = 0; i < node.children.size(); i++) {
+            const Node& child = *node.children[i];
+            if (loop && i == 0 && child.kind == Node_kind::ASSIGN) {
+                Check_no_assignment(*child.children[0]); // Only the start value of i
+            } else {
+                Check_no_assignment(child);
+            }
+        }
+    }
+
+
+    class Evaluator {
+    public:
+        Evaluator(const lang::Variables& variables, const dNumber::Precision& precision, const std::mt19937_64& random,
+                  const std::atomic<bool>* cancel)
+            : variables(variables), precision(precision), random(random), cancel(cancel) {}
+
+        lang::Evaluation Run(const Node& tree) {
+            // The stack grows down: below stack_floor the next calls could reach its end
+            const std::uintptr_t limit = util::Get_stack_limit();
+            const std::uintptr_t start = util::Get_stack_position();
+            this->stack_floor = limit != 0 && limit + STACK_RESERVE_BYTES < start ? limit + STACK_RESERVE_BYTES
+                                                                                  : start - std::min(start, STACK_FALLBACK_BYTES);
+            Value value = this->Evaluate(tree);
+            return lang::Evaluation{std::move(value), std::move(this->assigned), std::move(this->losses), this->random};
+        }
+
+    private:
+        const lang::Variables& variables;
+        dNumber::Precision precision; // Loops raise it for a while (fn::Loop_precision)
+        std::mt19937_64 random;       // A copy: the session stores it again when the line worked
+        const std::atomic<bool>* cancel;
+        std::map<std::string, Value, std::less<>> assigned;
+        std::vector<dLanguage::Loss> losses;
+        std::vector<std::pair<std::string, Value>> loop_variables; // The i of Sum(i=1, ...), innermost last
+        // Pi and E are calculated once per line and number of digits (loops raise the digits for a while)
+        std::map<std::pair<std::string, std::int64_t>, Value> constant_values;
+        std::uintptr_t stack_floor = 0;
+
+        // A running call of a user function, innermost last
+        struct Call_frame {
+            const lang::User_function* function;
+            std::vector<Value> arguments;   // In the order of the parameters
+            std::size_t loop_base;          // The loop variables from here on belong to this call
+            dLanguage::Span outer_span;     // The call in the input line (of the outermost call), for /why
+        };
+        std::vector<Call_frame> frames;
+
+        void Check_stack(const Node& node) const {
+            if (util::Get_stack_position() < this->stack_floor) {
+                throw Language_error(TOO_DEEP, node.span);
+            }
+        }
+
+        // Errors of the number core ("Division by zero") get the position of the node where they happened.
+        // The innermost node catches them first; outer nodes pass a Language_error on unchanged.
+        Value Evaluate(const Node& node) {
+            // Every node checks it, so long calculations stop soon. A single huge multiplication can not be
+            // stopped in the middle, but then the session goes on without waiting for it (see worker.hpp).
+            num::Check_cancel(this->cancel);
+            this->Check_stack(node);
+            try {
+                return this->Evaluate_node(node);
+            } catch (const Language_error&) {
+                throw;
+            } catch (const num::Cancelled_error&) {
+                throw;
+            } catch (const std::runtime_error& e) {
+                throw Language_error(e.what(), node.span);
+            }
+        }
+
+        Value Evaluate_node(const Node& node) {
+            switch (node.kind) {
+                case Node_kind::NUMBER: {
+                    Value value(Number::From_text(node.text, this->precision));
+                    this->Note_loss(node, true, value, "This number has more than " + this->Working_digits_text()
+                                                       + " digits, so it was rounded");
+                    return value;
+                }
+                case Node_kind::NAME:   return this->Evaluate_name(node);
+                case Node_kind::UNARY:  return this->Evaluate_unary(node);
+                case Node_kind::BINARY: return this->Evaluate_binary(node);
+                case Node_kind::ASSIGN: return this->Evaluate_assign(node);
+                case Node_kind::CALL:   return this->Evaluate_call(node);
+                case Node_kind::LIST:   return this->Evaluate_list(node);
+                case Node_kind::INDEX:  return this->Evaluate_index(node);
+                case Node_kind::DEFINE: // Only at the start of a line, and Calculate_line handles that
+                    throw Language_error("A function can only be defined at the start of the line", node.operator_span);
+                case Node_kind::COUNT:
+                    break;
+            }
+            throw Language_error("Unknown kind of node (a bug)", node.span);
+        }
+
+        std::string Working_digits_text() const {
+            return std::to_string(this->precision.Working_digits()) + " (N + G)";
+        }
+
+        std::string Rounded_result_reason() const {
+            return "The exact result has more than " + this->Working_digits_text() + " digits, so it was rounded";
+        }
+
+        // Marks the place where exactness got lost: the inputs were exact, the result is not.
+        // Every place only once, also when it is calculated many times.
+        void Note_loss(const Node& node, bool inputs_exact, const Value& result, const std::string& reason) {
+            if (!inputs_exact || result.Is_exact()) {
+                return;
+            }
+            dLanguage::Loss new_loss{node.span, reason};
+            if (!this->frames.empty()) {
+                // Inside a user function: mark the call in the input, and the place in the function
+                const Call_frame& frame = this->frames.back();
+                new_loss = dLanguage::Loss{frame.outer_span, reason, frame.function->Get_name(), frame.function->text, node.span};
+            }
+            const auto same = [](const dLanguage::Span& a, const dLanguage::Span& b) {
+                return a.position == b.position && a.length == b.length;
+            };
+            const bool known = std::ranges::any_of(this->losses, [&](const dLanguage::Loss& loss) {
+                return same(loss.span, new_loss.span) && loss.function_text == new_loss.function_text
+                    && same(loss.function_span, new_loss.function_span);
+            });
+            if (!known) {
+                this->losses.push_back(std::move(new_loss));
+            }
+        }
+
+        // The loop variables, then the parameters of the running user function. A function does not see the loop
+        // variables or parameters of its caller.
+        const Value* Find_local(std::string_view name) const {
+            const std::size_t loop_base = this->frames.empty() ? 0 : this->frames.back().loop_base;
+            for (std::size_t i = this->loop_variables.size(); i > loop_base; i--) {
+                if (this->loop_variables[i - 1].first == name) {
+                    return &this->loop_variables[i - 1].second;
+                }
+            }
+            if (!this->frames.empty()) {
+                const Call_frame& frame = this->frames.back();
+                for (std::size_t i = 0; i < frame.arguments.size(); i++) {
+                    if (frame.function->Get_parameter(i) == name) {
+                        return &frame.arguments[i];
+                    }
+                }
+            }
+            return nullptr;
+        }
+
+        // First the local names, then the values assigned in this line, then the stored ones
+        const Value* Find_variable(std::string_view name) const {
+            if (const Value* local = this->Find_local(name)) {
+                return local;
+            }
+            if (const auto found = this->assigned.find(name); found != this->assigned.end()) {
+                return &found->second;
+            }
+            if (const auto found = this->variables.values.find(name); found != this->variables.values.end()) {
+                return &found->second;
+            }
+            return nullptr;
+        }
+
+        Value Evaluate_name(const Node& node) {
+            if (lang::Is_ans(node.text)) {
+                if (!this->variables.ans) {
+                    throw Language_error("There is no result yet, so ans has no value", node.span);
+                }
+                // A rounded ans is a source of rounding for this line, like a measured constant
+                this->Note_loss(node, true, *this->variables.ans, "ans was already rounded");
+                return *this->variables.ans;
+            }
+            if (const Value* local = this->Find_local(node.text)) {
+                return *local; // A rounded argument was marked where it was calculated, a loop variable is exact
+            }
+            const Value* value = this->Find_variable(node.text);
+            if (value == nullptr) {
+                if (const auto function = this->variables.functions.find(node.text); function != this->variables.functions.end()) {
+                    throw Language_error(node.text + " is a function, write " + function->second.Get_head(), node.span);
+                }
+                if (const fn::Constant* constant = fn::Find_constant(node.text)) {
+                    return this->Evaluate_constant(node, *constant);
+                }
+                if (const fn::Builtin* builtin = fn::Find_builtin(node.text)) {
+                    throw Language_error(std::string(builtin->name) + " is a function, write " + std::string(builtin->usage), node.span);
+                }
+                throw Language_error("\"" + node.text + "\" is not defined", node.span);
+            }
+            this->Note_loss(node, true, *value, node.text + " was already rounded when it got its value");
+            return *value;
+        }
+
+        // A variable with the same name hides a constant (Find_variable comes first)
+        Value Evaluate_constant(const Node& node, const fn::Constant& constant) {
+            const std::string name(constant.name);
+            const std::pair<std::string, std::int64_t> key{name, this->precision.Working_digits()};
+            auto found = this->constant_values.find(key);
+            if (found == this->constant_values.end()) {
+                // Sum(i=1, 1000, Pi) does not calculate Pi 1000 times
+                found = this->constant_values.emplace(key, constant.value(this->precision, this->cancel)).first;
+            }
+            const std::string reason = constant.measured ? name + " is a measured constant (not exact)"
+                                                         : fn::Not_a_fraction_reason(name, this->precision);
+            this->Note_loss(node, true, found->second, reason);
+            return found->second;
+        }
+
+        Value Evaluate_unary(const Node& node) {
+            const Value value = this->Evaluate(*node.children[0]);
+            switch (node.operation) {
+                case Operation::NEGATE: return lang::Element_wise(value, [](const Number& number) { return num::Negate(number); });
+                case Operation::NOT:
+                    return lang::Element_wise(value, [&](const Number& number) {
+                        return Make_truth(number.Is_zero(), number.Is_exact(), this->precision);
+                    });
+                default:                return value; // PLUS
+            }
+        }
+
+        Value Evaluate_binary(const Node& node) {
+            const Value left = this->Evaluate(*node.children[0]);
+            const bool logic = node.operation == Operation::AND || node.operation == Operation::OR;
+            // "&" and "|" only calculate the right side when needed, like in C: "0 & (1/0)" is 0.
+            // A list on the left needs the right side for its other items.
+            if (logic && !left.Is_list()) {
+                const Number& number = left.Get_number();
+                if (node.operation == Operation::AND && number.Is_zero()) {
+                    return Make_truth(false, number.Is_exact(), this->precision);
+                }
+                if (node.operation == Operation::OR && !number.Is_zero()) {
+                    return Make_truth(true, number.Is_exact(), this->precision);
+                }
+            }
+            const Value right = this->Evaluate(*node.children[1]);
+            const bool inputs_exact = left.Is_exact() && right.Is_exact();
+            // Lists go item by item: [1, 2] + [3, 4] = [4, 6], [1, 2] * 3 = [3, 6]
+            const std::array<Value, 2> values{left, right};
+            const auto element_wise = [&](const lang::Number_function& function) {
+                return lang::Element_wise(values, function, this->cancel);
+            };
+            if (logic) {
+                const bool is_and = node.operation == Operation::AND;
+                return element_wise([&](const std::vector<Number>& numbers) {
+                    const bool left_true = !numbers[0].Is_zero();
+                    if (left_true != is_and) { // Decided by the left side alone, like above
+                        return Make_truth(left_true, numbers[0].Is_exact(), this->precision);
+                    }
+                    return Make_truth(!numbers[1].Is_zero(), numbers[0].Is_exact() && numbers[1].Is_exact(), this->precision);
+                });
+            }
+            if (Is_comparison(node.operation)) {
+                // Exact, also for rounded values; the result is only as exact as the values were
+                return element_wise([&](const std::vector<Number>& numbers) {
+                    return Make_truth(Comparison_holds(node.operation, num::Compare(numbers[0], numbers[1])),
+                                      numbers[0].Is_exact() && numbers[1].Is_exact(), this->precision);
+                });
+            }
+            if (node.operation == Operation::POWER) {
+                // Roots and logarithms are in functions/, like the built-in functions
+                fn::Call_context context{this->precision, this->random, this->cancel};
+                Value result = element_wise([&](const std::vector<Number>& numbers) { return fn::Power(numbers[0], numbers[1], context); });
+                this->Note_loss(node, inputs_exact, result, this->Reason_of(context));
+                return result;
+            }
+            Value result = element_wise([&](const std::vector<Number>& numbers) {
+                return this->Calculate(node.operation, numbers[0], numbers[1]);
+            });
+            this->Note_loss(node, inputs_exact, result, this->Rounded_result_reason());
+            return result;
+        }
+
+        Number Calculate(Operation operation, const Number& left, const Number& right) const {
+            switch (operation) {
+                case Operation::ADD:      return num::Add(left, right, this->precision);
+                case Operation::SUBTRACT: return num::Subtract(left, right, this->precision);
+                case Operation::MULTIPLY: return num::Multiply(left, right, this->precision);
+                case Operation::DIVIDE:   return num::Divide(left, right, this->precision);
+                case Operation::MODULO:   return num::Modulo(left, right, this->precision);
+                default: throw std::runtime_error("Unknown operation (a bug)");
+            }
+        }
+
+        // The reason a function gave for a rounded result, or the usual one
+        std::string Reason_of(const fn::Call_context& context) const {
+            return context.loss_reason.empty() ? this->Rounded_result_reason() : context.loss_reason;
+        }
+
+        // ---- Calls of built-in functions ----
+
+        Value Evaluate_call(const Node& node) {
+            if (this->Find_variable(node.text) != nullptr) {
+                // A user name hides a built-in one (docs/PLAN.md, section 5.2)
+                throw Language_error("\"" + node.text + "\" is a variable, not a function", node.operator_span);
+            }
+            if (const auto function = this->variables.functions.find(node.text); function != this->variables.functions.end()) {
+                return this->Evaluate_user_call(node, function->second); // A user function hides a built-in one
+            }
+            const fn::Builtin* builtin = fn::Find_builtin(node.text);
+            if (builtin == nullptr) {
+                if (const fn::Constant* constant = fn::Find_constant(node.text)) {
+                    throw Language_error(std::string(constant->name) + " is a constant, not a function", node.operator_span);
+                }
+                throw Language_error("There is no function \"" + node.text + "\"", node.operator_span);
+            }
+            if (!fn::Accepts_argument_count(*builtin, node.children.size())) {
+                throw Language_error(fn::Describe_argument_count(*builtin), node.span);
+            }
+            const bool loop = builtin->kind == fn::Builtin_kind::SUM || builtin->kind == fn::Builtin_kind::PRODUCT;
+            if (builtin->kind == fn::Builtin_kind::IF) {
+                return this->Evaluate_if(node);
+            }
+            if (loop && node.children.size() == 3) {
+                return this->Evaluate_loop(node, *builtin, builtin->kind == fn::Builtin_kind::PRODUCT);
+            }
+            std::vector<Value> arguments;
+            arguments.reserve(node.children.size());
+            for (const auto& child : node.children) {
+                arguments.push_back(this->Evaluate(*child));
+            }
+            fn::Call_context context{this->precision, this->random, this->cancel};
+            bool from_list = false; // The function got the numbers of one list: its errors mark that list
+            Value result;
+            try {
+                result = this->Call_builtin(node, *builtin, arguments, context, from_list);
+            } catch (const fn::Argument_error& e) {
+                throw Language_error(e.what(), node.children.at(from_list ? 0 : e.Get_index())->span);
+            }
+            this->Note_loss(node, All_exact(arguments), result, this->Reason_of(context));
+            return result;
+        }
+
+        Value Call_builtin(const Node& node, const fn::Builtin& builtin, const std::vector<Value>& arguments,
+                           fn::Call_context& context, bool& from_list) {
+            switch (builtin.kind) {
+                case fn::Builtin_kind::NORMAL:
+                    return lang::Element_wise(arguments, [&](const std::vector<Number>& numbers) {
+                        return builtin.function(numbers, context);
+                    }, this->cancel);
+                case fn::Builtin_kind::REDUCE: {
+                    const fn::Arguments numbers = this->Numbers_of(node, builtin, arguments, from_list);
+                    if (numbers.empty()) {
+                        throw Language_error(std::string(builtin.name) + " needs at least one number, the list is empty",
+                                             node.children[0]->span);
+                    }
+                    return builtin.function(numbers, context);
+                }
+                case fn::Builtin_kind::SORT:
+                    return List_of(fn::Sort(this->Numbers_of(node, builtin, arguments, from_list), context));
+                case fn::Builtin_kind::SUM:
+                case fn::Builtin_kind::PRODUCT: {
+                    if (!arguments[0].Is_list()) {
+                        throw Language_error(fn::Describe_argument_count(builtin), node.children[0]->span);
+                    }
+                    const fn::Arguments numbers = this->Numbers_of(node, builtin, arguments, from_list);
+                    return builtin.kind == fn::Builtin_kind::SUM ? fn::Sum_of(numbers, context) : fn::Product_of(numbers, context);
+                }
+                case fn::Builtin_kind::RANGE: {
+                    fn::Arguments numbers;
+                    for (std::size_t i = 0; i < arguments.size(); i++) {
+                        if (arguments[i].Is_list()) {
+                            throw Language_error(std::string(builtin.name) + " needs numbers here, not a list", node.children[i]->span);
+                        }
+                        numbers.push_back(arguments[i].Get_number());
+                    }
+                    return List_of(fn::Range(numbers, context, lang::MAX_LIST_LENGTH));
+                }
+                case fn::Builtin_kind::LEN:
+                    if (!arguments[0].Is_list()) {
+                        throw Language_error("Len needs a list, this is a number", node.children[0]->span);
+                    }
+                    return Number::From_int(static_cast<std::int64_t>(arguments[0].Get_items().size()));
+                default:
+                    throw Language_error("Unknown kind of function (a bug)", node.span);
+            }
+        }
+
+        // The numbers for Max(4, 7) or Max([4, 7]): the arguments, or the items of a single list
+        fn::Arguments Numbers_of(const Node& node, const fn::Builtin& builtin, const std::vector<Value>& arguments,
+                                 bool& from_list) const {
+            const std::string name(builtin.name);
+            fn::Arguments numbers;
+            if (arguments.size() == 1 && arguments[0].Is_list()) {
+                from_list = true;
+                for (const Value& item : arguments[0].Get_items()) {
+                    if (item.Is_list()) {
+                        throw Language_error(name + " needs a list of numbers, not lists in a list", node.children[0]->span);
+                    }
+                    numbers.push_back(item.Get_number());
+                }
+                return numbers;
+            }
+            for (std::size_t i = 0; i < arguments.size(); i++) {
+                if (arguments[i].Is_list()) {
+                    throw Language_error(name + " takes numbers, or one list: " + name + "([1, 2, 3])", node.children[i]->span);
+                }
+                numbers.push_back(arguments[i].Get_number());
+            }
+            if (numbers.size() < static_cast<std::size_t>(builtin.minimum_arguments)) {
+                throw Language_error(fn::Describe_argument_count(builtin), node.span);
+            }
+            return numbers;
+        }
+
+        // f(2, 3): the arguments are calculated here, then the body with them as parameters
+        Value Evaluate_user_call(const Node& node, const lang::User_function& function) {
+            const std::string& name = function.Get_name();
+            if (node.children.size() != function.Get_parameter_count()) {
+                throw Language_error(name + " needs " + Arguments_text(function.Get_parameter_count()) + ": "
+                                     + function.Get_head(), node.span);
+            }
+            std::vector<Value> arguments;
+            arguments.reserve(node.children.size());
+            for (const auto& child : node.children) {
+                arguments.push_back(this->Evaluate(*child));
+            }
+            if (this->frames.size() >= MAX_CALL_DEPTH) {
+                throw Language_error(TOO_DEEP, node.span);
+            }
+            const dLanguage::Span outer_span = this->frames.empty() ? node.span : this->frames.front().outer_span;
+            this->frames.push_back(Call_frame{&function, std::move(arguments), this->loop_variables.size(), outer_span});
+            Value result;
+            try {
+                result = this->Evaluate(function.Get_body());
+            } catch (const Language_error& e) {
+                this->frames.pop_back();
+                if (!e.Get_detail().empty()) {
+                    throw; // A deeper call made it already, with the place in the line (fast for deep recursion)
+                }
+                // The place in the body is in the text of the function, not in this line: show the function, and
+                // mark the outermost call in the line
+                const dLanguage::Span line_span = this->frames.empty() ? node.span : this->frames.front().outer_span;
+                throw Language_error(std::string(e.what()) + ", inside " + name + ":", line_span,
+                                     lang::Mark_in_input(function.text, e.Get_span(), ""));
+            }
+            this->frames.pop_back();
+            return result;
+        }
+
+        // Only the needed branch is calculated, so If(x == 0, 0, 1/x) works
+        // A list as condition picks item by item, like numpy's "where": If([1, 0], 5, 7) = [5, 7]. Then both branches
+        // are calculated.
+        Value Evaluate_if(const Node& node) {
+            const Value condition = this->Evaluate(*node.children[0]);
+            if (!condition.Is_list()) {
+                const Number& truth = condition.Get_number();
+                Value result = this->Evaluate(*node.children[truth.Is_zero() ? 2 : 1]);
+                if (!truth.Is_exact()) { // With a rounded condition the branch itself could be the wrong one
+                    result = this->With_exact(result, false);
+                }
+                return result;
+            }
+            const std::array<Value, 3> values{condition, this->Evaluate(*node.children[1]), this->Evaluate(*node.children[2])};
+            try {
+                return lang::Element_wise(values, [&](const std::vector<Number>& numbers) {
+                    const Number& chosen = numbers[0].Is_zero() ? numbers[2] : numbers[1];
+                    return fn::With_exact(chosen, chosen.Is_exact() && numbers[0].Is_exact(), this->precision);
+                }, this->cancel);
+            } catch (const fn::Argument_error& e) {
+                throw Language_error(e.what(), node.children.at(e.Get_index())->span);
+            }
+        }
+
+        // Every number of the value with this exact flag (only "false" makes sense: a known value can not become exact)
+        Value With_exact(const Value& value, bool exact) const {
+            return lang::Element_wise(value, [&](const Number& number) { return fn::With_exact(number, exact, this->precision); });
+        }
+
+        // Sum(i=a, b, f) and Prod(i=a, b, f)
+        Value Evaluate_loop(const Node& node, const fn::Builtin& builtin, bool product) {
+            const Node& start = *node.children[0];
+            const std::string name(builtin.name);
+            if (start.kind != Node_kind::ASSIGN || start.children.size() != 1) {
+                throw Language_error("Write the first argument like i=1: " + name + "(i=a, b, f)", start.span);
+            }
+            if (lang::Is_ans(start.text)) {
+                throw Language_error("ans can not be the loop variable", start.span);
+            }
+            const Value from = this->Evaluate(*start.children[0]);
+            const Value to = this->Evaluate(*node.children[1]);
+            const num::BigInt first = this->Loop_limit(from, *start.children[0], name);
+            const num::BigInt last = this->Loop_limit(to, *node.children[1], name);
+            bool all_exact = from.Is_exact() && to.Is_exact();
+            Value result(fn::With_exact(Number::From_int(product ? 1 : 0), all_exact, this->precision));
+            if (last < first) {
+                return result; // Nothing to add: 0, nothing to multiply: 1
+            }
+            const num::BigInt count = last - first + num::BigInt(1);
+            if (!count.Fits_int64() || static_cast<std::uint64_t>(count.To_int64()) > MAX_LOOP_STEPS) {
+                throw Language_error(name + " can do at most " + std::to_string(MAX_LOOP_STEPS) + " steps", node.span);
+            }
+            const auto steps = static_cast<std::uint64_t>(count.To_int64());
+
+            // More digits during the loop, so the rounding of many steps does not reach the N digits.
+            // (After an error nothing is put back: the whole line stops, and this Evaluator is not used again.)
+            const dNumber::Precision outer_precision = this->precision;
+            this->precision = fn::Loop_precision(outer_precision, steps);
+            this->loop_variables.emplace_back(start.text, Value());
+            num::BigInt i = first;
+            for (std::uint64_t step = 0; step < steps; step++) {
+                this->loop_variables.back().second = Number::From_fraction(num::Fraction{i}, this->precision);
+                const Value term = this->Evaluate(*node.children[2]);
+                all_exact = all_exact && term.Is_exact();
+                // A list as f gives a list: Sum(i=1, 3, [i, i^2]) = [6, 14]
+                const std::array<Value, 2> values{result, term};
+                result = lang::Element_wise(values, [&](const std::vector<Number>& numbers) {
+                    return product ? num::Multiply(numbers[0], numbers[1], this->precision)
+                                   : num::Add(numbers[0], numbers[1], this->precision);
+                }, this->cancel);
+                i += num::BigInt(1);
+            }
+            this->loop_variables.pop_back();
+            this->precision = outer_precision;
+            result = lang::Element_wise(result, [&](const Number& number) { return fn::Round_to_precision(number, this->precision); });
+            this->Note_loss(node, all_exact, result, this->Rounded_result_reason());
+            return result;
+        }
+
+        num::BigInt Loop_limit(const Value& limit, const Node& node, const std::string& function) const {
+            if (limit.Is_list()) {
+                throw Language_error(function + " needs whole numbers as limits, not a list", node.span);
+            }
+            const Number& value = limit.Get_number();
+            if (!value.Is_integer()) {
+                throw Language_error(function + " needs whole numbers as limits", node.span);
+            }
+            if (!value.Is_fraction()) {
+                // A whole decimal is at least 10^(N+G): far more steps than allowed anyway
+                throw Language_error(function + " can do at most " + std::to_string(MAX_LOOP_STEPS) + " steps", node.span);
+            }
+            return value.Get_fraction().numerator;
+        }
+
+        Value Evaluate_list(const Node& node) {
+            std::vector<Value> items;
+            items.reserve(node.children.size());
+            for (const auto& child : node.children) {
+                items.push_back(this->Evaluate(*child));
+            }
+            return Value::Make_list(std::move(items));
+        }
+
+        // x[0], x[-1] (from the end), x[[0, 2]] (a list of those items)
+        Value Evaluate_index(const Node& node) {
+            const Value list = this->Evaluate(*node.children[0]);
+            const Value index = this->Evaluate(*node.children[1]);
+            if (!list.Is_list()) {
+                throw Language_error("Only a list has items, this is a number", node.children[0]->span);
+            }
+            return this->Select(list.Get_items(), index, *node.children[1]);
+        }
+
+        Value Select(const std::vector<Value>& items, const Value& index, const Node& index_node) {
+            if (index.Is_list()) {
+                std::vector<Value> selected;
+                selected.reserve(index.Get_items().size());
+                for (const Value& one : index.Get_items()) {
+                    selected.push_back(this->Select(items, one, index_node));
+                }
+                return Value::Make_list(std::move(selected));
+            }
+            const Number& position = index.Get_number();
+            const Value& item = items[this->Item_position(items, position, index_node)];
+            // With a rounded index it could be another item
+            return position.Is_exact() ? item : this->With_exact(item, false);
+        }
+
+        // Where x[position] is in the items. Throws for a broken or too big index.
+        std::size_t Item_position(const std::vector<Value>& items, const Number& position, const Node& index_node) const {
+            if (!position.Is_integer()) {
+                throw Language_error("An index must be a whole number", index_node.span);
+            }
+            const auto size = static_cast<std::int64_t>(items.size());
+            // A whole decimal has more than N + G digits, so it is far outside
+            std::int64_t at = size;
+            if (position.Is_fraction() && position.Get_fraction().numerator.Fits_int64()) {
+                at = position.Get_fraction().numerator.To_int64();
+                at = at < 0 && at >= -size ? at + size : at;
+            }
+            if (at < 0 || at >= size) {
+                if (size == 0) {
+                    throw Language_error("The list is empty, it has no items", index_node.span);
+                }
+                throw Language_error("This index is outside the list: it has " + std::to_string(size) + (size == 1 ? " item" : " items")
+                                     + ", from 0 to " + std::to_string(size - 1) + " (or -" + std::to_string(size) + " to -1 from the end)",
+                                     index_node.span);
+            }
+            return static_cast<std::size_t>(at);
+        }
+
+        Value Evaluate_assign(const Node& node) {
+            if (lang::Is_ans(node.text)) {
+                throw Language_error("ans is the last result and can not be changed", node.operator_span);
+            }
+            Value value = this->Evaluate(*node.children[0]);
+            if (node.children.size() > 1) {
+                value = this->Change_item(node, value); // x[0] = 1: the whole list with the new item
+            }
+            this->assigned.insert_or_assign(node.text, value);
+            return value;
+        }
+
+        // x[1][0] = item. The value is calculated first, then the indices (like Python).
+        Value Change_item(const Node& node, const Value& item) {
+            const dLanguage::Span name_span{node.span.position, node.text.size()};
+            if (this->Find_local(node.text) != nullptr) {
+                throw Language_error("Only a variable can be changed, " + node.text + " is a loop variable or parameter", name_span);
+            }
+            // The value from this line, or the stored one
+            const Value* list = nullptr;
+            if (const auto found = this->assigned.find(node.text); found != this->assigned.end()) {
+                list = &found->second;
+            } else if (const auto stored = this->variables.values.find(node.text); stored != this->variables.values.end()) {
+                list = &stored->second;
+            }
+            if (list == nullptr) {
+                if (const auto function = this->variables.functions.find(node.text); function != this->variables.functions.end()) {
+                    throw Language_error(node.text + " is a function, write " + function->second.Get_head(), name_span);
+                }
+                throw Language_error("\"" + node.text + "\" is not defined", name_span);
+            }
+            if (!list->Is_list()) {
+                throw Language_error("Only a list has items, " + node.text + " is a number", name_span);
+            }
+            return this->Replace_item(*list, node, 1, item);
+        }
+
+        // A copy of "list" with the item at the index node.children[child] replaced (deeper for x[1][0])
+        Value Replace_item(const Value& list, const Node& node, std::size_t child, const Value& item) {
+            const Node& index_node = *node.children[child];
+            const Value index = this->Evaluate(index_node);
+            if (index.Is_list()) {
+                throw Language_error("Change one item at a time, like x[0] = 1", index_node.span);
+            }
+            const Number& position = index.Get_number();
+            std::vector<Value> items = list.Get_items();
+            const std::size_t at = this->Item_position(items, position, index_node);
+            if (child + 1 < node.children.size()) {
+                if (!items[at].Is_list()) {
+                    throw Language_error("Only a list has items, this item is a number", index_node.span);
+                }
+                items[at] = this->Replace_item(items[at], node, child + 1, item);
+            } else {
+                items[at] = item;
+            }
+            Value result = Value::Make_list(std::move(items));
+            // With a rounded index another item could be the changed one
+            return position.Is_exact() ? result : this->With_exact(result, false);
+        }
+    };
+}
+
+namespace lang {
+
+    std::string User_function::Get_head() const {
+        std::string head = this->Get_name() + "(";
+        for (std::size_t i = 0; i < this->Get_parameter_count(); i++) {
+            head += (i == 0 ? "" : ", ") + this->Get_parameter(i);
+        }
+        return head + ")";
+    }
+
+    User_function Make_user_function(std::string_view text, std::shared_ptr<const dLanguage::Node> tree) {
+        const Node& define = *tree;
+        if (Is_ans(define.text)) {
+            throw Language_error("ans is the last result, it can not be a function",
+                                 dLanguage::Span{define.span.position, define.text.size()});
+        }
+        for (std::size_t i = 0; i + 1 < define.children.size(); i++) {
+            if (Is_ans(define.children[i]->text)) {
+                throw Language_error("ans can not be a parameter", define.children[i]->span);
+            }
+        }
+        Check_no_assignment(*define.children.back());
+        return User_function{std::string(text), std::move(tree)};
+    }
+
+    Evaluation Evaluate(const dLanguage::Node& tree, const Variables& variables, const dNumber::Precision& precision,
+                        const std::mt19937_64& random, const std::atomic<bool>* cancel) {
+        return Evaluator(variables, precision, random, cancel).Run(tree);
+    }
+
+    std::string Result_to_text(const Value& value, const dNumber::Output_settings& output, const dNumber::Precision& precision) {
+        return (value.Is_exact() ? "= " : APPROXIMATELY + " ") + lang::Value_to_text(value, output, precision);
+    }
+
+    bool Is_ans(std::string_view name) {
+        return name.size() == 3 && std::ranges::equal(name, std::string_view("ans"), [](char a, char b) {
+            return (a | 0x20) == b; // ASCII lower case; only letters can be in a name
+        });
+    }
+}

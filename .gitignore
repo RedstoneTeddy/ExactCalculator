@@ -1,4 +1,6 @@
-.mypy_cache/
+.vscode/
+compile_commands.json
+output/
 build/
-frontend/__pycache__/
-session.json
+log.txt
+old_project/

@@ -1,0 +1,76 @@
+#pragma once
+
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "../data_classes/data_console.hpp"
+#include "../data_classes/data_graph.hpp"
+#include "../data_classes/data_settings.hpp"
+#include "session.hpp"
+
+namespace lang {
+
+    // What a command may read and change
+    struct Command_context {
+        Session& session;
+        dSettings::Session_settings& session_settings;
+        const dSettings::Calculation_settings& defaults;
+        // For /save and /load. Without a file, they give an error.
+        std::span<const dConsole::Line> lines = {};      // The console lines before this command
+        std::span<const std::string> inputs = {};        // The older inputs, with this command
+        std::filesystem::path* file = nullptr;           // The session file of the tab; empty when it has none
+        std::filesystem::path sessions_folder = {};      // Where "/save name" writes
+        std::string* tab_name = nullptr;                 // The name the user gave the tab: saved, and set by /load
+        std::span<const dGraph::Graph> graphs = {};      // The graphs of the tab, for /save
+    };
+
+    struct Command_result {
+        std::vector<dConsole::Line> lines;
+        bool clear_console = false; // /clear
+        bool exit = false;          // /exit
+        // /load: these replace the console lines before the command and the older inputs
+        std::optional<std::vector<dConsole::Line>> loaded_lines = {};
+        std::optional<std::vector<std::string>> loaded_inputs = {};
+        std::optional<std::vector<dGraph::Graph>> loaded_graphs = {}; // /load: these replace the graphs of the tab
+        std::optional<std::vector<dGraph::Function>> new_graph = {};  // /graph: a new graph with these functions
+    };
+
+    // "x^2; Sin(x)" -> {"x^2", "Sin(x)"}: split at ";", without spaces at both ends and without empty parts
+    std::vector<std::string> Split_functions(std::string_view text);
+
+    // A line that starts with "/": "/func Round", "/why", ... Never throws; errors are ERROR lines.
+    Command_result Run_command(std::string_view line, Command_context& context);
+
+    // The help: /help (commands), /syntax (what you can type) and /func (functions by category).
+    // The Help window shows the same, from the lists below.
+    std::string Get_help_text();
+    std::string Get_syntax_text();
+    std::string Get_functions_text();
+    // "/func Round": the forms, the details and the parameters of a built-in function, or a constant.
+    // Nothing for another name.
+    std::optional<std::string> Get_function_details(std::string_view name);
+
+    struct Command_help {
+        std::string usage;       // "/func [name]", "/vars (/get_all)"
+        std::string description;
+    };
+    std::vector<Command_help> Get_command_help();
+
+    struct Syntax_help {
+        std::string what;        // "Operators"
+        std::string example;     // "+ - * / % ^"
+        std::string note;        // "2^3^2 = 2^9, ..."
+    };
+    std::vector<Syntax_help> Get_syntax_help();
+
+    constexpr std::string_view SETTINGS_NOTE = "Change the settings in the settings window (Ctrl+,): \"Default\" for all tabs, "
+                                               "or the tab of one console for only that console.";
+    constexpr std::string_view RESULT_NOTE = "\"=\" means exact, \"\xE2\x89\x88\" means rounded (see /why). "
+                                             "\"\xE2\x80\xA6\" means more digits follow.";
+    constexpr std::string_view CONSTANTS_NOTE = "Pi works in any case. E, G, C and U only as capitals, so e, g, c and u "
+                                                "stay free for variables. A variable with the same name hides a constant.";
+}

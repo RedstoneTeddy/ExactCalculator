@@ -1,0 +1,566 @@
+#include "session_file.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <system_error>
+#include <utility>
+
+#include "json.hpp"
+
+#include "../number/number_text.hpp"
+#include "../utilities/file_handler.hpp"
+#include "language_error.hpp"
+#include "parser.hpp"
+#include "settings.hpp"
+#include "tokenizer.hpp"
+
+// "Library-private" functions
+namespace {
+    using nlohmann::json;
+    using nlohmann::ordered_json; // Keeps the order of the keys, so the file is easy to read
+    using lang::Value;
+
+    // Marks a JSON file as a session file, so loading settings.json by mistake gives a clear error
+    const std::string PROGRAM = "ExactCalculator";
+    const std::string KIND = "session";
+
+    // ---- Values: every digit and the exact flag ----
+    //   {"fraction": "1/3", "exact": true}
+    //   {"decimal": "14142135623730950488e-19", "exact": false}
+    //   {"list": [<values>]}
+
+    ordered_json Value_to_json(const Value& value) {
+        ordered_json object;
+        if (value.Is_list()) {
+            ordered_json items = ordered_json::array();
+            for (const Value& item : value.Get_items()) {
+                items.push_back(Value_to_json(item));
+            }
+            object["list"] = std::move(items);
+            return object;
+        }
+        const num::Number& number = value.Get_number();
+        if (number.Is_fraction()) {
+            object["fraction"] = num::To_text(number.Get_fraction());
+        } else {
+            const num::Decimal& decimal = number.Get_decimal();
+            object["decimal"] = decimal.mantissa.To_text() + "e" + std::to_string(decimal.exponent);
+        }
+        object["exact"] = number.Is_exact();
+        return object;
+    }
+
+    std::int64_t To_int64(std::string_view text) {
+        std::int64_t value = 0;
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (result.ec != std::errc() || result.ptr != text.data() + text.size()) {
+            throw std::runtime_error("the exponent \"" + std::string(text) + "\" is not a whole number");
+        }
+        return value;
+    }
+
+    // Throws std::runtime_error with a short reason. "depth": how deep in lists this value is.
+    Value Value_from_json(const json& object, std::size_t depth = 0) {
+        if (!object.is_object()) {
+            throw std::runtime_error("it is not a value");
+        }
+        if (const auto list = object.find("list"); list != object.end()) {
+            if (!list->is_array()) {
+                throw std::runtime_error("\"list\" must be a list of values");
+            }
+            if (depth >= lang::MAX_LIST_DEPTH) {
+                throw std::runtime_error("the lists are inside each other too deep");
+            }
+            std::vector<Value> items;
+            items.reserve(list->size());
+            for (const json& item : *list) {
+                items.push_back(Value_from_json(item, depth + 1));
+            }
+            return Value::Make_list(std::move(items));
+        }
+        const auto exact = object.find("exact");
+        if (exact == object.end() || !exact->is_boolean()) {
+            throw std::runtime_error("\"exact\" must be true or false");
+        }
+        if (const auto fraction = object.find("fraction"); fraction != object.end() && fraction->is_string()) {
+            const std::string text = fraction->get<std::string>();
+            const std::size_t slash = text.find('/');
+            const num::BigInt numerator = num::BigInt::From_text(text.substr(0, slash));
+            const num::BigInt denominator = slash == std::string::npos ? num::BigInt(1) : num::BigInt::From_text(text.substr(slash + 1));
+            if (denominator.Is_zero()) {
+                throw std::runtime_error("the denominator is 0");
+            }
+            const num::Fraction value = num::Make_fraction(numerator, denominator);
+            // With a precision that keeps every digit: the value must not be rounded on loading
+            const std::size_t digits = std::max(value.numerator.Digit_count(), value.denominator.Digit_count());
+            const auto keep_all = static_cast<std::int32_t>(std::min<std::size_t>(digits, std::numeric_limits<std::int32_t>::max()));
+            return num::Number::From_fraction(value, dNumber::Precision{keep_all, 0}, exact->get<bool>());
+        }
+        if (const auto decimal = object.find("decimal"); decimal != object.end() && decimal->is_string()) {
+            const std::string text = decimal->get<std::string>();
+            const std::size_t e = text.find('e');
+            if (e == std::string::npos) {
+                throw std::runtime_error("a decimal is written like 123e-2");
+            }
+            const num::Decimal value{num::BigInt::From_text(text.substr(0, e)), To_int64(std::string_view(text).substr(e + 1))};
+            return num::Number::From_decimal(value, exact->get<bool>());
+        }
+        throw std::runtime_error("it has no \"fraction\" or \"decimal\"");
+    }
+
+    // A name the user could have typed: letters, digits and _, not starting with a digit, not ans
+    bool Is_valid_name(std::string_view name) {
+        try {
+            const std::vector<dLanguage::Token> tokens = lang::Tokenize(name);
+            return tokens.size() == 2 && tokens[0].kind == dLanguage::Token_kind::NAME && tokens[0].text == name
+                && !lang::Is_ans(name);
+        } catch (const lang::Language_error&) {
+            return false;
+        }
+    }
+
+    // ---- Settings: only the ones the tab set itself ----
+
+    ordered_json Settings_to_json(const dSettings::Session_settings& settings) {
+        ordered_json object = ordered_json::object();
+        const auto put = [&](const char* key, const auto& value) {
+            if (value) {
+                object[key] = *value;
+            }
+        };
+        put("significant_digits", settings.significant_digits);
+        put("guard_percent", settings.guard_percent);
+        put("output_digits", settings.output_digits);
+        if (settings.notation) {
+            object["notation"] = lang::Notation_to_text(*settings.notation);
+        }
+        put("scientific_from", settings.scientific_from);
+        put("scientific_below", settings.scientific_below);
+        put("show_fraction", settings.show_fraction);
+        put("show_time", settings.show_time);
+        return object;
+    }
+
+    void Read_integer(const json& object, const char* key, lang::Setting_range range, std::optional<std::int32_t>& value,
+                      std::vector<std::string>& problems) {
+        const auto found = object.find(key);
+        if (found == object.end()) {
+            return;
+        }
+        if (!found->is_number_integer() || *found < range.minimum || *found > range.maximum) {
+            problems.push_back(std::string("The setting ") + key + " must be a whole number from " + std::to_string(range.minimum)
+                               + " to " + std::to_string(range.maximum) + ", the default is used");
+            return;
+        }
+        value = found->get<std::int32_t>();
+    }
+
+    void Read_bool(const json& object, const char* key, std::optional<bool>& value, std::vector<std::string>& problems) {
+        const auto found = object.find(key);
+        if (found == object.end()) {
+            return;
+        }
+        if (!found->is_boolean()) {
+            problems.push_back(std::string("The setting ") + key + " must be true or false, the default is used");
+            return;
+        }
+        value = found->get<bool>();
+    }
+
+    dSettings::Session_settings Settings_from_json(const json& object, std::vector<std::string>& problems) {
+        dSettings::Session_settings settings;
+        Read_integer(object, "significant_digits", lang::SIGNIFICANT_DIGITS_RANGE, settings.significant_digits, problems);
+        Read_integer(object, "guard_percent", lang::GUARD_PERCENT_RANGE, settings.guard_percent, problems);
+        Read_integer(object, "output_digits", lang::OUTPUT_DIGITS_RANGE, settings.output_digits, problems);
+        if (const auto found = object.find("notation"); found != object.end()) {
+            settings.notation = found->is_string() ? lang::Notation_from_text(found->get<std::string>()) : std::nullopt;
+            if (!settings.notation) {
+                problems.emplace_back("The setting notation must be \"Auto\", \"Plain\" or \"Scientific\", the default is used");
+            }
+        }
+        Read_integer(object, "scientific_from", lang::SCIENTIFIC_LIMIT_RANGE, settings.scientific_from, problems);
+        Read_integer(object, "scientific_below", lang::SCIENTIFIC_LIMIT_RANGE, settings.scientific_below, problems);
+        Read_bool(object, "show_fraction", settings.show_fraction, problems);
+        Read_bool(object, "show_time", settings.show_time, problems);
+        return settings;
+    }
+
+    // ---- /why: the input and the places ----
+
+    ordered_json Loss_to_json(const dLanguage::Loss& loss) {
+        ordered_json object;
+        object["position"] = loss.span.position;
+        object["length"] = loss.span.length;
+        object["reason"] = loss.reason;
+        if (!loss.function_name.empty()) {
+            object["function_name"] = loss.function_name;
+            object["function_text"] = loss.function_text;
+            object["function_position"] = loss.function_span.position;
+            object["function_length"] = loss.function_span.length;
+        }
+        return object;
+    }
+
+    std::size_t Read_size(const json& object, const char* key) {
+        const auto found = object.find(key);
+        if (found == object.end() || !found->is_number_unsigned()) {
+            throw std::runtime_error(std::string("\"") + key + "\" must be a whole number >= 0");
+        }
+        return found->get<std::size_t>();
+    }
+
+    std::string Read_text(const json& object, const char* key) {
+        const auto found = object.find(key);
+        if (found == object.end() || !found->is_string()) {
+            throw std::runtime_error(std::string("\"") + key + "\" must be a text");
+        }
+        return found->get<std::string>();
+    }
+
+    dLanguage::Loss Loss_from_json(const json& object) {
+        if (!object.is_object()) {
+            throw std::runtime_error("it is not an object");
+        }
+        dLanguage::Loss loss{{Read_size(object, "position"), Read_size(object, "length")}, Read_text(object, "reason")};
+        if (object.contains("function_name")) {
+            loss.function_name = Read_text(object, "function_name");
+            loss.function_text = Read_text(object, "function_text");
+            loss.function_span = dLanguage::Span{Read_size(object, "function_position"), Read_size(object, "function_length")};
+        }
+        return loss;
+    }
+
+    // ---- The parts of the file ----
+
+    void Read_variables(const json& file, lang::Session_state& state, std::vector<std::string>& problems) {
+        const auto variables = file.find("variables");
+        if (variables == file.end()) {
+            return;
+        }
+        if (!variables->is_object()) {
+            problems.emplace_back("\"variables\" is not an object, no variables were loaded");
+            return;
+        }
+        for (const auto& [name, value] : variables->items()) {
+            if (!Is_valid_name(name)) {
+                problems.push_back("\"" + name + "\" is not a valid variable name, it was left out");
+                continue;
+            }
+            try {
+                state.variables.values.insert_or_assign(name, Value_from_json(value));
+            } catch (const std::exception& e) {
+                problems.push_back("The variable " + name + " was left out: " + e.what());
+            }
+        }
+    }
+
+    void Read_functions(const json& file, lang::Session_state& state, std::vector<std::string>& problems) {
+        const auto functions = file.find("functions");
+        if (functions == file.end()) {
+            return;
+        }
+        if (!functions->is_array()) {
+            problems.emplace_back("\"functions\" is not a list, no functions were loaded");
+            return;
+        }
+        for (const json& entry : *functions) {
+            if (!entry.is_string()) {
+                problems.emplace_back("A function is not a text, it was left out");
+                continue;
+            }
+            const std::string text = entry.get<std::string>();
+            try {
+                std::shared_ptr<const dLanguage::Node> tree = lang::Parse(text);
+                if (tree->kind != dLanguage::Node_kind::DEFINE) {
+                    throw std::runtime_error("it is not a definition like f(x) := x^2");
+                }
+                lang::User_function function = lang::Make_user_function(text, std::move(tree));
+                const std::string name = function.Get_name();
+                if (state.variables.values.erase(name) > 0) {
+                    problems.push_back(name + " is a variable and a function in the file, the function was kept");
+                }
+                state.variables.functions.insert_or_assign(name, std::move(function));
+            } catch (const std::exception& e) {
+                problems.push_back("The function \"" + text + "\" was left out: " + e.what());
+            }
+        }
+    }
+
+    // ---- Graphs ----
+    //   {"functions": [{"text": "x^2", "color": 0, "visible": true}],
+    //    "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}}
+
+    ordered_json Graph_to_json(const dGraph::Graph& graph) {
+        ordered_json functions = ordered_json::array();
+        for (const dGraph::Function& function : graph.functions) {
+            functions.push_back({{"text", function.text}, {"color", function.color}, {"visible", function.visible}});
+        }
+        ordered_json object;
+        object["functions"] = std::move(functions);
+        object["view"] = {{"center_x", graph.view.center_x}, {"center_y", graph.view.center_y},
+                          {"scale_x", graph.view.scale_x}, {"scale_y", graph.view.scale_y}};
+        return object;
+    }
+
+    double Read_view_value(const json& view, const char* key, double minimum, double maximum, double fallback, bool& broken) {
+        const auto found = view.find(key);
+        if (found == view.end() || !found->is_number() || !(found->get<double>() >= minimum && found->get<double>() <= maximum)) {
+            broken = true;
+            return fallback;
+        }
+        return found->get<double>();
+    }
+
+    // Throws std::runtime_error when nothing of the graph can be used. A broken view gives the usual view.
+    dGraph::Graph Graph_from_json(const json& object, std::vector<std::string>& problems) {
+        if (!object.is_object()) {
+            throw std::runtime_error("it is not an object");
+        }
+        const auto functions = object.find("functions");
+        if (functions == object.end() || !functions->is_array()) {
+            throw std::runtime_error("\"functions\" must be a list");
+        }
+        dGraph::Graph graph;
+        for (const json& function : *functions) {
+            if (!function.is_object() || !function.contains("text") || !function["text"].is_string()) {
+                throw std::runtime_error("a function has no text");
+            }
+            dGraph::Function loaded{function["text"].get<std::string>()};
+            const auto color = function.find("color");
+            loaded.color = color != function.end() && color->is_number_integer()
+                         ? static_cast<int>(std::clamp<std::int64_t>(color->get<std::int64_t>(), 0, dGraph::COLOR_COUNT - 1))
+                         : static_cast<int>(graph.functions.size() % dGraph::COLOR_COUNT);
+            const auto visible = function.find("visible");
+            loaded.visible = visible == function.end() || !visible->is_boolean() || visible->get<bool>();
+            graph.functions.push_back(std::move(loaded));
+        }
+        const dGraph::View usual;
+        bool broken = false;
+        if (const auto view = object.find("view"); view != object.end() && view->is_object()) {
+            constexpr double FAR = 1e300;
+            graph.view.center_x = Read_view_value(*view, "center_x", -FAR, FAR, usual.center_x, broken);
+            graph.view.center_y = Read_view_value(*view, "center_y", -FAR, FAR, usual.center_y, broken);
+            graph.view.scale_x = Read_view_value(*view, "scale_x", 1e-12, 1e12, usual.scale_x, broken);
+            graph.view.scale_y = Read_view_value(*view, "scale_y", 1e-12, 1e12, usual.scale_y, broken);
+        } else {
+            broken = true;
+        }
+        if (broken) {
+            graph.view = usual;
+            problems.emplace_back("The visible area of a graph could not be read, it shows the usual area");
+        }
+        return graph;
+    }
+
+    void Read_graphs(const json& file, lang::Session_state& state, std::vector<std::string>& problems) {
+        const auto graphs = file.find("graphs");
+        if (graphs == file.end()) {
+            return;
+        }
+        if (!graphs->is_array()) {
+            problems.emplace_back("\"graphs\" is not a list, no graphs were loaded");
+            return;
+        }
+        for (const json& graph : *graphs) {
+            try {
+                state.graphs.push_back(Graph_from_json(graph, problems));
+            } catch (const std::exception& e) {
+                problems.push_back(std::string("A graph was left out: ") + e.what());
+            }
+        }
+    }
+
+    void Read_why(const json& file, lang::Session_state& state, std::vector<std::string>& problems) {
+        const auto why = file.find("why");
+        if (why == file.end()) {
+            return;
+        }
+        try {
+            if (!why->is_object()) {
+                throw std::runtime_error("it is not an object");
+            }
+            std::vector<dLanguage::Loss> losses;
+            if (const auto list = why->find("losses"); list != why->end()) {
+                if (!list->is_array()) {
+                    throw std::runtime_error("\"losses\" is not a list");
+                }
+                for (const json& loss : *list) {
+                    losses.push_back(Loss_from_json(loss));
+                }
+            }
+            state.last_input = Read_text(*why, "input");
+            state.last_losses = std::move(losses);
+        } catch (const std::exception& e) {
+            problems.push_back(std::string("/why for the last result was left out: ") + e.what());
+        }
+    }
+
+    void Read_inputs_and_lines(const json& file, lang::Session_state& state, std::vector<std::string>& problems) {
+        if (const auto inputs = file.find("inputs"); inputs != file.end()) {
+            if (inputs->is_array()) {
+                for (const json& input : *inputs) {
+                    if (input.is_string()) {
+                        state.inputs.push_back(input.get<std::string>());
+                    }
+                }
+            } else {
+                problems.emplace_back("\"inputs\" is not a list, the older inputs were left out");
+            }
+        }
+        const auto lines = file.find("lines");
+        if (lines == file.end()) {
+            return;
+        }
+        if (!lines->is_array()) {
+            problems.emplace_back("\"lines\" is not a list, the console lines were left out");
+            return;
+        }
+        std::size_t broken = 0;
+        for (const json& line : *lines) {
+            try {
+                const std::string kind = Read_text(line, "kind");
+                const auto found = std::ranges::find(dConsole::LINE_KIND_NAMES, kind);
+                if (found == dConsole::LINE_KIND_NAMES.end()) {
+                    throw std::runtime_error("unknown kind");
+                }
+                dConsole::Line read{static_cast<dConsole::Line_kind>(found - dConsole::LINE_KIND_NAMES.begin()), Read_text(line, "text")};
+                if (line.contains("note")) {
+                    read.note = Read_text(line, "note");
+                }
+                state.lines.push_back(std::move(read));
+            } catch (const std::exception&) {
+                broken++;
+            }
+        }
+        if (broken > 0) {
+            problems.push_back(std::to_string(broken) + " console lines could not be read and were left out");
+        }
+    }
+}
+
+namespace lang {
+
+    std::string Session_to_json(const Session_state& state) {
+        ordered_json file;
+        file["program"] = PROGRAM;
+        file["kind"] = KIND;
+        file["version"] = SESSION_FILE_VERSION;
+        if (!state.name.empty()) {
+            file["name"] = state.name;
+        }
+        file["settings"] = Settings_to_json(state.settings);
+
+        ordered_json variables = ordered_json::object();
+        for (const auto& [name, value] : state.variables.values) {
+            variables[name] = Value_to_json(value);
+        }
+        file["variables"] = std::move(variables);
+        ordered_json functions = ordered_json::array();
+        for (const auto& [name, function] : state.variables.functions) {
+            functions.push_back(function.text);
+        }
+        file["functions"] = std::move(functions);
+        if (state.variables.ans) {
+            file["ans"] = Value_to_json(*state.variables.ans);
+        }
+
+        ordered_json losses = ordered_json::array();
+        for (const dLanguage::Loss& loss : state.last_losses) {
+            losses.push_back(Loss_to_json(loss));
+        }
+        file["why"] = {{"input", state.last_input}, {"losses", std::move(losses)}};
+        file["inputs"] = state.inputs;
+        ordered_json lines = ordered_json::array();
+        for (const dConsole::Line& line : state.lines) {
+            ordered_json object;
+            object["kind"] = dConsole::LINE_KIND_NAMES.at(static_cast<std::size_t>(line.kind));
+            object["text"] = line.text;
+            if (!line.note.empty()) {
+                object["note"] = line.note;
+            }
+            lines.push_back(std::move(object));
+        }
+        file["lines"] = std::move(lines);
+        if (!state.graphs.empty()) {
+            ordered_json graphs = ordered_json::array();
+            for (const dGraph::Graph& graph : state.graphs) {
+                graphs.push_back(Graph_to_json(graph));
+            }
+            file["graphs"] = std::move(graphs);
+        }
+        // Invalid UTF-8 (it can only come from pasted text) is replaced instead of throwing
+        return file.dump(2, ' ', false, json::error_handler_t::replace) + "\n";
+    }
+
+    Session_state Session_from_json(std::string_view text, std::vector<std::string>& problems) {
+        const json file = json::parse(text, nullptr, false); // No exception: a broken file gives "discarded"
+        if (file.is_discarded()) {
+            throw std::runtime_error("The file is not valid JSON");
+        }
+        if (!file.is_object() || file.value("program", "") != PROGRAM || file.value("kind", "") != KIND) {
+            throw std::runtime_error("This is not a session file of ExactCalculator");
+        }
+        const auto version = file.find("version");
+        if (version == file.end() || !version->is_number_integer() || *version < 1) {
+            throw std::runtime_error("The session file has no valid version");
+        }
+        if (*version > SESSION_FILE_VERSION) {
+            problems.push_back("The file is from a newer version of ExactCalculator, some parts may be missing");
+        }
+
+        Session_state state;
+        if (const auto name = file.find("name"); name != file.end()) {
+            if (name->is_string()) {
+                state.name = name->get<std::string>();
+            } else {
+                problems.emplace_back("\"name\" is not a text, the tab keeps no name");
+            }
+        }
+        if (const auto settings = file.find("settings"); settings != file.end()) {
+            if (settings->is_object()) {
+                state.settings = Settings_from_json(*settings, problems);
+            } else {
+                problems.emplace_back("\"settings\" is not an object, the defaults are used");
+            }
+        }
+        Read_variables(file, state, problems);
+        Read_functions(file, state, problems);
+        if (const auto ans = file.find("ans"); ans != file.end()) {
+            try {
+                state.variables.ans = Value_from_json(*ans);
+            } catch (const std::exception& e) {
+                problems.push_back(std::string("ans was left out: ") + e.what());
+            }
+        }
+        Read_why(file, state, problems);
+        Read_inputs_and_lines(file, state, problems);
+        Read_graphs(file, state, problems);
+        return state;
+    }
+
+    std::filesystem::path Get_session_path(const std::filesystem::path& folder, std::string_view name) {
+        std::filesystem::path path = util::Text_to_path(std::string(name));
+        if (!path.has_root_path()) {
+            path = folder / path;
+        }
+        if (!path.has_extension()) {
+            path += ".json";
+        }
+        return path;
+    }
+
+    std::vector<std::string> List_session_files(const std::filesystem::path& folder) {
+        std::vector<std::string> names;
+        std::error_code error;
+        for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
+            if (entry.is_regular_file(error) && entry.path().extension() == ".json") {
+                names.push_back(util::Path_to_text(entry.path().stem()));
+            }
+        }
+        std::ranges::sort(names);
+        return names;
+    }
+}
