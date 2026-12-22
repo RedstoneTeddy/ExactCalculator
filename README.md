@@ -13,21 +13,27 @@ calculated with as many digits as you choose (for example 100 or 1000), and the 
 ## Using it
 
 Type a calculation and press Enter. Up and Down go through older inputs; a double-click on an old input puts it into
-the input line again. `/help` lists the commands, for example `/digits 500` for 500 significant digits in this tab.
-`Ctrl+T` opens a new console tab, `Ctrl+,` the settings, `F1` the help and `F2` the list of functions. A long calculation can be stopped with
+the input line again. `/help` lists the commands. Click older lines to select them (Shift+click or drag for more),
+`Ctrl+C` copies them. `Ctrl+T` opens a new console tab, `Ctrl+,` the settings (for all tabs, or only for one tab), `F1` the help and `F2` the list of functions. A long calculation can be stopped with
 Cancel or Escape. The settings are saved in `settings.json` next to the program.
 
 Functions that work already: `Sqrt`, `Root`, `Exp`, `Ln`, `Log`, `^` with every exponent, `Sin`, `Cos`, `Tan`,
 `Asin`, `Acos`, `Atan` (in radians), `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`,
-`Perm`, `Nthprime`, `RandomInt`, `Random`, `If`, `Sum` and `Prod`. Constants: `Pi`, `E`, `G` (measured, so never
+`Perm`, `Nthprime`, `RandomInt`, `Random`, `If`, `Sum` and `Prod`, and for lists `Len`, `Avg`, `Median`, `Sort` and
+`Range`. Constants: `Pi`, `E`, `G` (measured, so never
 exact), `C` (exact) and `U`. `Pi` works in any case; `E`, `G`, `C` and `U` only as capitals, so `e`, `g`, `c` and `u`
-stay free for variables. `/func` lists everything by category with a short description. Roots stay exact where they
+stay free for variables. `/func` lists everything by category with a short description, `/func Round` shows the details
+of one. While you type a call, a small popup above the input line shows its arguments. Roots stay exact where they
 can: `Sqrt(9/4) = 3/2`, `8^(2/3) = 4`.
-`/time on` shows behind every result how long the calculation took.
+The settings can also show behind every result how long the calculation took.
+
+Lists: `x = [5, 1, 2, 8]`, then `x[0] = 5` and `x[-1] = 8`; `x[0] = 7` changes one item. Math goes item by item: `x * 2`, `Sqrt([4, 9]) = [2, 3]`,
+`Range(1, 5)^2 = [1, 4, 9, 16, 25]`. `Sum(x)`, `Max(x)`, `Sort(x)` and the others work on the numbers of a list.
 
 Own functions: `f(x, y) := x*y + 2`, then `f(3, 5)`. They can call themselves:
 `fac(n) := If(n < 2, 1, n * fac(n - 1))`. `/save name` saves the tab (variables, functions, settings and lines) into
 the folder `sessions` next to the program, `/load name` loads it again (also in the File menu, Ctrl+S and Ctrl+O).
+A right-click on the tab of a console gives it a name, which is saved with the session.
 
 ## Planned features
 

@@ -24,7 +24,7 @@ namespace {
 
     // "= 7" or "≈ 1.267650600…e+30", with the default output settings
     std::string Result(Session& session, std::string_view input, const Precision& precision = DEFAULT) {
-        return lang::Result_to_text(session.Calculate(input, precision).value, dNumber::Output_settings{}, precision);
+        return lang::Result_to_text(session.Calculate(input, precision).value.Get_number(), dNumber::Output_settings{}, precision);
     }
 
     std::string Result(std::string_view input, const Precision& precision = DEFAULT) {
@@ -177,7 +177,7 @@ namespace {
                    "1 + 1e9999999999999999\n    ^^^^^^^^^^^^^^^^^^ The number is too big");
         Check_text("Too big power", Marked_error("10^(10^16)"), "10^(10^16)\n^^^^^^^^^^ The number is too big");
         Check_text("No function", Marked_error("1 + f(2)"), "1 + f(2)\n    ^ There is no function \"f\"");
-        Check_text("Lists", Marked_error("1 + [1, 2]"), "1 + [1, 2]\n    ^^^^^^ Lists are not supported yet");
+        Check_text("Index of a number", Marked_error("1 + 5[0]"), "1 + 5[0]\n    ^ Only a list has items, this is a number");
         Check_text("Define with an assignment", Marked_error("f(x) := y = x"), "f(x) := y = x\n          ^ A function can not change variables, it only calculates a value");
         Session session;
         Result(session, "x = 2");
@@ -321,7 +321,7 @@ namespace {
                 Check_error(expression.text, expected_error, [&] { session.Calculate(expression.text, DEFAULT); });
                 continue;
             }
-            const Number actual = session.Calculate(expression.text, DEFAULT).value;
+            const Number actual = session.Calculate(expression.text, DEFAULT).value.Get_number();
             if (num::Compare(actual, expected) != 0 || actual.Is_exact() != expected.Is_exact()) {
                 throw std::runtime_error(expression.text + " gives " + lang::Result_to_text(actual, {}, DEFAULT)
                                          + ", expected " + lang::Result_to_text(expected, {}, DEFAULT));

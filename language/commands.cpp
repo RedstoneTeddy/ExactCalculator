@@ -10,6 +10,7 @@
 
 #include "../functions/builtins.hpp"
 #include "../functions/constants.hpp"
+#include "../functions/function_help.hpp"
 #include "../utilities/file_handler.hpp"
 #include "session_file.hpp"
 #include "settings.hpp"
@@ -32,7 +33,7 @@ namespace {
         });
     }
 
-    // Splits at spaces: "/digits  50" -> {"/digits", "50"}
+    // Splits at spaces: "/delete  x f" -> {"/delete", "x", "f"}
     Arguments Split_words(std::string_view text) {
         Arguments words;
         std::size_t position = 0;
@@ -71,122 +72,48 @@ namespace {
         return from_session ? " (this tab)" : " (default)";
     }
 
-    // ---- Settings with a whole number: /digits, /guard, /shown, /sci_from, /sci_below ----
+    // ---- /settings: shows them; they are changed in the settings window ----
 
     struct Integer_setting {
         std::string_view label; // "N (significant digits)"
-        lang::Setting_range range;
         std::optional<std::int32_t> Session_settings::* session_value;
         std::int32_t (*default_value)(const Calculation_settings&);
     };
 
-    const Integer_setting DIGITS_SETTING{"N (significant digits)", lang::SIGNIFICANT_DIGITS_RANGE,
-        &Session_settings::significant_digits, [](const Calculation_settings& d) { return d.significant_digits; }};
-    const Integer_setting GUARD_SETTING{"G (guard digits, in % of N)", lang::GUARD_PERCENT_RANGE,
-        &Session_settings::guard_percent, [](const Calculation_settings& d) { return d.guard_percent; }};
-    const Integer_setting SHOWN_SETTING{"D (shown digits)", lang::OUTPUT_DIGITS_RANGE,
-        &Session_settings::output_digits, [](const Calculation_settings& d) { return d.output.output_digits; }};
-    const Integer_setting SCIENTIFIC_FROM_SETTING{"a (Auto: scientific from 10^a)", lang::SCIENTIFIC_LIMIT_RANGE,
-        &Session_settings::scientific_from, [](const Calculation_settings& d) { return d.output.scientific_from; }};
-    const Integer_setting SCIENTIFIC_BELOW_SETTING{"b (Auto: scientific below 10^-b)", lang::SCIENTIFIC_LIMIT_RANGE,
-        &Session_settings::scientific_below, [](const Calculation_settings& d) { return d.output.scientific_below; }};
+    const std::array<Integer_setting, 5> INTEGER_SETTINGS = {{
+        {"N (significant digits)", &Session_settings::significant_digits,
+         [](const Calculation_settings& d) { return d.significant_digits; }},
+        {"G (guard digits, in % of N)", &Session_settings::guard_percent, [](const Calculation_settings& d) { return d.guard_percent; }},
+        {"D (shown digits)", &Session_settings::output_digits, [](const Calculation_settings& d) { return d.output.output_digits; }},
+        {"a (Auto: scientific from 10^a)", &Session_settings::scientific_from,
+         [](const Calculation_settings& d) { return d.output.scientific_from; }},
+        {"b (Auto: scientific below 10^-b)", &Session_settings::scientific_below,
+         [](const Calculation_settings& d) { return d.output.scientific_below; }},
+    }};
 
-    std::string Describe_integer(const Integer_setting& setting, const Command_context& context) {
-        const std::optional<std::int32_t>& own = context.session_settings.*setting.session_value;
-        const std::int32_t value = own.value_or(setting.default_value(context.defaults));
-        return std::format("{} = {}{}", setting.label, value, Origin(own.has_value()));
+    std::string On_off(const std::optional<bool>& own, bool default_value) {
+        return std::string(own.value_or(default_value) ? "on" : "off") + Origin(own.has_value());
     }
 
-    void Run_integer_setting(const Integer_setting& setting, const Arguments& arguments, Command_context& context,
-                             Command_result& result) {
-        std::optional<std::int32_t>& own = context.session_settings.*setting.session_value;
-        if (arguments.size() > 1) {
-            Add_error(result, "Give one value, or \"default\"");
+    void Run_settings(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (!arguments.empty()) {
+            Add_error(result, "Settings are changed in the settings window (Ctrl+,), /settings only shows them");
             return;
         }
-        if (arguments.size() == 1) {
-            const std::string_view text = arguments[0];
-            if (Equal_ignoring_case(text, "default")) {
-                own.reset();
-            } else {
-                std::int64_t value = 0;
-                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-                if (parsed.ec != std::errc() || parsed.ptr != text.data() + text.size()
-                    || value < setting.range.minimum || value > setting.range.maximum) {
-                    Add_error(result, std::format("{} must be a whole number from {} to {}, or \"default\"",
-                                                  setting.label, setting.range.minimum, setting.range.maximum));
-                    return;
-                }
-                own = static_cast<std::int32_t>(value);
-            }
+        const Session_settings& own = context.session_settings;
+        const Calculation_settings& defaults = context.defaults;
+        for (const Integer_setting& setting : INTEGER_SETTINGS) {
+            const std::optional<std::int32_t>& value = own.*setting.session_value;
+            Add_info(result, std::format("{} = {}{}", setting.label, value.value_or(setting.default_value(defaults)),
+                                         Origin(value.has_value())));
         }
-        Add_info(result, Describe_integer(setting, context));
-    }
-
-    // ---- The other commands ----
-
-    void Run_notation(const Arguments& arguments, Command_context& context, Command_result& result) {
-        std::optional<dNumber::Notation>& own = context.session_settings.notation;
-        if (arguments.size() > 1) {
-            Add_error(result, "Give one value: auto, plain, scientific or default");
-            return;
-        }
-        if (arguments.size() == 1) {
-            if (Equal_ignoring_case(arguments[0], "default")) {
-                own.reset();
-            } else if (const std::optional<dNumber::Notation> notation = lang::Notation_from_text(arguments[0])) {
-                own = *notation;
-            } else {
-                Add_error(result, "The notation must be auto, plain, scientific or default");
-                return;
-            }
-        }
-        const dNumber::Notation value = own.value_or(context.defaults.output.notation);
-        Add_info(result, "Notation = " + std::string(lang::Notation_to_text(value)) + Origin(own.has_value()));
-    }
-
-    // /fraction and /time: on, off or default; without a value it shows the setting
-    void Run_on_off_setting(std::string_view label, std::optional<bool>& own, bool default_value, const Arguments& arguments,
-                            Command_result& result) {
-        if (arguments.size() > 1) {
-            Add_error(result, "Give one value: on, off or default");
-            return;
-        }
-        if (arguments.size() == 1) {
-            if (Equal_ignoring_case(arguments[0], "default")) {
-                own.reset();
-            } else if (Equal_ignoring_case(arguments[0], "on")) {
-                own = true;
-            } else if (Equal_ignoring_case(arguments[0], "off")) {
-                own = false;
-            } else {
-                Add_error(result, "Write on, off or default");
-                return;
-            }
-        }
-        const bool value = own.value_or(default_value);
-        Add_info(result, std::string(label) + " = " + (value ? "on" : "off") + Origin(own.has_value()));
-    }
-
-    void Run_fraction(const Arguments& arguments, Command_context& context, Command_result& result) {
-        Run_on_off_setting("Fraction behind the number", context.session_settings.show_fraction,
-                           context.defaults.output.show_fraction, arguments, result);
-    }
-
-    void Run_time(const Arguments& arguments, Command_context& context, Command_result& result) {
-        Run_on_off_setting("Time behind the result", context.session_settings.show_time, context.defaults.show_time, arguments, result);
-    }
-
-    void Run_settings(const Arguments&, Command_context& context, Command_result& result) {
-        const dSettings::Effective_settings effective = lang::Get_effective_settings(context.defaults, context.session_settings);
-        for (const Integer_setting* setting : {&DIGITS_SETTING, &GUARD_SETTING, &SHOWN_SETTING, &SCIENTIFIC_FROM_SETTING,
-                                               &SCIENTIFIC_BELOW_SETTING}) {
-            Add_info(result, Describe_integer(*setting, context));
-        }
-        Run_notation({}, context, result);
-        Run_fraction({}, context, result);
-        Run_time({}, context, result);
+        Add_info(result, "Notation = " + std::string(lang::Notation_to_text(own.notation.value_or(defaults.output.notation)))
+                         + Origin(own.notation.has_value()));
+        Add_info(result, "Fraction behind the number = " + On_off(own.show_fraction, defaults.output.show_fraction));
+        Add_info(result, "Time behind the result = " + On_off(own.show_time, defaults.show_time));
+        const dSettings::Effective_settings effective = lang::Get_effective_settings(defaults, own);
         Add_info(result, std::format("Calculations use N + G = {} digits", effective.precision.Working_digits()));
+        Add_info(result, std::string(lang::SETTINGS_NOTE));
     }
 
     void Run_why(const Arguments&, Command_context& context, Command_result& result) {
@@ -265,6 +192,7 @@ namespace {
             context.session.Get_variables(), context.session.Get_last_input(), context.session.Get_last_losses(),
             context.session_settings, std::vector<Line>(context.lines.begin(), context.lines.end()),
             std::vector<std::string>(context.inputs.begin(), context.inputs.end()),
+            context.tab_name == nullptr ? std::string() : *context.tab_name,
         };
         std::error_code ignored;
         const bool replaced = path != *context.file && std::filesystem::exists(path, ignored);
@@ -319,6 +247,9 @@ namespace {
         context.session.Restore(std::move(state.variables), std::move(state.last_input), std::move(state.last_losses));
         context.session_settings = state.settings;
         *context.file = path;
+        if (context.tab_name != nullptr) {
+            *context.tab_name = std::move(state.name); // A file without a name takes the old name away
+        }
         result.loaded_lines = std::move(state.lines);
         result.loaded_inputs = std::move(state.inputs);
         Add_info(result, "Loaded " + util::Path_to_text(path) + ": " + Count_text(variable_count, "variable", "variables")
@@ -344,8 +275,21 @@ namespace {
         Add_info(result, lang::Get_syntax_text());
     }
 
-    void Run_functions(const Arguments&, Command_context&, Command_result& result) {
-        Add_info(result, lang::Get_functions_text());
+    void Run_functions(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (arguments.empty()) {
+            Add_info(result, lang::Get_functions_text());
+            return;
+        }
+        for (const std::string_view name : arguments) {
+            const lang::Variables& variables = context.session.Get_variables();
+            if (const auto function = variables.functions.find(name); function != variables.functions.end()) {
+                Add_info(result, "Your function: " + function->second.text);
+            } else if (const std::optional<std::string> details = lang::Get_function_details(name)) {
+                Add_info(result, *details);
+            } else {
+                Add_error(result, "There is no function or constant \"" + std::string(name) + "\", see /func for all");
+            }
+        }
     }
 
     struct Command {
@@ -356,30 +300,16 @@ namespace {
         void (*run)(const Arguments&, Command_context&, Command_result&);
     };
 
-    const std::array<Command, 21> COMMANDS = {{
+    const std::array<Command, 13> COMMANDS = {{
         {"help", "", "", "Show this help", Run_help},
         {"syntax", "", "", "What you can type: numbers, operators, variables", Run_syntax},
-        {"func", "", "", "All functions, by category", Run_functions},
+        {"func", "", "[name]", "All functions by category, or the details of one: /func Round", Run_functions},
         {"why", "", "", "Show why the last result is not exact", Run_why},
         {"vars", "get_all", "", "Show all variables and functions", Run_vars},
         {"delete", "del", "x f ...", "Delete variables and functions", Run_delete},
         {"reset", "", "", "Delete all variables, functions and ans", Run_reset},
         {"clear", "", "", "Clear the console", Run_clear},
-        {"settings", "", "", "Show the settings of this tab", Run_settings},
-        {"digits", "", "[N]", "Significant digits N",
-         [](const Arguments& a, Command_context& c, Command_result& r) { Run_integer_setting(DIGITS_SETTING, a, c, r); }},
-        {"guard", "", "[G]", "Guard digits G, in % of N",
-         [](const Arguments& a, Command_context& c, Command_result& r) { Run_integer_setting(GUARD_SETTING, a, c, r); }},
-        {"shown", "", "[D]", "Shown digits D of a result",
-         [](const Arguments& a, Command_context& c, Command_result& r) { Run_integer_setting(SHOWN_SETTING, a, c, r); }},
-        {"notation", "", "[auto|plain|scientific]", "How results are written", Run_notation},
-        {"sci_from", "", "[a]", "Auto notation: scientific from 10^a",
-         [](const Arguments& a, Command_context& c, Command_result& r) { Run_integer_setting(SCIENTIFIC_FROM_SETTING, a, c, r); }},
-        {"sci_below", "", "[b]", "Auto notation: scientific below 10^-b",
-         [](const Arguments& a, Command_context& c, Command_result& r) { Run_integer_setting(SCIENTIFIC_BELOW_SETTING, a, c, r); }},
-        {"fraction", "", "[on|off]", "Show a short fraction behind a cut number",
-         [](const Arguments& a, Command_context& c, Command_result& r) { Run_fraction(a, c, r); }},
-        {"time", "", "[on|off]", "Show how long each calculation took", Run_time},
+        {"settings", "", "", "Show the settings of this tab (change them with Ctrl+,)", Run_settings},
         {"save", "", "[name]", "Save this tab: variables, functions, settings, lines", Run_save},
         {"load", "", "[name]", "Load a saved session into this tab; without a name: list them", Run_load},
         {"exit", "quit", "", "Close the program", Run_exit},
@@ -413,6 +343,28 @@ namespace lang {
         return result;
     }
 
+    std::optional<std::string> Get_function_details(std::string_view name) {
+        if (const fn::Constant* constant = fn::Find_constant(name)) {
+            return std::string(constant->name) + " = " + std::string(constant->shown) + "\n  " + std::string(constant->description);
+        }
+        const fn::Builtin* builtin = fn::Find_builtin(name);
+        const fn::Function_help* help = fn::Find_function_help(name);
+        if (builtin == nullptr || help == nullptr) {
+            return std::nullopt;
+        }
+        std::string text = std::string(builtin->usage) + "  (" + std::string(fn::FUNCTION_CATEGORY_NAMES[static_cast<std::size_t>(builtin->category)]) + ")";
+        std::string_view details = help->details;
+        while (!details.empty()) {
+            const std::size_t end = std::min(details.find('\n'), details.size());
+            text += "\n  " + std::string(details.substr(0, end));
+            details.remove_prefix(std::min(end + 1, details.size()));
+        }
+        for (const fn::Parameter_help& parameter : fn::Get_all_parameters(*help)) {
+            text += std::format("\n    {:<6}{}", parameter.name, parameter.description);
+        }
+        return text;
+    }
+
     std::vector<Command_help> Get_command_help() {
         std::vector<Command_help> help;
         for (const Command& command : COMMANDS) {
@@ -433,7 +385,6 @@ namespace lang {
         for (const Command_help& command : Get_command_help()) {
             text += std::format("\n  {:<36}{}", command.usage, command.description); // Room for the longest usage and 2 spaces
         }
-        text += "\n" + std::string(SETTINGS_NOTE);
         return text;
     }
 
@@ -447,6 +398,8 @@ namespace lang {
             {"Brackets", "( )", "Multiply with *: 2*x, not 2x"},
             {"Variables", "x = 5", "Then x * 2. Names are case-sensitive: x and X are two variables."},
             {"Last result", "ans", "The result of the last line"},
+            {"Lists", "[5, 1, 2]   x[0]   x[-1]", "Index from 0, -1 is the last. Math goes item by item: [1, 2] * 3 = [3, 6]"},
+            {"Change item", "x[0] = 7", "Only for a variable that holds a list. The result is the whole list."},
             {"Own functions", "f(x, y) := x*y + 2", "Then f(3, 5). Can call itself: fac(n) := If(n < 2, 1, n * fac(n - 1))"},
             {"Functions", "Sqrt(2)   Max(1, 2, 3)", "Names work in any case: fac(5) = Fac(5). See /func."},
             {"Constants", "Pi   E   G   C   U", "Sin(Pi/6) = 0.5 (angles in radians). E, G, C, U only as capitals."},

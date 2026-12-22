@@ -222,17 +222,27 @@ namespace {
                 return left;
             }
             const Token assign = this->Advance();
-            if (left->kind == Node_kind::INDEX) {
-                throw Language_error("Changing one item of a list is not supported yet", left->span);
+            // x[1][0] = 5: the indices, outermost first, and the variable under them
+            std::vector<Node_pointer> indices;
+            const Span left_span = left->span;
+            Node_pointer target = std::move(left);
+            while (target->kind == Node_kind::INDEX) {
+                indices.insert(indices.begin(), std::move(target->children[1]));
+                Node_pointer inner = std::move(target->children[0]);
+                target = std::move(inner);
             }
-            if (left->kind != Node_kind::NAME) {
-                throw Language_error("Only a name can get a value (use == to compare)", left->span);
+            if (target->kind != Node_kind::NAME) {
+                throw Language_error(indices.empty() ? "Only a name can get a value (use == to compare)"
+                                                     : "Only an item of a variable can be changed, like x[0] = 1", left_span);
             }
             Node_pointer value = this->Parse_expression();
-            const Span span = dLanguage::Join(left->span, value->span);
+            const Span span = dLanguage::Join(left_span, value->span);
             std::vector<Node_pointer> children;
             children.push_back(std::move(value));
-            return Make_node(Node_kind::ASSIGN, Operation::NONE, left->text, std::move(children), span, assign.span);
+            for (Node_pointer& index : indices) {
+                children.push_back(std::move(index));
+            }
+            return Make_node(Node_kind::ASSIGN, Operation::NONE, target->text, std::move(children), span, assign.span);
         }
 
         // The binary levels from weakest to strongest: | & (== !=) (< > <= >=) (+ -) (* / %).

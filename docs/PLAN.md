@@ -321,13 +321,35 @@ A value is either a number or a list. Lists work like numpy arrays:
 | If with a list | Element by element, like numpy's `where`: `If([1, 0, 1], 5, 7) = [5, 7, 5]` |
 | Lists in lists | Allowed: `[[1, 2], [3, 4]]`. Element-wise math goes into the inner lists. No matrix math for now, but the `Value` type leaves room for it later. |
 
-```cpp
-namespace lang {
-    struct List;
-    using Value = std::variant<num::Number, List>;
-    struct List { std::vector<Value> items; };
-}
-```
+**How lists work (milestone 7):**
+
+- **`lang::Value`** (`language/value.hpp`) is a number or a list. A list is shared and never changed
+  (`shared_ptr<const List>`), so copying a value costs nothing (the worker thread gets copies of the variables).
+  The list knows if all its numbers are exact, and how deep it is. At most 1000000 items and 100 levels.
+- **Item by item:** `lang::Element_wise` calls a number function for every item. A number is used for every item,
+  lists of one level must have the same length ("The lists do not have the same length: 2 items and 3 items", which
+  marks the list that does not fit). Every operator works this way, and every function of numbers:
+  `Sqrt([4, 9]) = [2, 3]`, `Round([1.25, 5.678], [1, 2]) = [1.3, 5.68]`, `Range(1, 5)^2 = [1, 4, 9, 16, 25]`.
+  `&` and `|` still skip the right side when a *number* on the left decides it: `0 & [1, 1/0] = 0`.
+- **Index:** `x[0]`, `x[-1]`, `x[1][0]` in lists in lists, and a list of indices: `x[[0, 2]]` gives those items. An
+  index must be whole. A rounded index gives a rounded item, because it could be another item.
+- **Changing one item:** `x[0] = 1`, `x[-1] = 9`, `x[1][0] = 5` in lists in lists, also `x[1] = [3, 4]`. The parser
+  keeps the indices in the ASSIGN node: `Assign(x, value, 1, 0)`. The value is calculated first, then the indices.
+  The result of the line (and `ans`) is the whole changed list. Only a variable can be changed (not a loop variable,
+  a parameter, `ans`, or `[1, 2][0]`), one item at a time (`x[[0, 1]] = 1` is an error). Other variables that got
+  the old list keep it (`y = x`, then `x[0] = 9` leaves `y` as it was). Like every assignment, it is stored only
+  when the whole line worked, and a function can not do it.
+- **List functions** (category "Lists"): `Len(list)`, `Avg`, `Median`, `Sort` and, for the numbers of a list,
+  `Sum(list)` and `Prod(list)`. `Min`, `Max`, `Gcd`, `Lcm`, `Avg`, `Median` and `Sort` take numbers *or* one list:
+  `Max(4, 7)` = `Max([4, 7])`. A list next to other arguments, or lists in the list, are errors with a hint. Errors
+  of an item mark the whole list. `Range(a, b)` and `Range(a, b, step)` make lists, also with fractions:
+  `Range(0, 1, 1/4) = [0, 1/4, 1/2, 3/4, 1]`. The numbers-only parts are in `functions/list_functions`.
+- **If** with a list as condition chooses item by item (then both branches are calculated). With a number as
+  condition it stays lazy, so recursion works as before.
+- **Loops:** `f` of `Sum(i=a, b, f)` may be a list: `Sum(i=1, 3, [i, i^2]) = [6, 14]`. The limits must be numbers.
+- **Output:** `= [1, 0.5, [2]]`, with `≈` when any number in it was rounded (`/why` marks where). A result text
+  shows at most 1000 numbers, then `… (2000 items)`.
+- **Files:** a list is saved as `{"list": [values]}`.
 
 ### 5.4 Built-in functions
 
@@ -342,11 +364,11 @@ The full list from the old project, now with `( )`:
 | Logarithms | `Exp`, `Ln`, `Log(b, n)` |
 | Trigonometry | `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan` |
 | Rounding | `Round`, `Floor`, `Ceil` |
-| Min and max | `Min`, `Max` (two numbers or a list) |
+| Min and max | `Min`, `Max` (numbers or one list) |
 | Loops | `Sum(i=a, b, f)`, `Prod(i=a, b, f)` |
 | Random | `RandomInt(n)` (0 to n), `RandomInt(a, b)` (a to b), `Random()` (0 to 1 with N digits) |
 | Constants | `Pi`, `E`, `G`, `C`, `U` |
-| Lists | `Len`, `Sum`, `Avg`, `Median`, `Sort` |
+| Lists | `Len`, `Sum(list)`, `Prod(list)`, `Avg`, `Median`, `Sort`, `Range` |
 
 **How the functions work (milestone 4):**
 
@@ -360,7 +382,7 @@ The full list from the old project, now with `( )`:
   - `Round`, `Floor`, `Ceil` of a rounded value are rounded too: `Floor(2^70 / 3^40)` gives `≈ 97`, because the
     value might be just below or above a whole number. `Round(x, d)` rounds to d digits after the point.
   - `Min` and `Max` give the chosen argument, but only exact when *all* arguments are exact (with a rounded
-    argument we can not be sure which is bigger). They need at least 2 arguments for now; lists come in milestone 7.
+    argument we can not be sure which is bigger). They need at least 2 numbers, or one list (milestone 7).
   - `If(cond, a, b)` only calculates the branch it takes. The result is exact only if the condition is exact.
 - **Loops:** `Sum(i=a, b, f)` and `Prod(i=a, b, f)` with whole limits; `i` is only visible inside `f` and hides a
   variable `i`. `ans` can not be the loop variable. `a > b` gives 0 (Sum) or 1 (Prod). The same goes for the loops
@@ -556,7 +578,7 @@ Precision and output settings exist on two levels:
 | Level | Where it is set | Saved in |
 |---|---|---|
 | Default | Settings window, tab "Default" | `settings.json` |
-| Session | Settings window, tab "This session", or commands like `/digits 100` | the session file (`/save`) |
+| Session | Settings window, the tab of that console | the session file (`/save`) |
 
 Every session setting is empty at first, so the default is used. When the user sets it, the session setting wins for
 that tab. All settings work this way: N, G, D, notation, `a` and `b`, the fraction behind a number and the time
@@ -580,8 +602,9 @@ namespace lang {
 ```
 
 - Changing a default changes every tab that did not set that value itself.
-- `/digits default` (or a "Reset" button next to the value) empties the session setting again, so the default is
-  used again.
+- A "Reset" button next to the value empties the session setting again, so the default is used again.
+- Settings are only changed in the settings window (Ctrl+,). The commands `/digits`, `/time`, ... of milestone 3 were
+  removed again: one place to change them is simpler. `/settings` still shows them all.
 - The console shows which values come from the session, for example a small line `N = 100 (this tab)` at the top,
   or the value in another color in the settings window.
 - A saved session stores only its own settings, not the defaults. Loaded on another computer, it keeps its own
@@ -608,16 +631,14 @@ Commands (milestone 3):
 
 | Command | What it does |
 |---|---|
-| `/help`, `/syntax`, `/func` | The commands; what you can type (numbers, operators, variables); all functions by category |
+| `/help`, `/syntax` | The commands; what you can type (numbers, operators, variables) |
+| `/func [name]` | All functions by category; with a name the details of one: its forms, a few sentences with examples, and every parameter (`functions/function_help`) |
 | `/why` | Where the last result lost its exactness |
 | `/vars` (`/get_all`) | All variables, the user functions and `ans` |
 | `/delete x f` (`/del`) | Deletes variables and functions |
 | `/reset` | Deletes all variables, functions and `ans` |
 | `/clear` | Clears the console |
-| `/settings` | All settings of this tab, and where they come from |
-| `/digits`, `/guard`, `/shown`, `/sci_from`, `/sci_below` | N, G (in %), D, a and b of this tab: no value shows it, a number sets it, `default` uses the default again |
-| `/notation auto\|plain\|scientific`, `/fraction on\|off` | The same for the notation and the fraction behind a number |
-| `/time on\|off` | Shows behind every result how long the calculation took, like `= 3  (0.012 ms)`. Off by default. Only the calculation is measured, not the waiting or making the text. "Copy" leaves the time out. Without it, a calculation that takes 1 second or more still gets a line "(took 2.5 s)". |
+| `/settings` | All settings of this tab, and where they come from. They are changed in the settings window (Ctrl+,), not with commands. |
 | `/exit` (`/quit`) | Closes the program |
 | `/save [name]`, `/load [name]` | Save this tab to a session file, load one into this tab (section 9). `/save` alone uses the file of the tab, `/load` alone lists the saved sessions. |
 | `/graph` | Milestone 8; for now it says so |
@@ -631,7 +652,21 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 - **Tabs:** every console and every graph is an ImGui tab. Tabs can be split side by side or dragged out into their
   own windows.
 - **Console tab:** looks like the old console (see the screenshots of the old version): history above, input line at
-  the bottom. Up and down arrows go through older inputs. Results can be copied. Long results wrap.
+  the bottom. Up and down arrows go through older inputs. Long results wrap.
+  - **Copying:** a click selects an older line, Shift+click or dragging selects more (dragging above or below
+    scrolls). `Ctrl+C` copies them: one line as its bare text (so an input can be pasted again), several lines as on
+    the screen with `> ` and the `^` marks, without the times (`lang::Lines_to_text`). Typing, Escape, a click below
+    the lines or new lines end the selection. Text selected in the input line is copied from there instead.
+    Right-click also copies. `Ctrl+V` pastes into the input line (several lines become one).
+  - **Time behind a result** (a setting, off by default): like `= 3  (0.012 ms)`. Only the calculation is measured,
+    not the waiting or making the text. Copying leaves it out. Without it, a calculation that takes 1 second or
+    more still gets a line "(took 2.5 s)".
+  - **Arguments while typing:** like in a code editor, when the cursor is inside a call, a small box above the input
+    line shows its forms (`Round(x)`, `Round(x, d)`) with the argument being typed highlighted, a few words about
+    that argument, and the short description. For a user function it shows its definition. Brackets without a name
+    and lists are skipped, so `Max((1 + |` is in `Max`. `lang::Get_signature_help` (`language/input_help`) finds
+    it without the tokenizer, because the input is unfinished. The box is drawn in front of everything and takes no
+    clicks or focus.
 - **Syntax highlighting** in the input line and in the history. It uses the tokens of the tokenizer, so the colors
   always match how the calculator reads the input. Calm, with few colors, no rainbow:
 
@@ -652,11 +687,17 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
   saved sessions and loads one into the current tab if it is empty, otherwise into a new tab. Both send `/save name`
   or `/load name` to the console, so it shows what happened. A tab that was saved or loaded shows the name of its
   file as its title.
+- **Tab names:** a right-click on the tab of a console opens a small menu to give it a name ("Rename", "Remove the
+  name"). The title is that name; without one, the name of the session file; otherwise "Console 1". The name is
+  trimmed and at most 60 bytes (`lang::Console::Set_name`). It is saved in the session file (`"name"`), and
+  `/load` sets it again (a file without a name takes the old one away). "Save session" suggests it as the file
+  name when the tab has no file yet.
 - **Help window** with two tabs, chosen in the Help menu or with F1 and F2 (pressed again, they close it):
   - *Basics*: what you can type, the commands and the keys, as tables (the same as `/syntax` and `/help`).
   - *Functions*: one part per category (powers and roots, rounding, whole numbers, counting, random numbers,
     conditions and loops), each can be opened and closed, "Open all" and "Close all", and a search field that
-    opens every category with a match. The categories come from the builtin table (`fn::Function_category`), so
+    opens every category with a match. A click on a function opens its details and parameters, the same text as
+    `/func Name`. The search also looks in the details, and opens them when only they match. The categories come from the builtin table (`fn::Function_category`), so
     `/func` lists them the same way.
 - **Settings** are saved in `settings.json` next to the executable: default N and G, output digits D, notation and
   its limits `a` and `b`, font size, window size. A session can set its own N, G and output settings, which
@@ -680,11 +721,12 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
   - A name goes into the folder `sessions` next to the program, and `.json` is added: `/save my test` writes
     `sessions/my test.json`. A full path is used as it is.
   - Saved: the variables, the user functions (as their text, parsed and checked again when loaded), `ans`, what
-    `/why` needs, the own settings of the tab (not the defaults, see 6.1), the console lines and the older inputs.
+    `/why` needs, the own settings of the tab (not the defaults, see 6.1), the console lines, the older inputs and
+    the name of the tab, if it has one.
     Not saved: the state of the random generator.
   - Values keep every digit and their exact flag: `{"fraction": "1/3", "exact": true}`,
-    `{"decimal": "14142135623730950488e-19", "exact": false}`. Loading never rounds them, also when the computer has
-    a smaller N.
+    `{"decimal": "14142135623730950488e-19", "exact": false}`, and lists as `{"list": [values]}`. Loading never
+    rounds them, also when the computer has a smaller N.
   - `/load` replaces everything of the tab. Then come the loaded lines, the `/load` line and "Loaded …: 2 variables,
     1 function". The tab remembers its file, so `/save` alone saves there again. Saving into a file that another tab
     or session wrote says "(the old file was replaced)".
@@ -704,9 +746,10 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 | 2 | Language (done) | Tokenizer, parser, tree, evaluator, variables, `ans`, booleans, error messages with position, the places where exactness was lost (for `/why`). All tested without a window. |
 | 3 | App shell (done) | Window, console tab, several tabs with their own sessions, worker thread with Cancel, settings for N, G and the output, `settings.json`, `/commands` (including `/why`) and menu |
 | 4 | Simple functions (done) | `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`, `Nthprime`, `Random…`, `If`, `Sum`, `Prod` |
-| 5 | Hard functions (done) | `Sqrt`, `Root`, `^` with every exponent, `Exp`, `Ln`, `Log`, `/time`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, the constants `Pi`, `E`, `G`, `C`, `U` |
+| 5 | Hard functions (done) | `Sqrt`, `Root`, `^` with every exponent, `Exp`, `Ln`, `Log`, the time behind a result, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, the constants `Pi`, `E`, `G`, `C`, `U` |
 | 6 | User functions and saving (done) | `f(x, y) := ...` with recursion, `/save` and `/load` with the File menu |
-| 7 | Lists | `[...]`, indexing, element-wise math, list functions |
+| 6.5 | Fixes after using it (done) | Details and parameters for every function (`/func Name`, Help window), the arguments while typing a call, settings only in the settings window, selecting and copying older lines with `Ctrl+C`, naming a console with a right-click on its tab |
+| 7 | Lists (done) | `[...]`, indexing, element-wise math, list functions (`Len`, `Avg`, `Median`, `Sort`, `Range`, `Sum(list)`, `Prod(list)`). The functions with any number of arguments (`Min`, `Max`, `Gcd`, `Lcm`) also take a single list: `Max([4, -1, 7])`. |
 | 8 | Graphs | Graph tabs, background calculation, caching, zoom and move |
 | 9 | Polish | Syntax highlighting (section 7), build and test on Linux, README, help window |
 

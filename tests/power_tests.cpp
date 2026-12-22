@@ -201,8 +201,8 @@ namespace {
             session.Calculate("x = " + x, precision);
             session.Calculate("a = " + a, precision);
             for (const auto& [left, right] : pairs) {
-                const Decimal left_value = To_decimal(session.Calculate(left, precision).value, 230);
-                const Decimal right_value = To_decimal(session.Calculate(right, precision).value, 230);
+                const Decimal left_value = To_decimal(session.Calculate(left, precision).value.Get_number(), 230);
+                const Decimal right_value = To_decimal(session.Calculate(right, precision).value.Get_number(), 230);
                 const std::int64_t same = Same_digits(left_value, right_value);
                 if (same < 197) {
                     throw std::runtime_error(std::format("{} and {} with x = {}, a = {}: only {} same digits", left, right, x, a, same));

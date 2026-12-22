@@ -28,11 +28,13 @@ namespace calculation_tests {
 
     inline Number Value(std::string_view input, const Precision& precision = DEFAULT) {
         Session session(SEED);
-        return session.Calculate(input, precision).value;
+        return session.Calculate(input, precision).value.Get_number();
     }
 
+    // The result text: "= 3/2", "≈ 1.414…", "= [1, 2]"
     inline std::string Result(std::string_view input, const Precision& precision = DEFAULT) {
-        return lang::Result_to_text(Value(input, precision), dNumber::Output_settings{}, precision);
+        Session session(SEED);
+        return lang::Result_to_text(session.Calculate(input, precision).value, dNumber::Output_settings{}, precision);
     }
 
     // Every digit: "3/2", "~2", or "2e-150 (decimal)". "~" means not exact.

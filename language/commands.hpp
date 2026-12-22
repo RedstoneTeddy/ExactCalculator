@@ -23,6 +23,7 @@ namespace lang {
         std::span<const std::string> inputs = {};        // The older inputs, with this command
         std::filesystem::path* file = nullptr;           // The session file of the tab; empty when it has none
         std::filesystem::path sessions_folder = {};      // Where "/save name" writes
+        std::string* tab_name = nullptr;                 // The name the user gave the tab: saved, and set by /load
     };
 
     struct Command_result {
@@ -34,7 +35,7 @@ namespace lang {
         std::optional<std::vector<std::string>> loaded_inputs = {};
     };
 
-    // A line that starts with "/": "/digits 50", "/why", ... Never throws; errors are ERROR lines.
+    // A line that starts with "/": "/func Round", "/why", ... Never throws; errors are ERROR lines.
     Command_result Run_command(std::string_view line, Command_context& context);
 
     // The help: /help (commands), /syntax (what you can type) and /func (functions by category).
@@ -42,9 +43,12 @@ namespace lang {
     std::string Get_help_text();
     std::string Get_syntax_text();
     std::string Get_functions_text();
+    // "/func Round": the forms, the details and the parameters of a built-in function, or a constant.
+    // Nothing for another name.
+    std::optional<std::string> Get_function_details(std::string_view name);
 
     struct Command_help {
-        std::string usage;       // "/digits [N]", "/vars (/get_all)"
+        std::string usage;       // "/func [name]", "/vars (/get_all)"
         std::string description;
     };
     std::vector<Command_help> Get_command_help();
@@ -56,11 +60,11 @@ namespace lang {
     };
     std::vector<Syntax_help> Get_syntax_help();
 
-    constexpr std::string_view SETTINGS_NOTE = "The settings commands only change this tab. Without a value they show it, "
-                                               "with \"default\" the tab uses the value of the settings window again.";
+    constexpr std::string_view SETTINGS_NOTE = "Change the settings in the settings window (Ctrl+,): \"Default\" for all tabs, "
+                                               "or the tab of one console for only that console.";
     constexpr std::string_view RESULT_NOTE = "\"=\" means exact, \"\xE2\x89\x88\" means rounded (see /why). "
                                              "\"\xE2\x80\xA6\" means more digits follow.";
-    constexpr std::string_view LATER_NOTE = "Lists come in a later version.";
+    constexpr std::string_view LATER_NOTE = "Graphs come in a later version.";
     constexpr std::string_view CONSTANTS_NOTE = "Pi works in any case. E, G, C and U only as capitals, so e, g, c and u "
                                                 "stay free for variables. A variable with the same name hides a constant.";
 }

@@ -284,8 +284,10 @@ namespace ui {
         const Console_tab* tab = this->Get_current_tab();
         const std::filesystem::path folder = tab != nullptr ? tab->Get_console().Get_sessions_folder() : lang::Get_default_sessions_folder();
         this->saved_sessions = lang::List_session_files(folder);
-        if (dialog == File_dialog::SAVE && tab != nullptr && !tab->Get_console().Get_file().empty()) {
-            const std::string name = util::Path_to_text(tab->Get_console().Get_file().stem());
+        if (dialog == File_dialog::SAVE && tab != nullptr) {
+            // The file of the tab, or else the name the user gave it
+            const lang::Console& console = tab->Get_console();
+            const std::string name = console.Get_file().empty() ? console.Get_name() : util::Path_to_text(console.Get_file().stem());
             std::strncpy(this->dialog_name.data(), name.c_str(), this->dialog_name.size() - 1);
         }
     }

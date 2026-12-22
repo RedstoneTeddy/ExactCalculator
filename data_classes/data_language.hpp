@@ -65,7 +65,7 @@ namespace dLanguage {
         CALL,      // text = function name, children = arguments
         LIST,      // children = items
         INDEX,     // children = {list, index}
-        ASSIGN,    // text = variable name, children = {value}
+        ASSIGN,    // text = variable name, children = {value, indices...}: "x[1][0] = 5" has the indices 1 and 0
         DEFINE,    // text = function name, children = {parameter names (NAME nodes)..., body}
         COUNT
     };

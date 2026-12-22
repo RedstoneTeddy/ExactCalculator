@@ -153,7 +153,12 @@ namespace {
         Check_text("Number = ", Marked_error("2 = 3"), "2 = 3\n^ Only a name can get a value (use == to compare)");
         Check_text("Sum = ", Marked_error("x + 1 = 3"), "x + 1 = 3\n^^^^^ Only a name can get a value (use == to compare)");
         Check_text("Call = ", Marked_error("f(x) = 3"), "f(x) = 3\n^^^^ Only a name can get a value (use == to compare)");
-        Check_text("Item = ", Marked_error("x[0] = 1"), "x[0] = 1\n^^^^ Changing one item of a list is not supported yet");
+        Check_text("Item = ", Tree("x[0] = 1"), "Assign(x, 1, 0)");
+        Check_text("Item in an item = ", Tree("x[1][i + 1] = y = 2"), "Assign(x, Assign(y, 2), 1, Add(i, 1))");
+        Check_text("Item of no variable", Marked_error("[1, 2][0] = 1"),
+                   "[1, 2][0] = 1\n^^^^^^^^^ Only an item of a variable can be changed, like x[0] = 1");
+        Check_text("Item of a call", Marked_error("f(2)[0] = 1"),
+                   "f(2)[0] = 1\n^^^^^^^ Only an item of a variable can be changed, like x[0] = 1");
         Check_text("x = ", Marked_error("x ="), "x =\n   ^ The input ends too early, expected a number here");
         Check_text("Name := ", Marked_error("x := 5"), "x := 5\n^ Write a function like f(x) := x^2");
         Check_text("Sum := ", Marked_error("1 + f(x) := 3"), "1 + f(x) := 3\n^^^^^^^^ Write a function like f(x) := x^2");

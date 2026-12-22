@@ -165,12 +165,12 @@ namespace {
         // A variable hides a constant, and the constant is back when it is deleted
         Session session(SEED);
         session.Calculate("E = 5", DEFAULT);
-        Check_text("E hidden", num::To_text(session.Calculate("E * 2", DEFAULT).value.Get_fraction()), "10");
+        Check_text("E hidden", num::To_text(session.Calculate("E * 2", DEFAULT).value.Get_number().Get_fraction()), "10");
         session.Calculate("e = 3", DEFAULT);
-        Check_text("e is a variable", num::To_text(session.Calculate("e + E", DEFAULT).value.Get_fraction()), "8");
+        Check_text("e is a variable", num::To_text(session.Calculate("e + E", DEFAULT).value.Get_number().Get_fraction()), "8");
         session.Calculate("pi = 3", DEFAULT);
-        Check_text("pi hides Pi", num::To_text(session.Calculate("pi", DEFAULT).value.Get_fraction()), "3");
-        Check("Pi is still there", !session.Calculate("Pi", DEFAULT).value.Is_exact());
+        Check_text("pi hides Pi", num::To_text(session.Calculate("pi", DEFAULT).value.Get_number().Get_fraction()), "3");
+        Check("Pi is still there", !session.Calculate("Pi", DEFAULT).value.Get_number().Is_exact());
         // A constant inside a loop, also with the raised precision of loops
         Check_same("Sum(i=1, 50, Pi)", "50 * Pi", DEFAULT, 118);
         Check_same("Sum(i=1, 3, Sin(i * Pi / 7))", "Sin(Pi/7) + Sin(2*Pi/7) + Sin(3*Pi/7)", DEFAULT, 115);
@@ -247,8 +247,8 @@ namespace {
             session.Calculate("x = " + x, precision);
             session.Calculate("a = " + a, precision);
             for (const auto& [left, right] : pairs) {
-                const Decimal left_value = To_decimal(session.Calculate(left, precision).value, 230);
-                const Decimal right_value = To_decimal(session.Calculate(right, precision).value, 230);
+                const Decimal left_value = To_decimal(session.Calculate(left, precision).value.Get_number(), 230);
+                const Decimal right_value = To_decimal(session.Calculate(right, precision).value.Get_number(), 230);
                 const std::int64_t same = Same_digits(left_value, right_value);
                 if (same < 195) {
                     throw std::runtime_error(std::format("{} and {} with x = {}, a = {}: only {} same digits", left, right, x, a, same));

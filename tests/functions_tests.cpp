@@ -31,7 +31,7 @@ namespace {
 
     // "= 7" or "≈ 1.2…e+30", with the default output settings
     std::string Result(Session& session, std::string_view input, const Precision& precision = DEFAULT) {
-        return lang::Result_to_text(session.Calculate(input, precision).value, dNumber::Output_settings{}, precision);
+        return lang::Result_to_text(session.Calculate(input, precision).value.Get_number(), dNumber::Output_settings{}, precision);
     }
 
     std::string Result(std::string_view input, const Precision& precision = DEFAULT) {
@@ -41,7 +41,7 @@ namespace {
 
     // Every digit: "120", "-7/2", or "~4.0238e2567 (decimal)"
     std::string Exact(Session& session, std::string_view input, const Precision& precision = DEFAULT) {
-        const Number value = session.Calculate(input, precision).value;
+        const Number value = session.Calculate(input, precision).value.Get_number();
         if (value.Is_fraction()) {
             const num::Fraction& fraction = value.Get_fraction();
             std::string text = value.Is_exact() ? "" : "~";
@@ -90,7 +90,7 @@ namespace {
         Session session(SEED);
         dNumber::Output_settings output;
         output.output_digits = digits;
-        std::string text = num::To_text(session.Calculate(input, precision).value, output, precision);
+        std::string text = num::To_text(session.Calculate(input, precision).value.Get_number(), output, precision);
         if (const auto at = text.find(num::ELLIPSIS); at != std::string::npos) {
             text.erase(at, num::ELLIPSIS.size());
         }
@@ -143,7 +143,7 @@ namespace {
         Check_text("Many", Result("Max(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)"), "= 10");
         Check("Rounded argument", Result("Max(1, 2^100)", SMALL).starts_with(APPROX));
         Check("Rounded argument not chosen", Result("Min(1, 2^100)", SMALL) == APPROX + "1");
-        Check_text("One argument", Marked_error("Min(5)"), "Min(5)\n^^^^^^ Min needs at least 2 arguments");
+        Check_text("One argument", Marked_error("Min(5)"), "Min(5)\n^^^^^^ Min needs at least 2 arguments, or one list");
     }
 
     void Test_gcd_lcm() {
@@ -227,12 +227,12 @@ namespace {
     void Test_random() {
         Session session(SEED);
         for (int i = 0; i < 200; i++) {
-            const Number value = session.Calculate("RandomInt(10)", DEFAULT).value;
+            const Number value = session.Calculate("RandomInt(10)", DEFAULT).value.Get_number();
             Check("RandomInt(10) is whole", value.Is_integer() && value.Is_exact());
             Check("RandomInt(10) in range", num::Compare(value, Number::From_int(0)) >= 0 && num::Compare(value, Number::From_int(10)) <= 0);
-            const Number between = session.Calculate("RandomInt(-3, 3)", DEFAULT).value;
+            const Number between = session.Calculate("RandomInt(-3, 3)", DEFAULT).value.Get_number();
             Check("RandomInt(-3, 3) in range", num::Compare(between, Number::From_int(-3)) >= 0 && num::Compare(between, Number::From_int(3)) <= 0);
-            const Number fraction = session.Calculate("Random()", SMALL).value;
+            const Number fraction = session.Calculate("Random()", SMALL).value.Get_number();
             Check("Random() is exact", fraction.Is_exact() && fraction.Is_fraction());
             Check("Random() in range", fraction.Sign() >= 0 && num::Compare(fraction, Number::From_int(1)) < 0);
             // Every digit is random, but there are only N of them
@@ -256,7 +256,7 @@ namespace {
         // Both values of RandomInt(1) come about equally often
         int ones = 0;
         for (int i = 0; i < 4000; i++) {
-            ones += session.Calculate("RandomInt(1)", DEFAULT).value.Is_zero() ? 0 : 1;
+            ones += session.Calculate("RandomInt(1)", DEFAULT).value.Get_number().Is_zero() ? 0 : 1;
         }
         Check(std::format("About half are 1: {}", ones), ones > 1800 && ones < 2200);
     }
@@ -327,7 +327,7 @@ namespace {
                    "Sum(i=1, 1e500, i)\n         ^^^^^ Sum can do at most 1000000000 steps");
         Check_text("ans", Marked_error("Sum(ans=1, 2, ans)"), "Sum(ans=1, 2, ans)\n    ^^^^^ ans can not be the loop variable");
         Check_text("Error inside", Marked_error("Sum(i=-1, 1, 1/i)"), "Sum(i=-1, 1, 1/i)\n             ^^^ Division by zero");
-        Check_text("Wrong count", Marked_error("Sum(i=1, 2)"), "Sum(i=1, 2)\n^^^^^^^^^^^ Sum needs 3 arguments");
+        Check_text("Wrong count", Marked_error("Sum(i=1, 2)"), "Sum(i=1, 2)\n^^^^^^^^^^^ Sum needs a list, or 3 arguments: Sum(i=a, b, f)");
 
         // Each term is exact, but the sum gets too long: the Sum itself is marked, once
         Check_text("Sum is marked", Losses("Sum(i=1, 1000, 1/i)", SMALL),
@@ -339,7 +339,7 @@ namespace {
 
     void Test_names_and_errors() {
         Check_text("Name without call", Marked_error("Fac + 1"), "Fac + 1\n^^^ Fac is a function, write Fac(n)");
-        Check_text("Name in any case", Marked_error("2 * sum"), "2 * sum\n    ^^^ Sum is a function, write Sum(i=a, b, f)");
+        Check_text("Name in any case", Marked_error("2 * sum"), "2 * sum\n    ^^^ Sum is a function, write Sum(list), Sum(i=a, b, f)");
         Check_text("Unknown", Marked_error("sinus(2)"), "sinus(2)\n^^^^^ There is no function \"sinus\"");
         Session session(SEED);
         Check_text("A user variable hides a built-in name", Result(session, "fac = 3"), "= 3");
@@ -353,7 +353,8 @@ namespace {
             Check(std::string(builtin.name) + " usage", builtin.usage.starts_with(builtin.name));
             Check(std::string(builtin.name) + " description", !builtin.description.empty());
             Check(std::string(builtin.name) + " found", fn::Find_builtin(builtin.name) == &builtin);
-            Check(std::string(builtin.name) + " function", (builtin.kind == fn::Builtin_kind::NORMAL) == (builtin.function != nullptr));
+            const bool needs_function = builtin.kind == fn::Builtin_kind::NORMAL || builtin.kind == fn::Builtin_kind::REDUCE;
+            Check(std::string(builtin.name) + " function", needs_function == (builtin.function != nullptr));
         }
         Check("Unknown name", fn::Find_builtin("Sinus") == nullptr);
     }
@@ -470,7 +471,7 @@ namespace {
             const double expected = std::pow(1.5, static_cast<double>(std::max<std::int64_t>(0, std::min<std::int64_t>(b, 60) - a + 1)));
             const std::string input = std::format("Prod(i={}, {}, 1.5)", a, std::min<std::int64_t>(b, 60));
             Session session(SEED);
-            Check_near(input, session.Calculate(input, DEFAULT).value.To_double(), expected);
+            Check_near(input, session.Calculate(input, DEFAULT).value.Get_number().To_double(), expected);
         }
     }
 }

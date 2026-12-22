@@ -4,6 +4,7 @@
 #include <format>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include "../functions/builtins.hpp"
 #include "../functions/constants.hpp"
@@ -44,8 +45,38 @@ namespace {
 
 namespace lang {
 
+    std::string Lines_to_text(std::span<const dConsole::Line> lines, std::size_t first, std::size_t last) {
+        if (first > last) {
+            std::swap(first, last);
+        }
+        if (first >= lines.size()) {
+            return "";
+        }
+        last = std::min(last, lines.size() - 1);
+        if (first == last) {
+            return lines[first].text;
+        }
+        std::string text;
+        for (std::size_t i = first; i <= last; i++) {
+            text += (i == first ? "" : "\n") + std::string(lines[i].kind == dConsole::Line_kind::INPUT ? "> " : "  ") + lines[i].text;
+        }
+        return text;
+    }
+
     std::filesystem::path Get_default_sessions_folder() {
         return util::Get_program_folder() / "sessions";
+    }
+
+    void Console::Set_name(std::string_view new_name) {
+        std::string trimmed = Trim(std::string(new_name));
+        if (trimmed.size() > MAX_TAB_NAME_LENGTH) {
+            std::size_t end = MAX_TAB_NAME_LENGTH;
+            while (end > 0 && (static_cast<unsigned char>(trimmed[end]) & 0xC0) == 0x80) {
+                end--; // Not inside a character that has several bytes
+            }
+            trimmed = Trim(trimmed.substr(0, end));
+        }
+        this->name = std::move(trimmed);
     }
 
     bool Console::Is_empty() const {
@@ -82,7 +113,8 @@ namespace lang {
         if (line.starts_with('/')) {
             // Without the line of this command: a saved file should not end with "> /save"
             const std::span<const dConsole::Line> before(this->lines.data(), this->lines.size() - 1);
-            Command_context context{this->session, this->settings, defaults, before, this->inputs, &this->file, this->sessions_folder};
+            Command_context context{this->session, this->settings, defaults, before, this->inputs, &this->file, this->sessions_folder,
+                                    &this->name};
             Command_result result = Run_command(line, context);
             if (result.clear_console) {
                 this->lines.clear();

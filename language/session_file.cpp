@@ -30,16 +30,26 @@ namespace {
     // ---- Values: every digit and the exact flag ----
     //   {"fraction": "1/3", "exact": true}
     //   {"decimal": "14142135623730950488e-19", "exact": false}
+    //   {"list": [<values>]}
 
     ordered_json Value_to_json(const Value& value) {
         ordered_json object;
-        if (value.Is_fraction()) {
-            object["fraction"] = num::To_text(value.Get_fraction());
+        if (value.Is_list()) {
+            ordered_json items = ordered_json::array();
+            for (const Value& item : value.Get_items()) {
+                items.push_back(Value_to_json(item));
+            }
+            object["list"] = std::move(items);
+            return object;
+        }
+        const num::Number& number = value.Get_number();
+        if (number.Is_fraction()) {
+            object["fraction"] = num::To_text(number.Get_fraction());
         } else {
-            const num::Decimal& decimal = value.Get_decimal();
+            const num::Decimal& decimal = number.Get_decimal();
             object["decimal"] = decimal.mantissa.To_text() + "e" + std::to_string(decimal.exponent);
         }
-        object["exact"] = value.Is_exact();
+        object["exact"] = number.Is_exact();
         return object;
     }
 
@@ -52,10 +62,24 @@ namespace {
         return value;
     }
 
-    // Throws std::runtime_error with a short reason
-    Value Value_from_json(const json& object) {
+    // Throws std::runtime_error with a short reason. "depth": how deep in lists this value is.
+    Value Value_from_json(const json& object, std::size_t depth = 0) {
         if (!object.is_object()) {
             throw std::runtime_error("it is not a value");
+        }
+        if (const auto list = object.find("list"); list != object.end()) {
+            if (!list->is_array()) {
+                throw std::runtime_error("\"list\" must be a list of values");
+            }
+            if (depth >= lang::MAX_LIST_DEPTH) {
+                throw std::runtime_error("the lists are inside each other too deep");
+            }
+            std::vector<Value> items;
+            items.reserve(list->size());
+            for (const json& item : *list) {
+                items.push_back(Value_from_json(item, depth + 1));
+            }
+            return Value::Make_list(std::move(items));
         }
         const auto exact = object.find("exact");
         if (exact == object.end() || !exact->is_boolean()) {
@@ -73,7 +97,7 @@ namespace {
             // With a precision that keeps every digit: the value must not be rounded on loading
             const std::size_t digits = std::max(value.numerator.Digit_count(), value.denominator.Digit_count());
             const auto keep_all = static_cast<std::int32_t>(std::min<std::size_t>(digits, std::numeric_limits<std::int32_t>::max()));
-            return Value::From_fraction(value, dNumber::Precision{keep_all, 0}, exact->get<bool>());
+            return num::Number::From_fraction(value, dNumber::Precision{keep_all, 0}, exact->get<bool>());
         }
         if (const auto decimal = object.find("decimal"); decimal != object.end() && decimal->is_string()) {
             const std::string text = decimal->get<std::string>();
@@ -82,7 +106,7 @@ namespace {
                 throw std::runtime_error("a decimal is written like 123e-2");
             }
             const num::Decimal value{num::BigInt::From_text(text.substr(0, e)), To_int64(std::string_view(text).substr(e + 1))};
-            return Value::From_decimal(value, exact->get<bool>());
+            return num::Number::From_decimal(value, exact->get<bool>());
         }
         throw std::runtime_error("it has no \"fraction\" or \"decimal\"");
     }
@@ -340,6 +364,9 @@ namespace lang {
         file["program"] = PROGRAM;
         file["kind"] = KIND;
         file["version"] = SESSION_FILE_VERSION;
+        if (!state.name.empty()) {
+            file["name"] = state.name;
+        }
         file["settings"] = Settings_to_json(state.settings);
 
         ordered_json variables = ordered_json::object();
@@ -394,6 +421,13 @@ namespace lang {
         }
 
         Session_state state;
+        if (const auto name = file.find("name"); name != file.end()) {
+            if (name->is_string()) {
+                state.name = name->get<std::string>();
+            } else {
+                problems.emplace_back("\"name\" is not a text, the tab keeps no name");
+            }
+        }
         if (const auto settings = file.find("settings"); settings != file.end()) {
             if (settings->is_object()) {
                 state.settings = Settings_from_json(*settings, problems);

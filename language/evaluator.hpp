@@ -12,11 +12,9 @@
 #include "../data_classes/data_language.hpp"
 #include "../data_classes/data_number.hpp"
 #include "../number/number.hpp"
+#include "value.hpp"
 
 namespace lang {
-
-    // What a calculation gives. Lists come with milestone 7 (docs/PLAN.md, section 5.3).
-    using Value = num::Number;
 
     // f(x, y) := x*y + 2 (docs/PLAN.md, section 5.2)
     struct User_function {
@@ -55,7 +53,8 @@ namespace lang {
     Evaluation Evaluate(const dLanguage::Node& tree, const Variables& variables, const dNumber::Precision& precision,
                         const std::mt19937_64& random, const std::atomic<bool>* cancel = nullptr);
 
-    // "= 0.25" or "≈ 0.3333333333…": "=" when the value is exact, "≈" when something was rounded
+    // "= 0.25" or "≈ 0.3333333333…": "=" when the value is exact, "≈" when something was rounded.
+    // A list: "= [1, 2, 3]", with "≈" when any of its numbers was rounded.
     std::string Result_to_text(const Value& value, const dNumber::Output_settings& output, const dNumber::Precision& precision);
 
     // "ans", "Ans" and "ANS" are the same. Built-in names do not depend on the case.

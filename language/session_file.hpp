@@ -24,6 +24,7 @@ namespace lang {
         dSettings::Session_settings settings;      // Only the own settings of the tab, not the defaults
         std::vector<dConsole::Line> lines;         // What the console showed
         std::vector<std::string> inputs;           // For the up and down keys
+        std::string name;                          // The name the user gave the tab, or empty
     };
 
     // JSON. Values keep every digit and their exact flag; functions are saved as their text.

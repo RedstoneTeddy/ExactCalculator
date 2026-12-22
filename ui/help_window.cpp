@@ -1,5 +1,6 @@
 #include "help_window.hpp"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <utility>
@@ -7,6 +8,7 @@
 
 #include "../functions/builtins.hpp"
 #include "../functions/constants.hpp"
+#include "../functions/function_help.hpp"
 #include "../language/commands.hpp"
 #include "colors.hpp"
 
@@ -14,12 +16,16 @@
 namespace {
     constexpr ImGuiTableFlags TABLE_FLAGS = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
 
-    const std::array<std::pair<const char*, const char*>, 9> KEYS = {{
+    const std::array<std::pair<const char*, const char*>, 13> KEYS = {{
         {"Enter", "Calculate the line"},
         {"Up, Down", "Older inputs"},
-        {"Escape", "Clear the input line, or cancel a running calculation"},
+        {"Escape", "Clear the input line and the selected lines, or cancel a running calculation"},
+        {"Click, drag", "Select older lines (Shift+click: up to this line)"},
+        {"Ctrl+C", "Copy the selected lines, or the selected text of the input line"},
+        {"Ctrl+V", "Paste into the input line"},
         {"Double-click", "On an older input: use it again"},
-        {"Right-click", "On a line: copy it"},
+        {"Right-click", "On a line: copy it, or the selected lines"},
+        {"Right-click a tab", "Give the console a name"},
         {"Ctrl+T", "New console tab"},
         {"Ctrl+,", "Settings"},
         {"F1", "This help"},
@@ -105,6 +111,90 @@ namespace {
         return true;
     }
 
+    // The longer help of one function, under its row: the paragraphs, then the parameters
+    void Draw_function_details(const fn::Function_help& help) {
+        ImGui::PushTextWrapPos(0.0f);
+        std::string_view details = help.details;
+        while (!details.empty()) {
+            const std::size_t end = std::min(details.find('\n'), details.size());
+            const std::string_view paragraph = details.substr(0, end);
+            ImGui::TextUnformatted(paragraph.data(), paragraph.data() + paragraph.size());
+            details.remove_prefix(std::min(end + 1, details.size()));
+        }
+        ImGui::PopTextWrapPos();
+        const std::vector<fn::Parameter_help> parameters = fn::Get_all_parameters(help);
+        if (!parameters.empty() && ImGui::BeginTable("parameters", 2, ImGuiTableFlags_SizingFixedFit)) {
+            for (const fn::Parameter_help& parameter : parameters) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::PushStyleColor(ImGuiCol_Text, ui::COLOR_NOTE);
+                ImGui::TextUnformatted(parameter.name.data(), parameter.name.data() + parameter.name.size());
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(parameter.description.data(), parameter.description.data() + parameter.description.size());
+                ImGui::PopStyleColor();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+    }
+
+    // The functions of one category: a row per function that opens to show its details.
+    // "open_found": the search matched only the details, so they are opened to show why the row is there.
+    struct Function_row {
+        const fn::Builtin* builtin;
+        const fn::Function_help* help;
+        bool open_found;
+    };
+
+    void Draw_function_rows(const std::string& id, const std::vector<Function_row>& rows) {
+        if (!ImGui::BeginTable(id.c_str(), 2, TABLE_FLAGS)) {
+            return;
+        }
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+        for (const Function_row& row : rows) {
+            ImGui::PushID(row.builtin->name.data(), row.builtin->name.data() + row.builtin->name.size());
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            if (row.open_found) {
+                ImGui::SetNextItemOpen(true);
+            }
+            const std::string usage(row.builtin->usage);
+            const bool open = ImGui::TreeNodeEx("##function", ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_NoTreePushOnOpen,
+                                                "%s", usage.c_str());
+            ImGui::SetItemTooltip("Click to show the details");
+            ImGui::TableSetColumnIndex(1);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(row.builtin->description.data(), row.builtin->description.data() + row.builtin->description.size());
+            ImGui::PopTextWrapPos();
+            if (open && row.help != nullptr) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(1);
+                Draw_function_details(*row.help);
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+
+    // Like Draw_section, for the functions
+    bool Draw_function_section(const ui::Help_state& state, std::string_view title, const std::vector<Function_row>& rows) {
+        if (rows.empty()) {
+            return false;
+        }
+        if (state.filter.IsActive()) {
+            ImGui::SetNextItemOpen(true);
+        } else if (state.open_all) {
+            ImGui::SetNextItemOpen(*state.open_all);
+        }
+        const std::string name(title);
+        if (ImGui::CollapsingHeader(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+            Draw_function_rows(name, rows);
+            ImGui::Spacing();
+        }
+        return true;
+    }
+
     void Draw_functions(ui::Help_state& state) {
         state.filter.Draw("##search", ImGui::GetFontSize() * 14.0f);
         if (!state.filter.IsActive()) { // A hint in the empty field, like InputTextWithHint
@@ -120,22 +210,27 @@ namespace {
         if (ImGui::Button("Close all")) {
             state.open_all = false;
         }
-        Dimmed_text("Names work in any case: fac(5) = Fac(5). Click a category to open or close it.");
+        Dimmed_text("Names work in any case: fac(5) = Fac(5). Click a category to open or close it, and a function to see "
+                    "its details. While you type a call, a small popup shows its arguments.");
         ImGui::Spacing();
 
         bool any_shown = false;
         for (std::size_t category = 0; category < fn::FUNCTION_CATEGORY_NAMES.size(); category++) {
-            std::vector<std::vector<std::string_view>> rows;
+            std::vector<Function_row> rows;
             for (const fn::Builtin& builtin : fn::Get_builtins()) {
                 if (static_cast<std::size_t>(builtin.category) != category) {
                     continue;
                 }
-                const std::string searched = std::string(builtin.usage) + " " + std::string(builtin.description);
-                if (state.filter.PassFilter(searched.c_str())) {
-                    rows.push_back({builtin.usage, builtin.description});
+                const fn::Function_help* help = fn::Find_function_help(builtin.name);
+                const std::string short_text = std::string(builtin.usage) + " " + std::string(builtin.description);
+                const std::string details = help == nullptr ? "" : std::string(help->details);
+                const bool short_found = state.filter.PassFilter(short_text.c_str());
+                const bool details_found = !details.empty() && state.filter.PassFilter(details.c_str());
+                if (short_found || details_found) {
+                    rows.push_back({&builtin, help, state.filter.IsActive() && !short_found});
                 }
             }
-            any_shown |= Draw_section(state, fn::FUNCTION_CATEGORY_NAMES[category], rows, 2);
+            any_shown |= Draw_function_section(state, fn::FUNCTION_CATEGORY_NAMES[category], rows);
         }
         std::vector<std::vector<std::string_view>> constants;
         for (const fn::Constant& constant : fn::Get_constants()) {

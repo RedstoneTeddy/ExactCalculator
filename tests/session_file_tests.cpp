@@ -74,7 +74,7 @@ namespace {
 
     // Every digit, like Exact() of calculation_tools, but in this session
     std::string Exact_in(Session& session, std::string_view input) {
-        const Number value = session.Calculate(input, DEFAULT).value;
+        const Number value = session.Calculate(input, DEFAULT).value.Get_number();
         const std::string start = value.Is_exact() ? "" : "~";
         return start + (value.Is_fraction() ? num::To_text(value.Get_fraction()) : value.Get_decimal().mantissa.To_text() + "e"
                                                                                 + std::to_string(value.Get_decimal().exponent));
@@ -88,22 +88,22 @@ namespace {
         };
         Session_state state;
         for (std::size_t i = 0; i < inputs.size(); i++) {
-            state.variables.values.insert_or_assign("v" + std::to_string(i), session.Calculate(inputs[i], DEFAULT).value);
+            state.variables.values.insert_or_assign("v" + std::to_string(i), session.Calculate(inputs[i], DEFAULT).value.Get_number());
         }
         // A fraction with more digits than N + G now: loading must not round it
         state.variables.values.insert_or_assign("long", Number::From_fraction(
             num::Make_fraction(num::BigInt::From_text(std::string(300, '7')), num::BigInt(3)), Precision{400, 0}));
-        state.variables.ans = session.Calculate("Sqrt(3)", DEFAULT).value;
+        state.variables.ans = session.Calculate("Sqrt(3)", DEFAULT).value.Get_number();
 
         std::vector<std::string> problems;
         const Session_state loaded = Round_trip(state, problems);
         Check_equal("No problems", problems.size(), std::size_t{0});
         Check_equal("Count", loaded.variables.values.size(), state.variables.values.size());
         for (const auto& [name, value] : state.variables.values) {
-            Check("Same " + name, loaded.variables.values.contains(name) && Same_value(loaded.variables.values.at(name), value));
+            Check("Same " + name, loaded.variables.values.contains(name) && Same_value(loaded.variables.values.at(name).Get_number(), value.Get_number()));
         }
-        Check("ans", loaded.variables.ans && Same_value(*loaded.variables.ans, *state.variables.ans));
-        Check("Long stays a fraction", loaded.variables.values.at("long").Is_fraction());
+        Check("ans", loaded.variables.ans && Same_value(loaded.variables.ans->Get_number(), state.variables.ans->Get_number()));
+        Check("Long stays a fraction", loaded.variables.values.at("long").Get_number().Is_fraction());
     }
 
     void Test_whole_state() {
@@ -114,19 +114,23 @@ namespace {
         session.Calculate("r(a) := Sqrt(a) + 1", DEFAULT);
         session.Calculate("3 * r(2) + Pi", DEFAULT);
 
-        Session_state state{session.Get_variables(), session.Get_last_input(), session.Get_last_losses(), {}, {}, {}};
+        Session_state state{session.Get_variables(), session.Get_last_input(), session.Get_last_losses(), {}, {}, {}, {}};
         state.settings.significant_digits = 30;
         state.settings.notation = dNumber::Notation::SCIENTIFIC;
         state.settings.show_time = true;
         state.lines = {{Line_kind::INPUT, "x = 1/3"}, {Line_kind::RESULT, "= 0.3333333333\xE2\x80\xA6 (1/3)", "(0.012 ms)"},
                        {Line_kind::ROUNDED, "\xE2\x89\x88 1"}, {Line_kind::ERROR, "^ oops"}, {Line_kind::INFO, "Defined f(t, u)"}};
         state.inputs = {"x = 1/3", "f(t, u) := t^2 + x*u", "/save test"};
+        state.name = "Physik \xC3\xBC" "bung";
 
         std::vector<std::string> problems;
         const Session_state loaded = Round_trip(state, problems);
         Check_equal("No problems", problems.size(), std::size_t{0});
         Check_text("Same file again", lang::Session_to_json(loaded), lang::Session_to_json(state));
         Check("Settings", loaded.settings == state.settings);
+        Check_text("Name", loaded.name, state.name);
+        state.name.clear();
+        Check("No name, no entry", !lang::Session_to_json(state).contains("\"name\""));
         Check("Unset settings stay unset", !loaded.settings.guard_percent && !loaded.settings.show_fraction);
         Check_equal("Lines", loaded.lines.size(), state.lines.size());
         Check_text("Note", loaded.lines[1].note, "(0.012 ms)");
@@ -156,7 +160,7 @@ namespace {
 
         // Broken parts are left out, the rest is loaded
         const std::string text = R"({
-            "program": "ExactCalculator", "kind": "session", "version": 99,
+            "program": "ExactCalculator", "kind": "session", "version": 99, "name": 7,
             "settings": {"significant_digits": 0, "output_digits": 15, "notation": "Fancy", "show_time": "yes"},
             "variables": {
                 "good": {"fraction": "-6/4", "exact": true},
@@ -179,6 +183,7 @@ namespace {
         const Session_state state = lang::Session_from_json(text, problems);
         const std::vector<std::string> expected_problems = {
             "The file is from a newer version of ExactCalculator, some parts may be missing",
+            "\"name\" is not a text, the tab keeps no name",
             "The setting significant_digits must be a whole number from 1 to 1000000, the default is used",
             "The setting notation must be \"Auto\", \"Plain\" or \"Scientific\", the default is used",
             "The setting show_time must be true or false, the default is used",
@@ -203,12 +208,27 @@ namespace {
                        expected_problems[i]);
         }
         Check_equal("Variables kept", state.variables.values.size(), std::size_t{2});
-        Check("good", state.variables.values.at("good").Get_fraction() == num::Make_fraction(num::BigInt(-3), num::BigInt(2)));
+        Check("good", state.variables.values.at("good").Get_number().Get_fraction() == num::Make_fraction(num::BigInt(-3), num::BigInt(2)));
         Check("rounded", !state.variables.values.at("rounded").Is_exact());
         Check("Functions kept", state.variables.functions.size() == 2 && state.variables.functions.contains("both"));
         Check("Setting kept", state.settings.output_digits == 15 && !state.settings.significant_digits);
         Check("Inputs", state.inputs == std::vector<std::string>{"a", "b"});
         Check_equal("Lines kept", state.lines.size(), std::size_t{1});
+    }
+
+    void Test_tab_name() {
+        lang::Console console;
+        Check_text("No name at first", console.Get_name(), "");
+        console.Set_name("  Physics \t");
+        Check_text("Trimmed", console.Get_name(), "Physics");
+        console.Set_name(std::string(100, 'a'));
+        Check_equal("Cut", console.Get_name().size(), lang::MAX_TAB_NAME_LENGTH);
+        // "ü" has two bytes: cut before it, not inside it
+        console.Set_name(std::string(lang::MAX_TAB_NAME_LENGTH - 1, 'a') + "\xC3\xBC");
+        Check_equal("Not inside a character", console.Get_name().size(), lang::MAX_TAB_NAME_LENGTH - 1);
+        console.Set_name("   ");
+        Check_text("Only spaces take it away", console.Get_name(), "");
+        Check("Still empty", console.Is_empty());
     }
 
     void Test_paths() {
@@ -241,7 +261,7 @@ namespace {
         Check_text("No name", Run(first, "/save"), "Write a name, like /save my_session");
         Run(first, "x = 1/3");
         Run(first, "f(t) := t^2 + x");
-        Run(first, "/digits 30");
+        first.Get_settings().significant_digits = 30;
         Run(first, "y = Sqrt(2)");
         Check_text("Save", Run(first, "/save my test"), "Saved to " + util::Path_to_text(file));
         Check("File", std::filesystem::exists(file) && first.Get_file() == file);
@@ -256,15 +276,22 @@ namespace {
         Check("Old variable gone", !second.Get_session().Get_variables().values.contains("z"));
         Check_text("Function", Run(second, "f(3) == 28/3"), "= 1");
         Check("Rounded value", Run(second, "y").starts_with("\xE2\x89\x88 1.414213562"));
-        Check_text("Setting", Run(second, "/digits"), "N (significant digits) = 30 (this tab)");
+        Check("Setting", second.Get_settings().significant_digits == 30);
         Check("File of the tab", second.Get_file() == file);
         // The lines of the first console, then the /load line; without the /save lines
         const auto& lines = second.Get_lines();
         Check_text("First line", lines.at(0).text, "/load");
         Check("Lines of the first console", std::ranges::any_of(lines, [](const dConsole::Line& line) { return line.text == "y = Sqrt(2)"; }));
         Check("No old line", std::ranges::none_of(lines, [](const dConsole::Line& line) { return line.text == "z = 5"; }));
-        Check("Inputs", second.Get_inputs().at(second.Get_inputs().size() - 4) == "/load my test"
+        Check("Inputs", second.Get_inputs().at(second.Get_inputs().size() - 3) == "/load my test"
                         && second.Get_inputs().front() == "/load");
+
+        // The name of the tab is saved and loaded; a file without a name takes the old name away
+        first.Set_name("  Homework  ");
+        Run(first, "/save named");
+        Check_text("Name loaded", (Run(second, "/load named"), second.Get_name()), "Homework");
+        Run(second, "/load my test");
+        Check_text("No name in the file", second.Get_name(), "");
 
         // Another tab replaces the file: it says so
         lang::Console third;
@@ -289,5 +316,6 @@ std::vector<Test> Get_session_file_tests() {
         Make_test("Session files: broken files", Test_broken_files),
         Make_test("Session files: paths and the list", Test_paths),
         Make_test("Session files: /save and /load", Test_commands),
+        Make_test("Session files: the name of a tab", Test_tab_name),
     };
 }

@@ -161,33 +161,42 @@ namespace {
         Check_text("Trimmed", (Run(console, "  3 "), console.Get_inputs().back()), "3");
     }
 
+    void Test_copy_lines() {
+        Console console;
+        Run(console, "1 + 2");
+        Run(console, "5 + * 3");
+        console.Get_settings().show_time = true;
+        Run(console, "2^0.5");
+        const std::vector<dConsole::Line>& lines = console.Get_lines();
+        // > 1 + 2 | = 3 | > 5 + * 3 | error mark | > 2^0.5 | rounded (with a note)
+        Check_equal("Lines", lines.size(), 6u);
+        Check_text("One input: only its text", lang::Lines_to_text(lines, 0, 0), "1 + 2");
+        Check_text("One result", lang::Lines_to_text(lines, 1, 1), "= 3");
+        Check_text("Several, as on the screen", lang::Lines_to_text(lines, 0, 3), "> 1 + 2\n  = 3\n> 5 + * 3\n      ^ Expected a number here");
+        Check_text("Any order", lang::Lines_to_text(lines, 3, 2), "> 5 + * 3\n      ^ Expected a number here");
+        Check("Without the note", !lines[5].note.empty() && !lang::Lines_to_text(lines, 4, 5).contains(lines[5].note));
+        Check_text("Past the end", lang::Lines_to_text(lines, 5, 100), lines[5].text);
+        Check_text("Nothing", lang::Lines_to_text(lines, 6, 7), "");
+        Check_text("No lines", lang::Lines_to_text({}, 0, 0), "");
+    }
+
     void Test_setting_commands() {
         Console console;
         Calculation_settings defaults;
-        Check_text("Show", Run(console, "/digits", defaults), "info: N (significant digits) = 100 (default)");
-        Check_text("Set", Run(console, "/digits 20", defaults), "info: N (significant digits) = 20 (this tab)");
-        Check("Stored", console.Get_settings().significant_digits == 20);
-        Check_text("Rounded with 20", Run(console, "1/3 + 2^200", defaults).substr(0, 9), "rounded: ");
-        Check_text("Back to default", Run(console, "/DIGITS default", defaults), "info: N (significant digits) = 100 (default)");
-        Check("Reset", !console.Get_settings().significant_digits.has_value());
-        Check_text("Too big", Run(console, "/digits 1000001", defaults),
-                   "error: N (significant digits) must be a whole number from 1 to 1000000, or \"default\"");
-        Check_text("Zero", Run(console, "/digits 0", defaults).substr(0, 7), "error: ");
-        Check_text("Not a number", Run(console, "/digits 1e5", defaults).substr(0, 7), "error: ");
-        Check_text("Negative", Run(console, "/guard -1", defaults).substr(0, 7), "error: ");
-        Check_text("Huge", Run(console, "/shown 99999999999999999999999", defaults).substr(0, 7), "error: ");
-        Check_text("Two values", Run(console, "/digits 5 6", defaults), "error: Give one value, or \"default\"");
-        Check("Unchanged after errors", !console.Get_settings().significant_digits.has_value());
+        Check_text("Old setting command is gone", Run(console, "/digits 20", defaults), "error: Unknown command /digits, see /help");
+        Check_text("Settings take no values", Run(console, "/settings digits 20", defaults),
+                   "error: Settings are changed in the settings window (Ctrl+,), /settings only shows them");
 
-        Check_text("Shown digits", Run(console, "/shown 3", defaults), "info: D (shown digits) = 3 (this tab)");
-        Check_text("Used", Run(console, "1/7", defaults), "result: = 0.143" + num::ELLIPSIS + " (1/7)");
-        Check_text("Notation", Run(console, "/notation Scientific", defaults), "info: Notation = Scientific (this tab)");
-        Check_text("Used", Run(console, "1/4", defaults), "result: = 2.5e-1");
-        Check_text("Bad notation", Run(console, "/notation big", defaults), "error: The notation must be auto, plain, scientific or default");
-        Check_text("Fraction off", Run(console, "/fraction off", defaults), "info: Fraction behind the number = off (this tab)");
-        Check_text("Bad fraction", Run(console, "/fraction maybe", defaults), "error: Write on, off or default");
-        Check_text("Sci from", Run(console, "/sci_from 3", defaults), "info: a (Auto: scientific from 10^a) = 3 (this tab)");
-        Check_text("Sci below", Run(console, "/sci_below default", defaults), "info: b (Auto: scientific below 10^-b) = 9 (default)");
+        // The settings window changes the tab's own values directly
+        console.Get_settings().significant_digits = 20;
+        Check_text("Rounded with 20", Run(console, "1/3 + 2^200", defaults).substr(0, 9), "rounded: ");
+        console.Get_settings().output_digits = 3;
+        Check_text("Shown digits used", Run(console, "1/7", defaults), "result: = 0.143" + num::ELLIPSIS + " (1/7)");
+        console.Get_settings().notation = dNumber::Notation::SCIENTIFIC;
+        Check_text("Notation used", Run(console, "1/4", defaults), "result: = 2.5e-1");
+        console.Get_settings().significant_digits.reset();
+        console.Get_settings().show_fraction = false;
+        console.Get_settings().scientific_from = 3;
 
         // A changed default shows up where the tab has no own value
         defaults.output.scientific_below = 4;
@@ -201,7 +210,8 @@ namespace {
                    "info: Notation = Scientific (this tab)\n"
                    "info: Fraction behind the number = off (this tab)\n"
                    "info: Time behind the result = off (default)\n"
-                   "info: Calculations use N + G = 36 digits");
+                   "info: Calculations use N + G = 36 digits\n"
+                   "info: " + std::string(lang::SETTINGS_NOTE));
     }
 
     // /func lists every function once, under its category, the categories in their order, then the constants
@@ -259,18 +269,19 @@ namespace {
         Calculation_settings defaults;
         Run(console, "1 + 1", defaults);
         Check_text("Off by default", console.Get_lines().back().note, "");
-        Check_text("On", Run(console, "/time on", defaults), "info: Time behind the result = on (this tab)");
+        Check_text("Old command is gone", Run(console, "/time on", defaults), "error: Unknown command /time, see /help");
+        console.Get_settings().show_time = true;
         Check_text("Result text without the time", Run(console, "2^0.5", defaults), "rounded: " + APPROX + "1.414213562" + num::ELLIPSIS);
         const std::string note = console.Get_lines().back().note;
         Check("Note " + note, note.starts_with("(") && (note.ends_with(" ms)") || note.ends_with(" s)")));
         Run(console, "1/0", defaults);
         Check_text("No time behind an error", console.Get_lines().back().note, "");
-        Check_text("Default", Run(console, "/time default", defaults), "info: Time behind the result = off (default)");
+        console.Get_settings().show_time.reset();
+        Run(console, "3", defaults);
+        Check_text("Off again from the default", console.Get_lines().back().note, "");
         defaults.show_time = true;
-        Check_text("Default on", Run(console, "/time", defaults), "info: Time behind the result = on (default)");
         Run(console, "3", defaults);
         Check("Note from the default", !console.Get_lines().back().note.empty());
-        Check_text("Bad value", Run(console, "/time 5", defaults), "error: Write on, off or default");
     }
 
     void Test_other_commands() {
@@ -293,7 +304,8 @@ namespace {
         Check_text("Unknown", Run(console, "/foo"), "error: Unknown command /foo, see /help");
         Check_text("Only /", Run(console, "/"), "error: Write a command after the /, see /help");
         Check_text("Later", Run(console, "/graph x^2"), "error: /graph comes in a later version");
-        Check("Help", Run(console, "/help").contains("/digits [N]"));
+        Check("Help", Run(console, "/help").contains("/func [name]"));
+        Check("No setting commands in the help", !Run(console, "/help").contains("/digits"));
         Check("Help lines", Run(console, "/HELP").starts_with("info: Commands:\ninfo:   /help"));
         Check("Syntax", Run(console, "/syntax").contains("Variables:"));
         Check("Other name in the help", Run(console, "/help").contains("/vars (/get_all)"));
@@ -312,11 +324,11 @@ namespace {
         }
         Check("No exit yet", !console.Wants_to_exit());
         for (std::size_t i = 0; i < lang::MAX_CONSOLE_LINES; i++) {
-            console.Submit("/fraction", {});
+            console.Submit("/why", {});
         }
         Check("Limited lines", console.Get_lines().size() <= lang::MAX_CONSOLE_LINES);
         Check("Still many lines", console.Get_lines().size() >= lang::MAX_CONSOLE_LINES * 8 / 10);
-        Check_text("Newest kept", console.Get_lines().back().text, "Fraction behind the number = on (default)");
+        Check_text("Newest kept", console.Get_lines().back().text, "The last result is exact");
         Run(console, "/clear");
         Check_equal("Cleared", console.Get_lines().size(), 0u);
         Run(console, "/quit");
@@ -389,7 +401,8 @@ std::vector<Test> Get_console_tests() {
         Make_test("Settings: settings.json", Test_settings_json),
         Make_test("Console: calculations", Test_calculations),
         Make_test("Console: inputs for up and down", Test_inputs),
-        Make_test("Console: settings commands", Test_setting_commands),
+        Make_test("Console: copy lines", Test_copy_lines),
+        Make_test("Console: /settings", Test_setting_commands),
         Make_test("Console: other commands", Test_other_commands),
         Make_test("Console: time behind the result", Test_time),
         Make_test("Console: function help by category", Test_function_help),
