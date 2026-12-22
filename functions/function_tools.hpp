@@ -30,6 +30,9 @@ namespace fn {
         dNumber::Precision precision;
         std::mt19937_64& random;               // The generator of the session (Random, RandomInt)
         const std::atomic<bool>* cancel;       // Long loops check it; may be null
+        // A function may set it when its result is rounded for another reason than "too many digits", like
+        // "This square root is not a fraction". /why shows it.
+        std::string loss_reason = {};
     };
 
     using Arguments = std::vector<num::Number>;
@@ -49,6 +52,11 @@ namespace fn {
     // Rounds a value that was calculated with more digits (see Loop_precision) to N + G digits
     num::Number Round_to_precision(const num::Number& value, const dNumber::Precision& precision);
     bool All_exact(const Arguments& arguments);
+
+    // The result of a function that is no fraction (Sqrt(2), Sin(1)): rounded to N + G digits, not exact
+    num::Number Rounded_result(const num::Decimal& value, const dNumber::Precision& precision);
+    // "<what> is not a fraction, so it was rounded to 120 (N + G) digits", for /why
+    std::string Not_a_fraction_reason(std::string_view what, const dNumber::Precision& precision);
 
     // A loop of many steps rounds in every step, and the small errors add up. With this many more guard digits
     // they stay far away from the N digits: one more digit for every factor of 10 in the number of steps.

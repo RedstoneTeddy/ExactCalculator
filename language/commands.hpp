@@ -1,5 +1,9 @@
 #pragma once
 
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -14,18 +18,49 @@ namespace lang {
         Session& session;
         dSettings::Session_settings& session_settings;
         const dSettings::Calculation_settings& defaults;
+        // For /save and /load. Without a file, they give an error.
+        std::span<const dConsole::Line> lines = {};      // The console lines before this command
+        std::span<const std::string> inputs = {};        // The older inputs, with this command
+        std::filesystem::path* file = nullptr;           // The session file of the tab; empty when it has none
+        std::filesystem::path sessions_folder = {};      // Where "/save name" writes
     };
 
     struct Command_result {
         std::vector<dConsole::Line> lines;
         bool clear_console = false; // /clear
         bool exit = false;          // /exit
+        // /load: these replace the console lines before the command and the older inputs
+        std::optional<std::vector<dConsole::Line>> loaded_lines = {};
+        std::optional<std::vector<std::string>> loaded_inputs = {};
     };
 
     // A line that starts with "/": "/digits 50", "/why", ... Never throws; errors are ERROR lines.
     Command_result Run_command(std::string_view line, Command_context& context);
 
-    // The texts of /help and /func, also for the Help menu
+    // The help: /help (commands), /syntax (what you can type) and /func (functions by category).
+    // The Help window shows the same, from the lists below.
     std::string Get_help_text();
     std::string Get_syntax_text();
+    std::string Get_functions_text();
+
+    struct Command_help {
+        std::string usage;       // "/digits [N]", "/vars (/get_all)"
+        std::string description;
+    };
+    std::vector<Command_help> Get_command_help();
+
+    struct Syntax_help {
+        std::string what;        // "Operators"
+        std::string example;     // "+ - * / % ^"
+        std::string note;        // "2^3^2 = 2^9, ..."
+    };
+    std::vector<Syntax_help> Get_syntax_help();
+
+    constexpr std::string_view SETTINGS_NOTE = "The settings commands only change this tab. Without a value they show it, "
+                                               "with \"default\" the tab uses the value of the settings window again.";
+    constexpr std::string_view RESULT_NOTE = "\"=\" means exact, \"\xE2\x89\x88\" means rounded (see /why). "
+                                             "\"\xE2\x80\xA6\" means more digits follow.";
+    constexpr std::string_view LATER_NOTE = "Lists come in a later version.";
+    constexpr std::string_view CONSTANTS_NOTE = "Pi works in any case. E, G, C and U only as capitals, so e, g, c and u "
+                                                "stay free for variables. A variable with the same name hides a constant.";
 }

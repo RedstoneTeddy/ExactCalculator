@@ -199,14 +199,14 @@ tiny one is far below the rounding position and replaces it with a single `1` fa
 | Integer powers | Square and multiply |
 | `Sqrt`, `Root` | Newton's method; first check whether the result is an exact fraction |
 | `Exp`, `Ln` | Series with argument reduction |
-| `Pi` | A fast series (Chudnovsky or Machin), cached per precision in the session |
-| `Sin`, `Cos`, `Tan` | Reduce the argument with Pi (calculated with extra digits), then series |
-| `Asin`, `Acos`, `Atan` | Series or Newton's method on the forward function |
+| `Pi`, `E` | Machin's formula and the series of 1/n!, on whole numbers (section 5.4). Once per line; no session cache is needed (0.6 ms at 1000 digits). |
+| `Sin`, `Cos`, `Tan` | Reduce the argument with Pi (calculated with extra digits), then halving and a series (section 5.4) |
+| `Asin`, `Acos`, `Atan` | Through `Atan`: halving and a series (section 5.4) |
 | `x ^ y` with decimal y | `Exp(y * Ln(x))`, but exact when possible (`4 ^ 0.5 = 2`, `8 ^ (1/3) = 2`) |
 
 The evaluator checks the cancel flag of the session at every node of the tree (section 6). A single huge
 multiplication can not be stopped in the middle, but Cancel does not wait for it either (section 6). The series of
-milestone 5 will check the flag in their loops.
+milestone 5 check the flag in their loops.
 
 Speed (`make benchmark`, school method, one core):
 
@@ -284,7 +284,7 @@ Every tree node knows its position in the input, so an error can point at the ex
 | Multiplication | Only with `*`. `x(3)` is a function call, never "x times 3". `2x` is an error. |
 | Power | `^`, right to left: `2^3^2 = 2^9`. `-2^2 = -4` (like in math). |
 | Variables | `x = 5^3` |
-| User functions | `f(x, y) := x*y + 2`, then `f(3, 5)` |
+| User functions | `f(x, y) := x*y + 2`, then `f(3, 5)`. Details in section 5.6. |
 | Numbers | `12`, `3.25`, and scientific input directly after digits: `1.5e10`, `2e-3`. No clash with a variable `e`, because `2e` alone is not allowed. |
 | Lists | `x = [5, 1, 2, 8]`, index from 0: `x[0] = 5`. Negative indices count from the end, like Python: `x[-1] = 8`. |
 | Power of zero | `0^0 = 1` |
@@ -294,7 +294,7 @@ Every tree node knows its position in the input, so an error can point at the ex
 | Factorial | Only `Fac(n)`. `!` always means "not". |
 | If | `If(cond, a, b)` evaluates only the branch it needs. This makes recursive user functions possible. |
 | Last result | `ans` |
-| Names | Built-in functions and constants work in any case: `sqrt`, `Sqrt` and `SQRT` are the same. User names are case-sensitive. A user variable or function hides a built-in one with the same name in that session (like in Python), until it is deleted. |
+| Names | Built-in functions and `Pi` work in any case: `sqrt`, `Sqrt` and `SQRT` are the same. The one-letter constants `E`, `G`, `C` and `U` only work as capitals, so `e`, `g`, `c` and `u` stay free for variables. User names are case-sensitive. A user variable or function hides a built-in one with the same name in that session (like in Python), until it is deleted. |
 | Chained comparisons | `1 < x < 3` is an error with a hint to write `(1 < x) & (x < 3)`. In C it would silently mean `(1 < x) < 3`. |
 | Other spellings | `&&` and `||` work like `&` and `|`. `**` gives the hint "Use ^ for powers", `{ }` the hint to use `( )`. A unary `+` is allowed (`+5`). |
 | `&` and `|` | Only calculate the right side when needed, like C: `0 & 1/0 = 0`. |
@@ -373,6 +373,93 @@ The full list from the old project, now with `( )`:
   (`std::mt19937_64`). A calculation works on a copy; the session takes the new state only when the line worked, so
   an error does not use up random numbers. Tests give the session a fixed seed.
 
+**Powers, roots and logarithms (milestone 5, first part):**
+
+- **Exact first.** `x^(p/q)` is exact when x = a/b and both a and b are q-th powers (a reduced fraction can only have
+  a fractional root that way): `Sqrt(9/4) = 3/2`, `8^(2/3) = 4`, `(-8)^(1/3) = -2`, `Sqrt(4e-300) = 2e-150`. The check
+  uses `fn::Integer_root` (Newton on whole numbers) and `Power` to compare. `Log(b, x)` is exact when `b^p = x^q`
+  for a p/q with q up to 1000: a `double` guesses p/q, the check is exact, so a wrong guess can only miss an exact
+  result, never give a wrong one. `Ln(1) = 0`, `Exp(0) = 1`, all others are rounded.
+- **Otherwise one of three ways** (`functions/real_math.hpp`), all for x > 0:
+
+  | Way | How | Used for |
+  |---|---|---|
+  | Newton root | `y <- ((q-1)*y + x/y^(q-1)) / q`, start from a `double`, the digits double in every step; then `^p` | Exponents p/q with q up to 10000 and \|p\| up to 10^6 |
+  | Exp and Ln | `x^y = e^(y*ln(x))` | Every other exponent: rounded ones (`2^Sqrt(2)`), long fractions, huge q |
+  | Square roots (bit method of the old project) | The exponent in binary, one square root per bit: `x^0.75 = x^(1/2) * x^(1/4)` | Not used by the calculator; tests and benchmark compare the other two with it |
+
+  `make benchmark` decided this (5^(p/q), times per call):
+
+  | Digits | Newton root | Exp and Ln | Square roots |
+  |---|---|---|---|
+  | 100 | 0.02 - 0.06 ms | 0.2 ms | 2.6 ms |
+  | 1000 | 0.2 - 1.5 ms | 8 - 15 ms | 170 - 360 ms |
+  | 10000 | 7 - 115 ms | 1.9 s | (too slow to measure) |
+
+  Above q = 10000 Newton needs more steps, and the start guess of a `double` is not good enough any more.
+- **Exp:** `e^x = 10^k * e^r` with `r = x - k*ln(10)` (the power of ten only changes the exponent), then
+  `e^r = (e^(r/2^h))^(2^h)` with about `1.8*sqrt(digits)` halvings and the series `1 + t + t^2/2! + ...`.
+  `ln(10) = 6*atanh(1/3) + 2*atanh(1/9)`, a series with divisions by small numbers only.
+- **Ln:** `x = y * 10^k` with y from 0.32 to 3.16, so `ln(x) = ln(y) + k*ln(10)`; `ln(y)` by Newton with Exp
+  (`L <- L + y*e^-L - 1`). Close to 1 the result is close to 0: every 0 after the point in `x - 1` gets one more
+  digit, so `Ln(1 + 10^-50)` still has all its digits.
+- **Guard digits:** every way calculates with a few more digits than N + G (more for a big `p`, a big `y*ln(x)` or
+  many digits before the point) and rounds at the end.
+- **Negative base:** `x^(p/q)` with an odd q is real: `(-8)^(2/3) = 4`. An even q, or an exponent that is no
+  fraction, gives "A negative number to this power has no real result". `Sqrt(-4)`, `Root(2, -4)`, `Ln(0)`,
+  `Log(1, 5)` mark the argument that is wrong.
+- **/why** names the reason: "This square root is not a fraction, so it was rounded to 120 (N + G) digits" (also
+  "This power", "This root", "Exp of a number other than 0", "Ln of a number other than 1", "This logarithm").
+- **Limits:** results beyond 10^(10^18) give "The number is too big" (or too small); `Exp(10^19)` does.
+- **Speed:** at 10000 digits Exp and Ln take about a second, because `*` is the school method. Karatsuba would
+  help here (see section 11).
+
+**Trigonometry and constants (milestone 5, second part):**
+
+- **Radians**, like the old project: `Sin(Pi/2) = 1`, `Atan(1) = Pi/4`.
+- **Exact only at the obvious places:** `Sin(0) = Tan(0) = Asin(0) = Atan(0) = 0`, `Cos(0) = 1`, `Acos(1) = 0`.
+  Everything else is rounded, with the /why reason "Sin of a number other than 0 is not a fraction, …" (and the same
+  for the others; Acos: "other than 1").
+- **Pi:** Machin's formula `pi = 16*atan(1/5) - 4*atan(1/239)`, as a sum of whole numbers times 10^-digits (only
+  divisions by small numbers). **E:** `1 + 1/1! + 1/2! + …` the same way.
+- **Sin and Cos** (`fn::Sin_cos_of_decimal`, both at once): `x = k*pi/2 + r` with the whole number k closest to
+  `x/(pi/2)`. Pi gets as many extra digits as x has before the point. Close to a multiple of pi/2 the first digits
+  of r cancel out; then r is calculated again with that many more digits of Pi. Then `t = r/2^h` with about
+  `0.9*sqrt(digits)` halvings, the series for `m = cos(t) - 1` (keeps its digits where cos itself would be 0.9999…),
+  h times `m <- 2m(m+2)` (doubling the angle), `cos = 1 + m`, `sin = ±sqrt(-m(2+m))`. k mod 4 picks the quadrant.
+- **Exact x close to a multiple of pi/2**, like `Sin(355/113) ≈ -2.67e-7`: x as a decimal needs more digits too.
+  When the result is small, x is turned into a decimal again with that many more digits, so all N digits are right.
+- **Noise rule for a rounded x:** a rounded x is only known to N + G digits. `Sin(Pi)` with the rounded Pi would be
+  about 10^-120, which is only the rounding error of Pi. So when the result is smaller than `|x| * 10^-N`, it becomes
+  a rounded 0: `Sin(Pi) ≈ 0`, `Cos(Pi/2) ≈ 0`. `Tan(Pi/2)` gives "Tan is not defined here: Cos of this number is 0".
+  An exact x never needs the rule: its Sin is never 0 (except for x = 0).
+- **Limits:** x with 100000 or more digits before the point gives "This number is too big for Sin, Cos and Tan"
+  (Pi would need that many digits). `Asin` and `Acos` need -1 to 1 ("Asin needs a number from -1 to 1").
+- **Atan:** `atan(a) = pi/2 - atan(1/a)` for a > 1, then halvings `a <- a/(1 + sqrt(1 + a^2))` and the series
+  `t - t^3/3 + t^5/5 - …`. **Asin** = `2*atan(x/(1 + sqrt((1-x)(1+x))))`, **Acos** = `2*atan(sqrt((1-x)/(1+x)))`:
+  no digits cancel anywhere from -1 to 1. A fraction close to ±1 gets more digits, so `Acos(1 - 10^-50)` is right.
+- **Constants** (`functions/constants.hpp`):
+
+  | Name | Value | Exact? |
+  |---|---|---|
+  | `Pi` | 3.14159265… | No, not a fraction ("Pi is not a fraction, so it was rounded to 120 (N + G) digits") |
+  | `E` | 2.71828182… | No, not a fraction |
+  | `G` | 6.67430e-11 m^3/(kg s^2) (CODATA 2018 and 2022) | No, measured ("G is a measured constant (not exact)") |
+  | `C` | 299792458 m/s | Yes, the metre is defined by it |
+  | `U` | 1.66053906892e-27 kg, atomic mass constant (CODATA 2022) | No, measured |
+
+  `Pi` works in any case (`pi`, `PI`). The one-letter names only work as capitals, so `e`, `g`, `c` and `u` stay free
+  for variables (the first plan said "any case"; that would take four common variable names). A variable with the
+  same name hides a constant (`E = 5`), like for functions. `Pi(2)` gives "Pi is a constant, not a function". The
+  evaluator calculates each constant once per line and number of digits, so `Sum(i=1, 1000, Pi)` is fast.
+- **Speed** (`make benchmark`, time per call):
+
+  | Digits | Pi | E | Sin and Cos of 2 | Atan(2) | Asin(0.3) |
+  |---|---|---|---|---|---|
+  | 100 | 0.02 ms | 0.01 ms | 0.1 ms | 0.13 ms | 0.1 ms |
+  | 1000 | 0.6 ms | 0.2 ms | 2.8 ms | 4.4 ms | 3.9 ms |
+  | 10000 | 43 ms | 10 ms | 0.54 s | 0.98 s | 0.96 s |
+
 ### 5.5 Why is a result not exact?
 
 The user can ask why the last result was rounded. It is not shown by default; the command `/why` (or a button next to
@@ -389,7 +476,7 @@ a `≈` result) shows it for the last calculation:
 ≈ 2.41421356237309…
 > /why
   Sqrt(1+1) + 1
-  ^^^^^^^^^ The square root of 2 is not a fraction, rounded to 60 digits
+  ^^^^^^^^^ This square root is not a fraction, so it was rounded to 120 (N + G) digits
 ```
 
 How it works: while evaluating, the evaluator watches every tree node. When a node gets only exact inputs but gives a
@@ -405,6 +492,52 @@ happens at the few places where exactness is lost. The list is kept with the las
 - Reasons: measured constant, irrational result (`Sqrt`, `Ln`, `Pi`, ...), fraction too long (more than N + G
   digits), and a rounded value from a variable (`x` was already rounded when it was stored).
 
+### 5.6 User functions
+
+```
+> f(x, y) := x*y + 2
+Defined f(x, y)
+> f(3, 5)
+= 17
+> fac(n) := If(n < 2, 1, n * fac(n - 1))
+Defined fac(n)
+```
+
+| Topic | Decision |
+|---|---|
+| Definition | `name(parameters) := body`, only at the start of a line. No parameters is allowed: `seven() := 7`. The definition is not calculated, only checked; it does not change `ans` or `/why`. The console says "Defined f(x, y)", or "Changed f(x, y)" for a new version. |
+| Names | A name is a variable or a function, never both: defining `f` deletes a variable `f`, and `f = 3` deletes the function `f`. User names are case-sensitive and hide built-in functions and constants of the same spelling (`Sqrt(x) := 5` hides `Sqrt`, but `sqrt` is still the built-in one); the console says so when it happens. `ans` can not be a function or a parameter. |
+| Variables in the body | Looked up when the function is called, like in Python: `a = 2`, `f(x) := a*x`, `a = 5`, then `f(3) = 15`. Parameters hide variables and constants. A function does not see the parameters or `Sum` variables of its caller. |
+| Assignments | Not allowed in a body ("A function can not change variables, it only calculates a value"), except the `i=1` of `Sum` and `Prod`. So a call never changes anything. |
+| Recursion | Works, with `If` to stop it: `fac(n) := If(n < 2, 1, n * fac(n - 1))`. At most 5000 calls inside each other ("Too many function calls inside each other. Does the recursion have an end?"). Every call needs about 4 KB of stack, so the evaluator also stops 256 KB before the end of the stack of its thread (`utilities/stack_info.hpp` asks the operating system where it ends). Windows threads only get 2 MB, so the Makefile gives them 64 MB (only reserved, not used); on Linux threads have 8 MB, which is about 2000 calls. |
+| Errors | The mark is at the call in the line, and two more lines show the function with the place inside it. For a call inside a call, the innermost function is shown: |
+
+```
+> f(x) := 1/x
+> f(0) + 1
+  ^^^^ Division by zero, inside f:
+  f(x) := 1/x
+          ^^^
+```
+
+`/why` works the same way: the call in the line is marked, and the place in the function is shown below it. A rounded
+argument is marked where it is in the line, not again inside the function:
+
+```
+> r(x) := Sqrt(x) + 1
+> 3 * r(2)
+≈ 7.242640687…
+> /why
+  3 * r(2)
+      ^^^^ Rounded inside r:
+  r(x) := Sqrt(x) + 1
+          ^^^^^^^ This square root is not a fraction, so it was rounded to 120 (N + G) digits
+```
+
+How it is stored: a `lang::User_function` keeps the text as typed and its parsed tree (shared and never changed, so
+the worker thread can use it while the session goes on). `/vars` lists the functions as their text, `/delete f`
+deletes one, `/reset` deletes all of them.
+
 
 ## 6. Sessions and threads
 
@@ -413,7 +546,7 @@ A **session** belongs to one console tab. It owns:
 - the variables, user functions and `ans`
 - the history of inputs and results
 - its own settings, if the user set any (section 6.1)
-- caches (for example Pi with the current number of digits)
+- no caches so far: Pi is fast enough to calculate again for every line
 - its random number generator
 
 ### 6.1 Default settings and session settings
@@ -426,7 +559,8 @@ Precision and output settings exist on two levels:
 | Session | Settings window, tab "This session", or commands like `/digits 100` | the session file (`/save`) |
 
 Every session setting is empty at first, so the default is used. When the user sets it, the session setting wins for
-that tab. All settings work this way: N, G, D, notation, `a` and `b`.
+that tab. All settings work this way: N, G, D, notation, `a` and `b`, the fraction behind a number and the time
+behind a result.
 
 ```cpp
 namespace lang {
@@ -474,17 +608,19 @@ Commands (milestone 3):
 
 | Command | What it does |
 |---|---|
-| `/help`, `/func` | The commands, and what you can type |
+| `/help`, `/syntax`, `/func` | The commands; what you can type (numbers, operators, variables); all functions by category |
 | `/why` | Where the last result lost its exactness |
-| `/vars` (`/get_all`) | All variables and `ans` |
-| `/delete x y` (`/del`) | Deletes variables |
-| `/reset` | Deletes all variables and `ans` |
+| `/vars` (`/get_all`) | All variables, the user functions and `ans` |
+| `/delete x f` (`/del`) | Deletes variables and functions |
+| `/reset` | Deletes all variables, functions and `ans` |
 | `/clear` | Clears the console |
 | `/settings` | All settings of this tab, and where they come from |
 | `/digits`, `/guard`, `/shown`, `/sci_from`, `/sci_below` | N, G (in %), D, a and b of this tab: no value shows it, a number sets it, `default` uses the default again |
 | `/notation auto\|plain\|scientific`, `/fraction on\|off` | The same for the notation and the fraction behind a number |
+| `/time on\|off` | Shows behind every result how long the calculation took, like `= 3  (0.012 ms)`. Off by default. Only the calculation is measured, not the waiting or making the text. "Copy" leaves the time out. Without it, a calculation that takes 1 second or more still gets a line "(took 2.5 s)". |
 | `/exit` (`/quit`) | Closes the program |
-| `/save`, `/load`, `/graph` | Later milestones; for now they say so |
+| `/save [name]`, `/load [name]` | Save this tab to a session file, load one into this tab (section 9). `/save` alone uses the file of the tab, `/load` alone lists the saved sessions. |
+| `/graph` | Milestone 8; for now it says so |
 
 Sessions never share mutable data, so several tabs can calculate at the same time.
 
@@ -511,7 +647,17 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 
   ImGui's input field can not color text, so the input line is our own small widget (or ImGui's field with the
   colored text drawn over it). Colors are in one place, so they can be changed later (and a light theme is possible).
-- **Menu bar:** new tab, save and load, settings (N, G and output), help (the text of `/help` and `/func`).
+- **Menu bar:** new tab, save and load, settings (N, G and output), help. "Save session" (Ctrl+S) saves into the
+  file of the tab, or asks for a name first; "Save session as ..." always asks. "Load session ..." (Ctrl+O) lists the
+  saved sessions and loads one into the current tab if it is empty, otherwise into a new tab. Both send `/save name`
+  or `/load name` to the console, so it shows what happened. A tab that was saved or loaded shows the name of its
+  file as its title.
+- **Help window** with two tabs, chosen in the Help menu or with F1 and F2 (pressed again, they close it):
+  - *Basics*: what you can type, the commands and the keys, as tables (the same as `/syntax` and `/help`).
+  - *Functions*: one part per category (powers and roots, rounding, whole numbers, counting, random numbers,
+    conditions and loops), each can be opened and closed, "Open all" and "Close all", and a search field that
+    opens every category with a match. The categories come from the builtin table (`fn::Function_category`), so
+    `/func` lists them the same way.
 - **Settings** are saved in `settings.json` next to the executable: default N and G, output digits D, notation and
   its limits `a` and `b`, font size, window size. A session can set its own N, G and output settings, which
   override the defaults for that tab (section 6.1).
@@ -530,9 +676,22 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 
 ## 9. Files
 
-- **Sessions** (variables, user functions, history, N and G) are saved as JSON with `/save file` and loaded with
-  `/load file`. User functions are saved as their text and parsed again when loaded.
-- Files have a version number. Old versions keep loading.
+- **Sessions** are saved as JSON with `/save name` and loaded with `/load name` (`language/session_file.hpp`):
+  - A name goes into the folder `sessions` next to the program, and `.json` is added: `/save my test` writes
+    `sessions/my test.json`. A full path is used as it is.
+  - Saved: the variables, the user functions (as their text, parsed and checked again when loaded), `ans`, what
+    `/why` needs, the own settings of the tab (not the defaults, see 6.1), the console lines and the older inputs.
+    Not saved: the state of the random generator.
+  - Values keep every digit and their exact flag: `{"fraction": "1/3", "exact": true}`,
+    `{"decimal": "14142135623730950488e-19", "exact": false}`. Loading never rounds them, also when the computer has
+    a smaller N.
+  - `/load` replaces everything of the tab. Then come the loaded lines, the `/load` line and "Loaded …: 2 variables,
+    1 function". The tab remembers its file, so `/save` alone saves there again. Saving into a file that another tab
+    or session wrote says "(the old file was replaced)".
+  - A file that is not JSON, or not a session file (it has `"program": "ExactCalculator"` and `"kind": "session"`),
+    gives an error and changes nothing. A broken part (one variable, one function, one setting) is left out with an
+    error line, and the rest is loaded.
+- Files have a version number (now 1). A newer file is read as well as possible, with a note.
 - Saving is safe: write a new file, then replace the old one.
 
 
@@ -545,8 +704,8 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 | 2 | Language (done) | Tokenizer, parser, tree, evaluator, variables, `ans`, booleans, error messages with position, the places where exactness was lost (for `/why`). All tested without a window. |
 | 3 | App shell (done) | Window, console tab, several tabs with their own sessions, worker thread with Cancel, settings for N, G and the output, `settings.json`, `/commands` (including `/why`) and menu |
 | 4 | Simple functions (done) | `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`, `Nthprime`, `Random…`, `If`, `Sum`, `Prod` |
-| 5 | Hard functions | `Sqrt`, `Root`, `^` with decimal exponents, `Exp`, `Ln`, `Log`, `Pi` and `E` with N digits, trigonometry, other constants |
-| 6 | User functions and saving | `f(x, y) := ...`, saving and loading sessions |
+| 5 | Hard functions (done) | `Sqrt`, `Root`, `^` with every exponent, `Exp`, `Ln`, `Log`, `/time`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, the constants `Pi`, `E`, `G`, `C`, `U` |
+| 6 | User functions and saving (done) | `f(x, y) := ...` with recursion, `/save` and `/load` with the File menu |
 | 7 | Lists | `[...]`, indexing, element-wise math, list functions |
 | 8 | Graphs | Graph tabs, background calculation, caching, zoom and move |
 | 9 | Polish | Syntax highlighting (section 7), build and test on Linux, README, help window |

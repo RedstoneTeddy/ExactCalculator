@@ -2,6 +2,7 @@
 
 #include <format>
 
+#include "../utilities/file_handler.hpp"
 #include "colors.hpp"
 
 // "Library-private" functions
@@ -22,6 +23,24 @@ namespace {
         return 0;
     }
 
+    // The note of a line ("(2.5 ms)"), dimmed: behind the line when it fits, otherwise under it
+    void Draw_note(const std::string& note) {
+        const ImVec2 line_end = ImGui::GetItemRectMax();
+        const float one_line = ImGui::GetTextLineHeight() * 1.5f;
+        const float space = ImGui::GetFontSize();
+        const float note_width = ImGui::CalcTextSize(note.c_str()).x;
+        const float right_edge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x; // The cursor is on the next row
+        if (ImGui::GetItemRectSize().y < one_line && line_end.x + space + note_width <= right_edge) {
+            ImGui::SameLine(0.0f, space);
+        } else {
+            ImGui::TextUnformatted("  "); // Under the line, indented like the line itself
+            ImGui::SameLine(0.0f, 0.0f);
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::COLOR_NOTE);
+        ImGui::TextUnformatted(note.c_str(), note.c_str() + note.size());
+        ImGui::PopStyleColor();
+    }
+
     ImVec4 Color_of(dConsole::Line_kind kind) {
         switch (kind) {
             case dConsole::Line_kind::INPUT:   return ui::COLOR_INPUT;
@@ -36,8 +55,12 @@ namespace {
 namespace ui {
 
     Console_tab::Console_tab(int number)
-        : number(number), title("Console " + std::to_string(number)), window_name(this->title + "###console_" + std::to_string(number)),
-          input_position(0) {}
+        : number(number), input_position(0) {}
+
+    std::string Console_tab::Get_title() const {
+        const std::filesystem::path& file = this->console.Get_file();
+        return file.empty() ? "Console " + std::to_string(this->number) : util::Path_to_text(file.stem());
+    }
 
     bool Console_tab::Draw(const dSettings::Calculation_settings& defaults, ImGuiID dock_id) {
         this->console.Update();
@@ -47,7 +70,9 @@ namespace ui {
             this->focus_window = false;
         }
         bool open = true;
-        const bool visible = ImGui::Begin(this->window_name.c_str(), &open);
+        // The part after ### stays the same when the title changes, so ImGui knows it is the same window
+        const std::string window_name = this->Get_title() + "###console_" + std::to_string(this->number);
+        const bool visible = ImGui::Begin(window_name.c_str(), &open);
         this->focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         if (visible) {
             this->Draw_lines();
@@ -82,6 +107,9 @@ namespace ui {
             }
             if (line.kind == dConsole::Line_kind::INPUT && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 this->Use_input(line.text);
+            }
+            if (!line.note.empty()) {
+                Draw_note(line.note);
             }
         }
 

@@ -68,6 +68,7 @@ namespace {
         Read_integer(object, "scientific_from", lang::SCIENTIFIC_LIMIT_RANGE, settings.output.scientific_from, problems);
         Read_integer(object, "scientific_below", lang::SCIENTIFIC_LIMIT_RANGE, settings.output.scientific_below, problems);
         Read_bool(object, "show_fraction", settings.output.show_fraction, problems);
+        Read_bool(object, "show_time", settings.show_time, problems);
     }
 }
 
@@ -85,6 +86,7 @@ namespace lang {
         effective.output.scientific_from = session.scientific_from.value_or(defaults.output.scientific_from);
         effective.output.scientific_below = session.scientific_below.value_or(defaults.output.scientific_below);
         effective.output.show_fraction = session.show_fraction.value_or(defaults.output.show_fraction);
+        effective.show_time = session.show_time.value_or(defaults.show_time);
         return effective;
     }
 
@@ -113,6 +115,7 @@ namespace lang {
             {"scientific_from", defaults.output.scientific_from},
             {"scientific_below", defaults.output.scientific_below},
             {"show_fraction", defaults.output.show_fraction},
+            {"show_time", defaults.show_time},
         };
         object["font_size"] = settings.font_size;
         object["ui_scale"] = settings.ui_scale;

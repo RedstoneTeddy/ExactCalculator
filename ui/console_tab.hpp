@@ -19,7 +19,9 @@ namespace ui {
         bool Draw(const dSettings::Calculation_settings& defaults, ImGuiID dock_id);
 
         lang::Console& Get_console() { return this->console; }
-        const std::string& Get_title() const { return this->title; }
+        const lang::Console& Get_console() const { return this->console; }
+        // "Console 1", or the name of the session file after /save or /load: "my_session"
+        std::string Get_title() const;
         int Get_number() const { return this->number; }
         bool Is_focused() const { return this->focused; }
         void Focus() { this->focus_window = true; }
@@ -30,8 +32,6 @@ namespace ui {
 
     private:
         int number;
-        std::string title;       // "Console 1"
-        std::string window_name; // "Console 1###console_1": the part after ### stays the same
         lang::Console console;
         std::string input;
         std::string draft;            // What was typed before going through older inputs with the up key

@@ -340,7 +340,7 @@ namespace {
     void Test_names_and_errors() {
         Check_text("Name without call", Marked_error("Fac + 1"), "Fac + 1\n^^^ Fac is a function, write Fac(n)");
         Check_text("Name in any case", Marked_error("2 * sum"), "2 * sum\n    ^^^ Sum is a function, write Sum(i=a, b, f)");
-        Check_text("Unknown", Marked_error("sqrt(2)"), "sqrt(2)\n^^^^ There is no function \"sqrt\"");
+        Check_text("Unknown", Marked_error("sinus(2)"), "sinus(2)\n^^^^^ There is no function \"sinus\"");
         Session session(SEED);
         Check_text("A user variable hides a built-in name", Result(session, "fac = 3"), "= 3");
         Check_text("The variable", Result(session, "fac + 1"), "= 4");
@@ -355,7 +355,7 @@ namespace {
             Check(std::string(builtin.name) + " found", fn::Find_builtin(builtin.name) == &builtin);
             Check(std::string(builtin.name) + " function", (builtin.kind == fn::Builtin_kind::NORMAL) == (builtin.function != nullptr));
         }
-        Check("Unknown name", fn::Find_builtin("Sqrt") == nullptr);
+        Check("Unknown name", fn::Find_builtin("Sinus") == nullptr);
     }
 
     void Test_cancel_in_functions() {

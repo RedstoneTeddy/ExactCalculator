@@ -9,6 +9,9 @@
 #include <string>
 
 #include "../functions/builtins.hpp"
+#include "../functions/constants.hpp"
+#include "../utilities/file_handler.hpp"
+#include "session_file.hpp"
 #include "settings.hpp"
 
 // "Library-private" functions
@@ -142,8 +145,9 @@ namespace {
         Add_info(result, "Notation = " + std::string(lang::Notation_to_text(value)) + Origin(own.has_value()));
     }
 
-    void Run_fraction(const Arguments& arguments, Command_context& context, Command_result& result) {
-        std::optional<bool>& own = context.session_settings.show_fraction;
+    // /fraction and /time: on, off or default; without a value it shows the setting
+    void Run_on_off_setting(std::string_view label, std::optional<bool>& own, bool default_value, const Arguments& arguments,
+                            Command_result& result) {
         if (arguments.size() > 1) {
             Add_error(result, "Give one value: on, off or default");
             return;
@@ -160,8 +164,17 @@ namespace {
                 return;
             }
         }
-        const bool value = own.value_or(context.defaults.output.show_fraction);
-        Add_info(result, std::string("Fraction behind the number = ") + (value ? "on" : "off") + Origin(own.has_value()));
+        const bool value = own.value_or(default_value);
+        Add_info(result, std::string(label) + " = " + (value ? "on" : "off") + Origin(own.has_value()));
+    }
+
+    void Run_fraction(const Arguments& arguments, Command_context& context, Command_result& result) {
+        Run_on_off_setting("Fraction behind the number", context.session_settings.show_fraction,
+                           context.defaults.output.show_fraction, arguments, result);
+    }
+
+    void Run_time(const Arguments& arguments, Command_context& context, Command_result& result) {
+        Run_on_off_setting("Time behind the result", context.session_settings.show_time, context.defaults.show_time, arguments, result);
     }
 
     void Run_settings(const Arguments&, Command_context& context, Command_result& result) {
@@ -172,6 +185,7 @@ namespace {
         }
         Run_notation({}, context, result);
         Run_fraction({}, context, result);
+        Run_time({}, context, result);
         Add_info(result, std::format("Calculations use N + G = {} digits", effective.precision.Working_digits()));
     }
 
@@ -182,12 +196,15 @@ namespace {
     void Run_vars(const Arguments&, Command_context& context, Command_result& result) {
         const dSettings::Effective_settings effective = lang::Get_effective_settings(context.defaults, context.session_settings);
         const lang::Variables& variables = context.session.Get_variables();
-        if (variables.values.empty() && !variables.ans) {
+        if (variables.values.empty() && variables.functions.empty() && !variables.ans) {
             Add_info(result, "There are no variables yet");
             return;
         }
         for (const auto& [name, value] : variables.values) { // A std::map, so sorted by name
             Add_info(result, name + " " + lang::Result_to_text(value, effective.output, effective.precision));
+        }
+        for (const auto& [name, function] : variables.functions) {
+            Add_info(result, function.text);
         }
         if (variables.ans) {
             Add_info(result, "ans " + lang::Result_to_text(*variables.ans, effective.output, effective.precision));
@@ -196,23 +213,119 @@ namespace {
 
     void Run_delete(const Arguments& arguments, Command_context& context, Command_result& result) {
         if (arguments.empty()) {
-            Add_error(result, "Write the names to delete, like /delete x y");
+            Add_error(result, "Write the names to delete, like /delete x f");
             return;
         }
         for (const std::string_view name : arguments) {
             if (lang::Is_ans(name)) {
                 Add_error(result, "ans can not be deleted, use /reset to delete everything");
-            } else if (context.session.Delete_variable(name)) {
+            } else if (context.session.Delete_name(name)) {
                 Add_info(result, "Deleted " + std::string(name));
             } else {
-                Add_error(result, "There is no variable \"" + std::string(name) + "\"");
+                Add_error(result, "There is no variable or function \"" + std::string(name) + "\"");
             }
         }
     }
 
     void Run_reset(const Arguments&, Command_context& context, Command_result& result) {
         context.session.Delete_all();
-        Add_info(result, "Deleted all variables and ans");
+        Add_info(result, "Deleted all variables, functions and ans");
+    }
+
+    // "3 variables", "1 function"
+    std::string Count_text(std::size_t count, std::string_view one, std::string_view many) {
+        return std::to_string(count) + " " + std::string(count == 1 ? one : many);
+    }
+
+    // The words again, for a file name with spaces
+    std::string Join_words(const Arguments& arguments) {
+        std::string text;
+        for (const std::string_view word : arguments) {
+            text += (text.empty() ? "" : " ") + std::string(word);
+        }
+        return text;
+    }
+
+    void Run_save(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (context.file == nullptr) {
+            Add_error(result, "This console can not save");
+            return;
+        }
+        std::filesystem::path path;
+        if (arguments.empty()) {
+            if (context.file->empty()) {
+                Add_error(result, "Write a name, like /save my_session");
+                return;
+            }
+            path = *context.file;
+        } else {
+            path = lang::Get_session_path(context.sessions_folder, Join_words(arguments));
+        }
+        const lang::Session_state state{
+            context.session.Get_variables(), context.session.Get_last_input(), context.session.Get_last_losses(),
+            context.session_settings, std::vector<Line>(context.lines.begin(), context.lines.end()),
+            std::vector<std::string>(context.inputs.begin(), context.inputs.end()),
+        };
+        std::error_code ignored;
+        const bool replaced = path != *context.file && std::filesystem::exists(path, ignored);
+        try {
+            if (path.has_parent_path()) {
+                std::filesystem::create_directories(path.parent_path());
+            }
+            util::Write_file(path, lang::Session_to_json(state));
+        } catch (const std::exception& e) {
+            Add_error(result, std::string("Could not save: ") + e.what());
+            return;
+        }
+        *context.file = path;
+        Add_info(result, "Saved to " + util::Path_to_text(path) + (replaced ? " (the old file was replaced)" : ""));
+    }
+
+    void Run_load(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (context.file == nullptr) {
+            Add_error(result, "This console can not load");
+            return;
+        }
+        if (arguments.empty()) {
+            const std::vector<std::string> names = lang::List_session_files(context.sessions_folder);
+            const std::string folder = util::Path_to_text(context.sessions_folder);
+            if (names.empty()) {
+                Add_info(result, "There are no saved sessions in " + folder + " yet. Save one with /save name.");
+                return;
+            }
+            Add_info(result, "Saved sessions in " + folder + ":");
+            for (const std::string& name : names) {
+                Add_info(result, "  " + name);
+            }
+            Add_info(result, "Load one with /load name");
+            return;
+        }
+        const std::filesystem::path path = lang::Get_session_path(context.sessions_folder, Join_words(arguments));
+        const std::optional<std::string> text = util::Try_read_file(path);
+        if (!text) {
+            Add_error(result, "There is no file " + util::Path_to_text(path) + " (see /load for the saved sessions)");
+            return;
+        }
+        std::vector<std::string> problems;
+        lang::Session_state state;
+        try {
+            state = lang::Session_from_json(*text, problems);
+        } catch (const std::exception& e) {
+            Add_error(result, "Could not load " + util::Path_to_text(path) + ": " + e.what());
+            return; // Nothing changed
+        }
+        const std::size_t variable_count = state.variables.values.size();
+        const std::size_t function_count = state.variables.functions.size();
+        context.session.Restore(std::move(state.variables), std::move(state.last_input), std::move(state.last_losses));
+        context.session_settings = state.settings;
+        *context.file = path;
+        result.loaded_lines = std::move(state.lines);
+        result.loaded_inputs = std::move(state.inputs);
+        Add_info(result, "Loaded " + util::Path_to_text(path) + ": " + Count_text(variable_count, "variable", "variables")
+                         + ", " + Count_text(function_count, "function", "functions"));
+        for (const std::string& problem : problems) {
+            Add_error(result, problem);
+        }
     }
 
     void Run_clear(const Arguments&, Command_context&, Command_result& result) {
@@ -231,6 +344,10 @@ namespace {
         Add_info(result, lang::Get_syntax_text());
     }
 
+    void Run_functions(const Arguments&, Command_context&, Command_result& result) {
+        Add_info(result, lang::Get_functions_text());
+    }
+
     struct Command {
         std::string_view name;
         std::string_view other_name; // Like in the old version, or empty
@@ -239,13 +356,14 @@ namespace {
         void (*run)(const Arguments&, Command_context&, Command_result&);
     };
 
-    const std::array<Command, 18> COMMANDS = {{
+    const std::array<Command, 21> COMMANDS = {{
         {"help", "", "", "Show this help", Run_help},
-        {"func", "", "", "What you can type: numbers, operators, functions", Run_syntax},
+        {"syntax", "", "", "What you can type: numbers, operators, variables", Run_syntax},
+        {"func", "", "", "All functions, by category", Run_functions},
         {"why", "", "", "Show why the last result is not exact", Run_why},
-        {"vars", "get_all", "", "Show all variables", Run_vars},
-        {"delete", "del", "x y ...", "Delete variables", Run_delete},
-        {"reset", "", "", "Delete all variables and ans", Run_reset},
+        {"vars", "get_all", "", "Show all variables and functions", Run_vars},
+        {"delete", "del", "x f ...", "Delete variables and functions", Run_delete},
+        {"reset", "", "", "Delete all variables, functions and ans", Run_reset},
         {"clear", "", "", "Clear the console", Run_clear},
         {"settings", "", "", "Show the settings of this tab", Run_settings},
         {"digits", "", "[N]", "Significant digits N",
@@ -261,9 +379,11 @@ namespace {
          [](const Arguments& a, Command_context& c, Command_result& r) { Run_integer_setting(SCIENTIFIC_BELOW_SETTING, a, c, r); }},
         {"fraction", "", "[on|off]", "Show a short fraction behind a cut number",
          [](const Arguments& a, Command_context& c, Command_result& r) { Run_fraction(a, c, r); }},
+        {"time", "", "[on|off]", "Show how long each calculation took", Run_time},
+        {"save", "", "[name]", "Save this tab: variables, functions, settings, lines", Run_save},
+        {"load", "", "[name]", "Load a saved session into this tab; without a name: list them", Run_load},
         {"exit", "quit", "", "Close the program", Run_exit},
         // Planned, so the help can say when they come
-        {"save", "", "file", "Save the session (comes in a later version)", nullptr},
         {"graph", "", "f(x)", "Draw a graph (comes in a later version)", nullptr},
     }};
 }
@@ -293,35 +413,74 @@ namespace lang {
         return result;
     }
 
-    std::string Get_help_text() {
-        std::string text = "Commands:";
+    std::vector<Command_help> Get_command_help() {
+        std::vector<Command_help> help;
         for (const Command& command : COMMANDS) {
             if (command.run == nullptr) {
-                continue;
+                continue; // Planned for a later version
             }
-            const std::string usage = "/" + std::string(command.name)
-                                    + (command.arguments.empty() ? "" : " " + std::string(command.arguments));
-            text += std::format("\n  {:<36}{}", usage, command.description); // Room for the longest usage and 2 spaces
+            std::string usage = "/" + std::string(command.name) + (command.arguments.empty() ? "" : " " + std::string(command.arguments));
+            if (!command.other_name.empty()) {
+                usage += " (/" + std::string(command.other_name) + ")";
+            }
+            help.push_back(Command_help{std::move(usage), std::string(command.description)});
         }
-        text += "\nThe settings commands only change this tab. Without a value they show it,"
-                "\nwith \"default\" the tab uses the value of the settings window again.";
+        return help;
+    }
+
+    std::string Get_help_text() {
+        std::string text = "Commands:";
+        for (const Command_help& command : Get_command_help()) {
+            text += std::format("\n  {:<36}{}", command.usage, command.description); // Room for the longest usage and 2 spaces
+        }
+        text += "\n" + std::string(SETTINGS_NOTE);
         return text;
     }
 
+    std::vector<Syntax_help> Get_syntax_help() {
+        return {
+            {"Numbers", "12   3.25   .5   1.5e10   2E-3", ""},
+            {"Operators", "+ - * / % ^", "2^3^2 = 2^9,  -2^2 = -4,  -7 % 3 = 2"},
+            {"Powers", "2^0.5   8^(2/3)   (-8)^(1/3)", "Exact when possible: 8^(2/3) = 4"},
+            {"Compare", "< > <= >= == !=", "Give 1 (true) or 0 (false)"},
+            {"Logic", "& | !", "0 is false, every other number is true"},
+            {"Brackets", "( )", "Multiply with *: 2*x, not 2x"},
+            {"Variables", "x = 5", "Then x * 2. Names are case-sensitive: x and X are two variables."},
+            {"Last result", "ans", "The result of the last line"},
+            {"Own functions", "f(x, y) := x*y + 2", "Then f(3, 5). Can call itself: fac(n) := If(n < 2, 1, n * fac(n - 1))"},
+            {"Functions", "Sqrt(2)   Max(1, 2, 3)", "Names work in any case: fac(5) = Fac(5). See /func."},
+            {"Constants", "Pi   E   G   C   U", "Sin(Pi/6) = 0.5 (angles in radians). E, G, C, U only as capitals."},
+        };
+    }
+
     std::string Get_syntax_text() {
-        std::string text = "Numbers:      12   3.25   .5   1.5e10   2E-3\n"
-               "Operators:    + - * / % ^      2^3^2 = 2^9,  -2^2 = -4,  -7 % 3 = 2\n"
-               "Compare:      < > <= >= == !=  give 1 (true) or 0 (false)\n"
-               "Logic:        & | !            0 is false, every other number is true\n"
-               "Brackets:     ( )              multiply with *: 2*x, not 2x\n"
-               "Variables:    x = 5            then x * 2\n"
-               "Last result:  ans\n"
-               "\"=\" means exact, \"\xE2\x89\x88\" means rounded (see /why). \"\xE2\x80\xA6\" means more digits follow.\n"
-               "Function names work in any case: fac(5) = Fac(5). Sqrt, Ln, Sin and Pi come in a later version.\n"
-               "Functions:";
-        for (const fn::Builtin& builtin : fn::Get_builtins()) {
-            text += std::format("\n  {:<32}{}", builtin.usage, builtin.description);
+        std::string text = "What you can type:";
+        for (const Syntax_help& row : Get_syntax_help()) {
+            std::string line = std::format("\n  {:<13}{:<32}{}", row.what + ":", row.example, row.note);
+            line.erase(line.find_last_not_of(' ') + 1); // No spaces at the end when there is no note
+            text += line;
         }
+        text += "\n" + std::string(RESULT_NOTE);
+        return text;
+    }
+
+    std::string Get_functions_text() {
+        std::string text = "Functions (names work in any case):";
+        for (std::size_t category = 0; category < fn::FUNCTION_CATEGORY_NAMES.size(); category++) {
+            text += "\n" + std::string(fn::FUNCTION_CATEGORY_NAMES[category]) + ":";
+            for (const fn::Builtin& builtin : fn::Get_builtins()) {
+                if (static_cast<std::size_t>(builtin.category) == category) {
+                    text += std::format("\n  {:<32}{}", builtin.usage, builtin.description);
+                }
+            }
+        }
+        text += "\nConstants:";
+        for (const fn::Constant& constant : fn::Get_constants()) {
+            text += std::format("\n  {:<32}{}", std::string(constant.name) + " = " + std::string(constant.shown),
+                                constant.description);
+        }
+        text += "\n" + std::string(CONSTANTS_NOTE);
+        text += "\n" + std::string(LATER_NOTE);
         return text;
     }
 }

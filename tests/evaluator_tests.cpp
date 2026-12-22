@@ -172,13 +172,13 @@ namespace {
         Check_text("Modulo by zero", Marked_error("5 % 0"), "5 % 0\n^^^^^ Division by zero (in %)");
         Check_text("0^-1", Marked_error("2 * 0^-1"), "2 * 0^-1\n    ^^^^ Division by zero (0 to a negative power)");
         Check_text("Bracket marked too", Marked_error("2 * (1/0)"), "2 * (1/0)\n    ^^^^^ Division by zero");
-        Check_text("Broken power", Marked_error("1 + 2^0.5"), "1 + 2^0.5\n    ^^^^^ ^ with an exponent that is not a whole number is not supported yet");
+        Check_text("No real power", Marked_error("1 + (-2)^0.5"), "1 + (-2)^0.5\n    ^^^^^^^^ A negative number to this power has no real result");
         Check_text("Too big", Marked_error("1 + 1e9999999999999999"),
                    "1 + 1e9999999999999999\n    ^^^^^^^^^^^^^^^^^^ The number is too big");
         Check_text("Too big power", Marked_error("10^(10^16)"), "10^(10^16)\n^^^^^^^^^^ The number is too big");
         Check_text("No function", Marked_error("1 + f(2)"), "1 + f(2)\n    ^ There is no function \"f\"");
         Check_text("Lists", Marked_error("1 + [1, 2]"), "1 + [1, 2]\n    ^^^^^^ Lists are not supported yet");
-        Check_text("Define", Marked_error("f(x) := x"), "f(x) := x\n^^^^^^^^^ User functions are not supported yet");
+        Check_text("Define with an assignment", Marked_error("f(x) := y = x"), "f(x) := y = x\n          ^ A function can not change variables, it only calculates a value");
         Session session;
         Result(session, "x = 2");
         Check_text("Variable call", Marked_error(session, "x(3)"), "x(3)\n^ \"x\" is a variable, not a function");

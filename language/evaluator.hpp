@@ -3,6 +3,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -17,18 +18,36 @@ namespace lang {
     // What a calculation gives. Lists come with milestone 7 (docs/PLAN.md, section 5.3).
     using Value = num::Number;
 
-    // The values of one session
+    // f(x, y) := x*y + 2 (docs/PLAN.md, section 5.2)
+    struct User_function {
+        std::string text;                            // The definition as typed, for /vars, files and error marks
+        std::shared_ptr<const dLanguage::Node> tree; // The DEFINE node of "text": parameter names, then the body
+
+        const std::string& Get_name() const { return this->tree->text; }
+        std::size_t Get_parameter_count() const { return this->tree->children.size() - 1; }
+        const std::string& Get_parameter(std::size_t index) const { return this->tree->children[index]->text; }
+        const dLanguage::Node& Get_body() const { return *this->tree->children.back(); }
+        std::string Get_head() const; // "f(x, y)"
+    };
+
+    // The values of one session. A name is either a variable or a function, never both.
     struct Variables {
-        std::map<std::string, Value, std::less<>> values; // User names are case-sensitive
-        std::optional<Value> ans;                         // The last result
+        std::map<std::string, Value, std::less<>> values;           // User names are case-sensitive
+        std::map<std::string, User_function, std::less<>> functions;
+        std::optional<Value> ans;                                   // The last result
     };
 
     struct Evaluation {
-        Value value;
+        Value value;                                        // 0 for a definition
         std::map<std::string, Value, std::less<>> assigned; // "x = ..." in this line, stored only if no error came
         std::vector<dLanguage::Loss> losses;                // Where exactness was lost, each place once
         std::mt19937_64 random;                             // The generator after the line (Random moves it on)
+        std::optional<User_function> defined = {};          // "f(x) := ..." defines this instead of calculating
     };
+
+    // Checks a definition "f(x) := ..." and makes the function from it. "text" is the line, "tree" its DEFINE node.
+    // Throws a Language_error, for example when the body assigns a variable.
+    User_function Make_user_function(std::string_view text, std::shared_ptr<const dLanguage::Node> tree);
 
     // Calculates a tree. Does not change the variables: assignments are returned, so a line with an error
     // changes nothing. Throws a Language_error that points at the node where the error happened.

@@ -54,6 +54,7 @@ namespace {
     const char* const A_HELP = "a: in Auto notation, numbers from 10^a are shown in scientific notation";
     const char* const B_HELP = "b: in Auto notation, numbers below 10^-b are shown in scientific notation";
     const char* const FRACTION_HELP = "Shows a short fraction behind a number that was cut: 0.3333333333... (1/3)";
+    const char* const TIME_HELP = "Shows behind every result how long the calculation took";
 
     void Draw_defaults(dSettings::App_settings& settings) {
         dSettings::Calculation_settings& defaults = settings.defaults;
@@ -70,6 +71,8 @@ namespace {
         Input_integer("b, scientific below 10^-b", defaults.output.scientific_below, lang::SCIENTIFIC_LIMIT_RANGE, B_HELP);
         ImGui::Checkbox("Fraction behind the number", &defaults.output.show_fraction);
         Help_marker(FRACTION_HELP);
+        ImGui::Checkbox("Time behind the result", &defaults.show_time);
+        Help_marker(TIME_HELP);
 
         ImGui::SeparatorText("Window");
         Input_integer("Font size", settings.font_size, lang::FONT_SIZE_RANGE, "In pixels, before the scale");
@@ -128,6 +131,10 @@ namespace {
         Optional_setting<bool>("Fraction", session.show_fraction, defaults.output.show_fraction, [](bool& value) {
             ImGui::Checkbox("Fraction behind the number", &value);
             Help_marker(FRACTION_HELP);
+        });
+        Optional_setting<bool>("Time", session.show_time, defaults.show_time, [](bool& value) {
+            ImGui::Checkbox("Time behind the result", &value);
+            Help_marker(TIME_HELP);
         });
         ImGui::Spacing();
         if (ImGui::Button("Use the defaults for everything")) {

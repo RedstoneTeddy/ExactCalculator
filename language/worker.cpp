@@ -42,12 +42,17 @@ namespace {
         result.input = job->input;
         result.settings = job->settings;
         try {
+            const auto calculation_start = std::chrono::steady_clock::now();
             result.evaluation = lang::Calculate_line(job->input, *job->variables, job->settings.precision, job->random, &job->cancel);
-            result.result_text = lang::Result_to_text(result.evaluation->value, job->settings.output, job->settings.precision);
+            result.calculation_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - calculation_start).count();
+            if (!result.evaluation->defined) {
+                result.result_text = lang::Result_to_text(result.evaluation->value, job->settings.output, job->settings.precision);
+            }
         } catch (const lang::Language_error& e) {
             result.evaluation.reset();
             result.error = e.what();
             result.error_span = e.Get_span();
+            result.error_detail = e.Get_detail();
         } catch (const std::bad_alloc&) {
             result.evaluation.reset();
             result.error = "Not enough memory for this calculation";

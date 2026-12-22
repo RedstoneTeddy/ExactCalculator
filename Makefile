@@ -150,7 +150,7 @@ WINDOWS_OBJECTS := $(foreach source,$(APP_SRC),$(call windows_object,$(source)))
 ifeq ($(OS),Windows_NT)
   host_object = $(call windows_object,$(1))
   HOST_LINK   = $(WIN_CC) $(WIN_CFLAGS)
-  HOST_LIBS   = -static
+  HOST_LIBS   = -static $(WINDOWS_STACK)
   EXE         = .exe
 else
   host_object = $(call linux_object,$(1))
@@ -184,8 +184,11 @@ WINDOWS_OUTPUT = "output/ExactCalculator.exe"
 # -----------------------------------------------------------------------------
 # 6. Libraries to link against
 # -----------------------------------------------------------------------------
+# Windows gives every thread only 2 MB of stack, Linux 8 MB. Recursive user functions need more, so Windows
+# threads get 64 MB. That is only reserved address space; memory is used only as far as the stack really grows.
+WINDOWS_STACK = -Wl,--stack,67108864
 LINUX_LIBS   = -lglfw -lGL -ldl -lpthread $(LINUX_FT_LIBS)
-WINDOWS_LIBS = -lglfw3 -lopengl32 -lole32 -luuid $(WIN_FT_LIBS) -static-libgcc -static-libstdc++ -lwinpthread
+WINDOWS_LIBS = $(WINDOWS_STACK) -lglfw3 -lopengl32 -lole32 -luuid $(WIN_FT_LIBS) -static-libgcc -static-libstdc++ -lwinpthread
 WINDOWS_RUNTIME_DLL_DIR = C:/msys64/mingw64/bin
 WINDOWS_RUNTIME_DLLS = libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll libfreetype-6.dll libbrotlidec.dll libbrotlicommon.dll libbz2-1.dll libharfbuzz-0.dll libpng16-16.dll zlib1.dll libglib-2.0-0.dll libgraphite2.dll libintl-8.dll libiconv-2.dll libpcre2-8-0.dll
 

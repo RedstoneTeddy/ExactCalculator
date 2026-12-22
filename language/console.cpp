@@ -1,7 +1,13 @@
 #include "console.hpp"
 
+#include <algorithm>
 #include <format>
+#include <span>
+#include <string_view>
 
+#include "../functions/builtins.hpp"
+#include "../functions/constants.hpp"
+#include "../utilities/file_handler.hpp"
 #include "commands.hpp"
 #include "language_error.hpp"
 #include "settings.hpp"
@@ -19,9 +25,46 @@ namespace {
         const std::size_t end = text.find_last_not_of(" \t\r\n");
         return text.substr(start, end - start + 1);
     }
+
+    // "Defined f(x)", "Changed f(x)", with what it replaces or hides
+    std::string Describe_definition(const lang::User_function& function, const lang::Variables& before) {
+        const std::string& name = function.Get_name();
+        std::string text = (before.functions.contains(name) ? "Changed " : "Defined ") + function.Get_head();
+        if (before.values.contains(name)) {
+            text += " (the variable " + name + " is deleted)";
+        }
+        if (const fn::Builtin* builtin = fn::Find_builtin(name)) {
+            text += " (it hides the built-in " + std::string(builtin->name) + ")";
+        } else if (const fn::Constant* constant = fn::Find_constant(name)) {
+            text += " (it hides the constant " + std::string(constant->name) + ")";
+        }
+        return text;
+    }
 }
 
 namespace lang {
+
+    std::filesystem::path Get_default_sessions_folder() {
+        return util::Get_program_folder() / "sessions";
+    }
+
+    bool Console::Is_empty() const {
+        const Variables& variables = this->session.Get_variables();
+        return this->lines.empty() && variables.values.empty() && variables.functions.empty() && !variables.ans;
+    }
+
+    std::string Format_duration(double seconds) {
+        if (seconds < 0.01) {
+            return std::format("{:.3f} ms", seconds * 1000.0);
+        }
+        if (seconds < 1.0) {
+            return std::format("{:.1f} ms", seconds * 1000.0);
+        }
+        if (seconds < 100.0) {
+            return std::format("{:.2f} s", seconds);
+        }
+        return std::format("{:.0f} s", seconds);
+    }
 
     bool Console::Submit(const std::string& input, const dSettings::Calculation_settings& defaults) {
         if (this->worker.Is_busy()) {
@@ -37,10 +80,22 @@ namespace lang {
         this->Add_line(dConsole::Line_kind::INPUT, line);
 
         if (line.starts_with('/')) {
-            Command_context context{this->session, this->settings, defaults};
+            // Without the line of this command: a saved file should not end with "> /save"
+            const std::span<const dConsole::Line> before(this->lines.data(), this->lines.size() - 1);
+            Command_context context{this->session, this->settings, defaults, before, this->inputs, &this->file, this->sessions_folder};
             Command_result result = Run_command(line, context);
             if (result.clear_console) {
                 this->lines.clear();
+            }
+            if (result.loaded_lines) {
+                // The loaded lines, then this command and what it says
+                dConsole::Line command_line = std::move(this->lines.back());
+                this->lines = std::move(*result.loaded_lines);
+                this->lines.push_back(std::move(command_line));
+            }
+            if (result.loaded_inputs) {
+                this->inputs = std::move(*result.loaded_inputs);
+                this->inputs.push_back(line);
             }
             this->exit_requested = this->exit_requested || result.exit;
             for (dConsole::Line& output : result.lines) {
@@ -59,16 +114,25 @@ namespace lang {
         if (!result) {
             return;
         }
-        if (result->evaluation) {
+        const bool show_time = result->evaluation && result->settings.show_time;
+        if (result->evaluation && result->evaluation->defined) {
+            const std::string text = Describe_definition(*result->evaluation->defined, this->session.Get_variables());
+            this->session.Commit(result->input, *result->evaluation);
+            this->Add_line(dConsole::Line_kind::INFO, text);
+        } else if (result->evaluation) {
             this->session.Commit(result->input, *result->evaluation);
             const bool exact = result->evaluation->value.Is_exact();
             this->Add_line(exact ? dConsole::Line_kind::RESULT : dConsole::Line_kind::ROUNDED, std::move(result->result_text));
+            if (show_time) {
+                this->lines.back().note = "(" + Format_duration(result->calculation_seconds) + ")";
+            }
         } else if (result->error_span) {
             this->Add_line(dConsole::Line_kind::ERROR, Make_mark_line(result->input, *result->error_span, result->error));
+            this->Add_text_lines(dConsole::Line_kind::ERROR, result->error_detail);
         } else {
             this->Add_line(dConsole::Line_kind::ERROR, result->error);
         }
-        if (result->seconds >= SHOW_TIME_AFTER_SECONDS) {
+        if (!show_time && result->seconds >= SHOW_TIME_AFTER_SECONDS) {
             this->Add_line(dConsole::Line_kind::INFO, std::format("(took {:.1f} s)", result->seconds));
         }
     }
@@ -85,6 +149,15 @@ namespace lang {
         const bool done = this->worker.Wait(timeout);
         this->Update();
         return done;
+    }
+
+    void Console::Add_text_lines(dConsole::Line_kind kind, std::string_view text) {
+        std::size_t start = 0;
+        while (start < text.size()) {
+            const std::size_t end = std::min(text.find('\n', start), text.size());
+            this->Add_line(kind, std::string(text.substr(start, end - start)));
+            start = end + 1;
+        }
     }
 
     void Console::Add_line(dConsole::Line_kind kind, std::string text) {

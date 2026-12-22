@@ -5,13 +5,18 @@
 #include <iostream>
 #include <random>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "../functions/real_math.hpp"
+#include "../functions/trig_math.hpp"
 #include "../number/big_int.hpp"
 #include "../number/number.hpp"
 #include "../number/number_text.hpp"
 
 // Run with "make benchmark". Measures how fast the number core is with 100, 1000 and 10000 digits,
-// so we see when a faster algorithm (like Karatsuba for *) is needed.
+// so we see when a faster algorithm (like Karatsuba for *) is needed. It also compares the three ways to
+// calculate x^(p/q) (functions/real_math.hpp), which decided when the calculator uses which one.
 
 // "Library-private" functions
 namespace {
@@ -32,7 +37,7 @@ namespace {
             }
             best_seconds_per_call = std::min(best_seconds_per_call, seconds / static_cast<double>(calls));
         }
-        std::cout << std::format("{:<44}{:>14.3f} us", name, best_seconds_per_call * 1e6) << std::endl;
+        std::cout << std::format("{:<52}{:>14.3f} us", name, best_seconds_per_call * 1e6) << std::endl;
     }
 
     std::string Random_digits(std::mt19937_64& random, int count) {
@@ -73,17 +78,56 @@ namespace {
         Measure("Number: decimal ^ 100" + size, [&] { (void)num::Power(decimal, num::Number::From_int(100), precision); });
         Measure("Number: to text, 10 digits" + size, [&] { (void)num::To_text(decimal, dNumber::Output_settings{}, precision); });
     }
+
+    void Measure_functions(int digits) {
+        const num::Decimal two{num::BigInt(2), 0};
+        const std::string size = std::format(" ({} digits)", digits);
+        Measure("Sqrt(2)" + size, [&] { (void)fn::Root_of_decimal(two, 2, digits, nullptr); });
+        Measure("Exp(2)" + size, [&] { (void)fn::Exp_of_decimal(two, digits, nullptr); });
+        Measure("Ln(2)" + size, [&] { (void)fn::Ln_of_decimal(two, digits, nullptr); });
+        Measure("Ln(10), the constant" + size, [&] { (void)fn::Ln10(digits, nullptr); });
+        Measure("Pi" + size, [&] { (void)fn::Pi(digits, nullptr); });
+        Measure("E" + size, [&] { (void)fn::E(digits, nullptr); });
+        Measure("Sin(2) and Cos(2)" + size, [&] { (void)fn::Sin_cos_of_decimal(two, digits, nullptr); });
+        const num::Decimal small{num::BigInt(3), -1};
+        Measure("Sin(0.3) and Cos(0.3)" + size, [&] { (void)fn::Sin_cos_of_decimal(small, digits, nullptr); });
+        const num::Decimal big = num::Make_decimal(num::BigInt(1), 50, 1).value;
+        Measure("Sin(10^50) and Cos(10^50)" + size, [&] { (void)fn::Sin_cos_of_decimal(big, digits, nullptr); });
+        Measure("Atan(2)" + size, [&] { (void)fn::Atan_of_decimal(two, digits, nullptr); });
+        Measure("Asin(0.3)" + size, [&] { (void)fn::Asin_of_decimal(small, digits, nullptr); });
+    }
+
+    // x^(p/q) in the three ways. The bit method is only measured up to 1000 digits: it gets slow.
+    void Measure_powers(int digits) {
+        const num::Decimal five{num::BigInt(5), 0};
+        for (const auto& [p, q] : std::vector<std::pair<std::int64_t, std::int64_t>>{{1, 3}, {539, 250}, {1, 7919}, {999'999, 1000}}) {
+            const num::Fraction exponent = num::Make_fraction(num::BigInt(p), num::BigInt(q));
+            const num::Decimal exponent_decimal = num::Fraction_to_decimal(exponent, digits + 30).value;
+            const std::string what = std::format("5^({}/{}) ({} digits) ", p, q, digits);
+            Measure(what + "by root", [&] { (void)fn::Power_by_root(five, p, static_cast<std::uint64_t>(q), digits, nullptr); });
+            Measure(what + "by Exp, Ln", [&] { (void)fn::Power_by_exp_ln(five, exponent_decimal, digits, nullptr); });
+            if (digits <= 1000) {
+                Measure(what + "by square roots", [&] { (void)fn::Power_by_square_roots(five, exponent, digits, nullptr); });
+            }
+        }
+    }
 }
 
 
 int main() {
     std::mt19937_64 random(12345); // Fixed, so every run measures the same numbers
-    std::cout << std::format("{:<44}{:>17}", "What", "Time per call") << std::endl;
+    std::cout << std::format("{:<52}{:>17}", "What", "Time per call") << std::endl;
     for (const int digits : {100, 1000, 10000}) {
         Measure_big_int(random, digits);
     }
     for (const int digits : {100, 1000, 10000}) {
         Measure_number(digits);
+    }
+    for (const int digits : {100, 1000, 10000}) {
+        Measure_functions(digits);
+    }
+    for (const int digits : {100, 1000, 10000}) {
+        Measure_powers(digits);
     }
     return 0;
 }

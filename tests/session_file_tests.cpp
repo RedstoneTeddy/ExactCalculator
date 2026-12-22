@@ -1,0 +1,293 @@
+#include "test_tools.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <random>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "../language/commands.hpp"
+#include "../language/console.hpp"
+#include "../language/session_file.hpp"
+#include "../utilities/file_handler.hpp"
+#include "calculation_tools.hpp"
+
+// Tests for session files: language/session_file, /save and /load
+
+using namespace calculation_tests;
+using dConsole::Line_kind;
+using lang::Session_state;
+
+// "Library-private" functions
+namespace {
+    constexpr auto TIMEOUT = std::chrono::seconds(20); // Only reached when something is broken
+
+    // A new empty folder in the temp folder of the system, deleted again at the end of the test
+    class Temporary_folder {
+    public:
+        Temporary_folder() {
+            const auto number = std::random_device{}();
+            this->path = std::filesystem::temp_directory_path() / ("exact_calculator_test_" + std::to_string(number));
+            std::filesystem::create_directories(this->path);
+        }
+        ~Temporary_folder() {
+            std::error_code ignored;
+            std::filesystem::remove_all(this->path, ignored);
+        }
+        Temporary_folder(const Temporary_folder&) = delete;
+        Temporary_folder& operator=(const Temporary_folder&) = delete;
+
+        const std::filesystem::path& Get() const { return this->path; }
+
+    private:
+        std::filesystem::path path;
+    };
+
+    bool Same_value(const Number& a, const Number& b) {
+        if (a.Is_exact() != b.Is_exact() || a.Is_fraction() != b.Is_fraction()) {
+            return false;
+        }
+        return a.Is_fraction() ? a.Get_fraction() == b.Get_fraction() : a.Get_decimal() == b.Get_decimal();
+    }
+
+    // Through the file and back
+    Session_state Round_trip(const Session_state& state, std::vector<std::string>& problems) {
+        return lang::Session_from_json(lang::Session_to_json(state), problems);
+    }
+
+    // Runs one line in the console and waits; the lines after its input line, one per line
+    std::string Run(lang::Console& console, const std::string& input) {
+        Check("Submit " + input, console.Submit(input, {}));
+        Check("Done in time: " + input, console.Wait(TIMEOUT));
+        const auto& lines = console.Get_lines();
+        std::size_t start = lines.size();
+        while (start > 0 && lines[start - 1].kind != Line_kind::INPUT) {
+            start--;
+        }
+        std::string text;
+        for (std::size_t i = start; i < lines.size(); i++) {
+            text += (text.empty() ? "" : "\n") + lines[i].text;
+        }
+        return text;
+    }
+
+    // Every digit, like Exact() of calculation_tools, but in this session
+    std::string Exact_in(Session& session, std::string_view input) {
+        const Number value = session.Calculate(input, DEFAULT).value;
+        const std::string start = value.Is_exact() ? "" : "~";
+        return start + (value.Is_fraction() ? num::To_text(value.Get_fraction()) : value.Get_decimal().mantissa.To_text() + "e"
+                                                                                + std::to_string(value.Get_decimal().exponent));
+    }
+
+    void Test_values() {
+        Session session(SEED);
+        const std::vector<std::string> inputs = {
+            "0", "-7", "1/3", "-22/7", "2^400", "1/(3^200)", "Sqrt(2)", "-Pi * 10^500", "Exp(-2000)", "Cos(0 * Pi)",
+            "10^-300", "123456789/1000 * 10^-40", "G", "U * 1e30",
+        };
+        Session_state state;
+        for (std::size_t i = 0; i < inputs.size(); i++) {
+            state.variables.values.insert_or_assign("v" + std::to_string(i), session.Calculate(inputs[i], DEFAULT).value);
+        }
+        // A fraction with more digits than N + G now: loading must not round it
+        state.variables.values.insert_or_assign("long", Number::From_fraction(
+            num::Make_fraction(num::BigInt::From_text(std::string(300, '7')), num::BigInt(3)), Precision{400, 0}));
+        state.variables.ans = session.Calculate("Sqrt(3)", DEFAULT).value;
+
+        std::vector<std::string> problems;
+        const Session_state loaded = Round_trip(state, problems);
+        Check_equal("No problems", problems.size(), std::size_t{0});
+        Check_equal("Count", loaded.variables.values.size(), state.variables.values.size());
+        for (const auto& [name, value] : state.variables.values) {
+            Check("Same " + name, loaded.variables.values.contains(name) && Same_value(loaded.variables.values.at(name), value));
+        }
+        Check("ans", loaded.variables.ans && Same_value(*loaded.variables.ans, *state.variables.ans));
+        Check("Long stays a fraction", loaded.variables.values.at("long").Is_fraction());
+    }
+
+    void Test_whole_state() {
+        Session session(SEED);
+        session.Calculate("x = 1/3", DEFAULT);
+        session.Calculate("f(t, u) := t^2 + x*u", DEFAULT);
+        session.Calculate("sq(n) := If(n < 1, 0, sq(n - 1) + 2*n - 1)", DEFAULT);
+        session.Calculate("r(a) := Sqrt(a) + 1", DEFAULT);
+        session.Calculate("3 * r(2) + Pi", DEFAULT);
+
+        Session_state state{session.Get_variables(), session.Get_last_input(), session.Get_last_losses(), {}, {}, {}};
+        state.settings.significant_digits = 30;
+        state.settings.notation = dNumber::Notation::SCIENTIFIC;
+        state.settings.show_time = true;
+        state.lines = {{Line_kind::INPUT, "x = 1/3"}, {Line_kind::RESULT, "= 0.3333333333\xE2\x80\xA6 (1/3)", "(0.012 ms)"},
+                       {Line_kind::ROUNDED, "\xE2\x89\x88 1"}, {Line_kind::ERROR, "^ oops"}, {Line_kind::INFO, "Defined f(t, u)"}};
+        state.inputs = {"x = 1/3", "f(t, u) := t^2 + x*u", "/save test"};
+
+        std::vector<std::string> problems;
+        const Session_state loaded = Round_trip(state, problems);
+        Check_equal("No problems", problems.size(), std::size_t{0});
+        Check_text("Same file again", lang::Session_to_json(loaded), lang::Session_to_json(state));
+        Check("Settings", loaded.settings == state.settings);
+        Check("Unset settings stay unset", !loaded.settings.guard_percent && !loaded.settings.show_fraction);
+        Check_equal("Lines", loaded.lines.size(), state.lines.size());
+        Check_text("Note", loaded.lines[1].note, "(0.012 ms)");
+        Check("Kinds", loaded.lines[2].kind == Line_kind::ROUNDED && loaded.lines[3].kind == Line_kind::ERROR);
+        Check("Inputs", loaded.inputs == state.inputs);
+
+        // The loaded session calculates like the old one
+        Session restored(SEED);
+        restored.Restore(loaded.variables, loaded.last_input, loaded.last_losses);
+        Check_text("ans", lang::Result_to_text(*restored.Get_variables().ans, {}, DEFAULT),
+                   lang::Result_to_text(*session.Get_variables().ans, {}, DEFAULT));
+        Check_text("/why", restored.Explain_last_result(), session.Explain_last_result());
+        Check("/why inside the function", restored.Explain_last_result().contains("Rounded inside r:"));
+        Check_text("Function", Exact_in(restored, "f(3, 6)"), "11");
+        Check_text("Recursive function", Exact_in(restored, "sq(12)"), "144");
+    }
+
+    void Test_broken_files() {
+        std::vector<std::string> problems;
+        Check_error("Not JSON", "The file is not valid JSON", [&] { lang::Session_from_json("{ broken", problems); });
+        Check_error("settings.json", "This is not a session file", [&] {
+            lang::Session_from_json(R"({"version": 1, "defaults": {}})", problems);
+        });
+        Check_error("No version", "no valid version", [&] {
+            lang::Session_from_json(R"({"program": "ExactCalculator", "kind": "session"})", problems);
+        });
+
+        // Broken parts are left out, the rest is loaded
+        const std::string text = R"({
+            "program": "ExactCalculator", "kind": "session", "version": 99,
+            "settings": {"significant_digits": 0, "output_digits": 15, "notation": "Fancy", "show_time": "yes"},
+            "variables": {
+                "good": {"fraction": "-6/4", "exact": true},
+                "rounded": {"decimal": "15e-1", "exact": false},
+                "1x": {"fraction": "1", "exact": true},
+                "ans": {"fraction": "1", "exact": true},
+                "no_exact": {"fraction": "1"},
+                "zero": {"fraction": "1/0", "exact": true},
+                "text": {"fraction": "abc", "exact": true},
+                "exponent": {"decimal": "15ex", "exact": false},
+                "both": {"fraction": "2", "exact": true}
+            },
+            "functions": ["f(x) := x + good", "g(x) := y = x", "1 + 2", "both(t) := t", 5],
+            "ans": {"nothing": 1},
+            "why": {"losses": []},
+            "inputs": ["a", 3, "b"],
+            "lines": [{"kind": "Result", "text": "= 1"}, {"kind": "Strange", "text": "?"}, {"text": "no kind"}]
+        })";
+        problems.clear();
+        const Session_state state = lang::Session_from_json(text, problems);
+        const std::vector<std::string> expected_problems = {
+            "The file is from a newer version of ExactCalculator, some parts may be missing",
+            "The setting significant_digits must be a whole number from 1 to 1000000, the default is used",
+            "The setting notation must be \"Auto\", \"Plain\" or \"Scientific\", the default is used",
+            "The setting show_time must be true or false, the default is used",
+            "\"1x\" is not a valid variable name, it was left out",
+            "\"ans\" is not a valid variable name, it was left out",
+            "The variable exponent was left out: the exponent \"x\" is not a whole number",
+            "The variable no_exact was left out: \"exact\" must be true or false",
+            "The variable text was left out: ",
+            "The variable zero was left out: the denominator is 0",
+            "The function \"g(x) := y = x\" was left out: A function can not change variables, it only calculates a value",
+            "The function \"1 + 2\" was left out: it is not a definition like f(x) := x^2",
+            "both is a variable and a function in the file, the function was kept",
+            "A function is not a text, it was left out",
+            "ans was left out: \"exact\" must be true or false",
+            "/why for the last result was left out: \"input\" must be a text",
+            "2 console lines could not be read and were left out",
+        };
+        Check_equal("Problem count", problems.size(), expected_problems.size());
+        for (std::size_t i = 0; i < problems.size(); i++) {
+            // The reason of a bad number comes from BigInt, so only its start is checked
+            Check_text("Problem " + std::to_string(i), problems[i].substr(0, std::min(problems[i].size(), expected_problems[i].size())),
+                       expected_problems[i]);
+        }
+        Check_equal("Variables kept", state.variables.values.size(), std::size_t{2});
+        Check("good", state.variables.values.at("good").Get_fraction() == num::Make_fraction(num::BigInt(-3), num::BigInt(2)));
+        Check("rounded", !state.variables.values.at("rounded").Is_exact());
+        Check("Functions kept", state.variables.functions.size() == 2 && state.variables.functions.contains("both"));
+        Check("Setting kept", state.settings.output_digits == 15 && !state.settings.significant_digits);
+        Check("Inputs", state.inputs == std::vector<std::string>{"a", "b"});
+        Check_equal("Lines kept", state.lines.size(), std::size_t{1});
+    }
+
+    void Test_paths() {
+        const std::filesystem::path folder = std::filesystem::temp_directory_path() / "sessions";
+        Check("Name", lang::Get_session_path(folder, "test") == folder / "test.json");
+        Check("Spaces", lang::Get_session_path(folder, "my test") == folder / "my test.json");
+        Check("Extension kept", lang::Get_session_path(folder, "test.session") == folder / "test.session");
+        Check("Sub folder", lang::Get_session_path(folder, "old/test") == folder / "old" / "test.json");
+        const std::filesystem::path full = folder.parent_path() / "elsewhere" / "x";
+        Check("Full path", lang::Get_session_path(folder, util::Path_to_text(full)) == full.string() + ".json");
+        Check("Umlaut", lang::Get_session_path(folder, "R\xC3\xA4tsel") == folder / util::Text_to_path("R\xC3\xA4tsel.json"));
+
+        Temporary_folder temporary;
+        Check("Missing folder", lang::List_session_files(temporary.Get() / "missing").empty());
+        util::Write_file(temporary.Get() / "b.json", "{}");
+        util::Write_file(temporary.Get() / "a.json", "{}");
+        util::Write_file(temporary.Get() / "notes.txt", "");
+        std::filesystem::create_directories(temporary.Get() / "folder.json");
+        Check("List", lang::List_session_files(temporary.Get()) == std::vector<std::string>{"a", "b"});
+    }
+
+    void Test_commands() {
+        Temporary_folder temporary;
+        const std::filesystem::path file = temporary.Get() / "my test.json";
+
+        lang::Console first;
+        first.Set_sessions_folder(temporary.Get());
+        Check_text("Nothing saved", Run(first, "/load"),
+                   "There are no saved sessions in " + util::Path_to_text(temporary.Get()) + " yet. Save one with /save name.");
+        Check_text("No name", Run(first, "/save"), "Write a name, like /save my_session");
+        Run(first, "x = 1/3");
+        Run(first, "f(t) := t^2 + x");
+        Run(first, "/digits 30");
+        Run(first, "y = Sqrt(2)");
+        Check_text("Save", Run(first, "/save my test"), "Saved to " + util::Path_to_text(file));
+        Check("File", std::filesystem::exists(file) && first.Get_file() == file);
+        Check_text("Save again", Run(first, "/save"), "Saved to " + util::Path_to_text(file));
+
+        lang::Console second;
+        second.Set_sessions_folder(temporary.Get());
+        Run(second, "z = 5");
+        Check_text("List", Run(second, "/load"),
+                   "Saved sessions in " + util::Path_to_text(temporary.Get()) + ":\n  my test\nLoad one with /load name");
+        Check_text("Load", Run(second, "/load my test"), "Loaded " + util::Path_to_text(file) + ": 2 variables, 1 function");
+        Check("Old variable gone", !second.Get_session().Get_variables().values.contains("z"));
+        Check_text("Function", Run(second, "f(3) == 28/3"), "= 1");
+        Check("Rounded value", Run(second, "y").starts_with("\xE2\x89\x88 1.414213562"));
+        Check_text("Setting", Run(second, "/digits"), "N (significant digits) = 30 (this tab)");
+        Check("File of the tab", second.Get_file() == file);
+        // The lines of the first console, then the /load line; without the /save lines
+        const auto& lines = second.Get_lines();
+        Check_text("First line", lines.at(0).text, "/load");
+        Check("Lines of the first console", std::ranges::any_of(lines, [](const dConsole::Line& line) { return line.text == "y = Sqrt(2)"; }));
+        Check("No old line", std::ranges::none_of(lines, [](const dConsole::Line& line) { return line.text == "z = 5"; }));
+        Check("Inputs", second.Get_inputs().at(second.Get_inputs().size() - 4) == "/load my test"
+                        && second.Get_inputs().front() == "/load");
+
+        // Another tab replaces the file: it says so
+        lang::Console third;
+        third.Set_sessions_folder(temporary.Get());
+        Check_text("Replace", Run(third, "/save my test"), "Saved to " + util::Path_to_text(file) + " (the old file was replaced)");
+
+        // Errors change nothing
+        Check_text("Missing", Run(second, "/load nothing"),
+                   "There is no file " + util::Path_to_text(temporary.Get() / "nothing.json") + " (see /load for the saved sessions)");
+        util::Write_file(temporary.Get() / "broken.json", "not json");
+        Check_text("Broken", Run(second, "/load broken"), "Could not load " + util::Path_to_text(temporary.Get() / "broken.json")
+                                                         + ": The file is not valid JSON");
+        Check("Still loaded", second.Get_session().Get_variables().values.contains("y") && second.Get_file() == file);
+        Check("Help", lang::Get_help_text().contains("/save [name]") && lang::Get_help_text().contains("/load [name]"));
+    }
+}
+
+std::vector<Test> Get_session_file_tests() {
+    return {
+        Make_test("Session files: values keep every digit", Test_values),
+        Make_test("Session files: variables, functions, settings and lines", Test_whole_state),
+        Make_test("Session files: broken files", Test_broken_files),
+        Make_test("Session files: paths and the list", Test_paths),
+        Make_test("Session files: /save and /load", Test_commands),
+    };
+}

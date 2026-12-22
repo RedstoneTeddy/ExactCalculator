@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,12 @@ namespace lang {
 
     // Older lines are removed beyond this, so a long session does not make every frame slow
     constexpr std::size_t MAX_CONSOLE_LINES = 20000;
+
+    // "0.052 ms", "12.3 ms", "2.50 s", "125 s"
+    std::string Format_duration(double seconds);
+
+    // "sessions" next to the program: where "/save name" writes
+    std::filesystem::path Get_default_sessions_folder();
 
     // Everything of one console tab without the window: the session, its own settings, the lines it shows,
     // the inputs for the up and down keys, and the worker thread.
@@ -39,6 +46,13 @@ namespace lang {
 
         bool Wants_to_exit() const { return this->exit_requested; } // After /exit
 
+        // /save and /load. The file is empty until the tab was saved or loaded once.
+        const std::filesystem::path& Get_file() const { return this->file; }
+        const std::filesystem::path& Get_sessions_folder() const { return this->sessions_folder; }
+        void Set_sessions_folder(std::filesystem::path folder) { this->sessions_folder = std::move(folder); }
+        // Nothing to lose: no lines and no variables. The menu loads into such a tab instead of opening a new one.
+        bool Is_empty() const;
+
     private:
         Session session;
         dSettings::Session_settings settings;
@@ -46,8 +60,11 @@ namespace lang {
         std::vector<dConsole::Line> lines;
         std::vector<std::string> inputs;
         bool exit_requested = false;
+        std::filesystem::path file;
+        std::filesystem::path sessions_folder = Get_default_sessions_folder();
 
         void Add_line(dConsole::Line_kind kind, std::string text);
+        void Add_text_lines(dConsole::Line_kind kind, std::string_view text); // One line for each "\n" part; nothing for ""
         void Limit_lines();
     };
 }

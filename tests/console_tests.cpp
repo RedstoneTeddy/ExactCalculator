@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "../functions/builtins.hpp"
+#include "../functions/constants.hpp"
 #include "../language/commands.hpp"
 #include "../language/console.hpp"
 #include "../language/language_error.hpp"
@@ -87,6 +89,7 @@ namespace {
         settings.defaults.output.scientific_from = 4;
         settings.defaults.output.scientific_below = 7;
         settings.defaults.output.show_fraction = false;
+        settings.defaults.show_time = true;
         settings.font_size = 22;
         settings.ui_scale = 150;
         std::vector<std::string> problems;
@@ -105,7 +108,7 @@ namespace {
         problems.clear();
         const dSettings::App_settings partly = lang::App_settings_from_json(
             R"({"defaults": {"significant_digits": 0, "guard_percent": "a", "output_digits": 12, "notation": "plain",
-                "scientific_from": 1.5, "show_fraction": 1}, "font_size": 1000, "ui_scale": 120, "unknown": 5})", problems);
+                "scientific_from": 1.5, "show_fraction": 1, "show_time": "yes"}, "font_size": 1000, "ui_scale": 120, "unknown": 5})", problems);
         Check_equal("Bad N", partly.defaults.significant_digits, 100);
         Check_equal("Bad G", partly.defaults.guard_percent, 20);
         Check_equal("Good D", partly.defaults.output.output_digits, 12);
@@ -114,7 +117,8 @@ namespace {
         Check("Bad fraction", partly.defaults.output.show_fraction);
         Check_equal("Bad font size", partly.font_size, 18);
         Check_equal("Good scale", partly.ui_scale, 120);
-        Check_equal("Problems", problems.size(), 5u);
+        Check("Bad time", !partly.defaults.show_time);
+        Check_equal("Problems", problems.size(), 6u);
         Check("Problem text", problems[0].contains("significant_digits must be a whole number from 1 to 1000000"));
 
         problems.clear();
@@ -196,7 +200,77 @@ namespace {
                    "info: b (Auto: scientific below 10^-b) = 4 (default)\n"
                    "info: Notation = Scientific (this tab)\n"
                    "info: Fraction behind the number = off (this tab)\n"
+                   "info: Time behind the result = off (default)\n"
                    "info: Calculations use N + G = 36 digits");
+    }
+
+    // /func lists every function once, under its category, the categories in their order, then the constants
+    void Test_function_help() {
+        const std::string text = lang::Get_functions_text();
+        std::size_t last_category = 0;
+        for (std::size_t category = 0; category < fn::FUNCTION_CATEGORY_NAMES.size(); category++) {
+            const std::string heading = "\n" + std::string(fn::FUNCTION_CATEGORY_NAMES[category]) + ":\n";
+            const std::size_t at = text.find(heading);
+            Check("Category " + heading, at != std::string::npos && at >= last_category);
+            last_category = at;
+        }
+        for (const fn::Builtin& builtin : fn::Get_builtins()) {
+            const std::string line = "\n  " + std::string(builtin.usage) + " ";
+            const std::size_t at = text.find(line);
+            Check("Listed: " + std::string(builtin.name), at != std::string::npos && text.find(line, at + 1) == std::string::npos);
+            // Under its own heading: the last heading before it
+            const std::size_t own = text.find("\n" + std::string(fn::FUNCTION_CATEGORY_NAMES[static_cast<std::size_t>(builtin.category)]) + ":\n");
+            Check("Under its category: " + std::string(builtin.name), own < at);
+            for (std::size_t other = static_cast<std::size_t>(builtin.category) + 1; other < fn::FUNCTION_CATEGORY_NAMES.size(); other++) {
+                Check("Not under a later category: " + std::string(builtin.name),
+                      text.find("\n" + std::string(fn::FUNCTION_CATEGORY_NAMES[other]) + ":\n") > at);
+            }
+        }
+        // No empty category, and the table is sorted by category
+        std::vector<int> counts(fn::FUNCTION_CATEGORY_NAMES.size(), 0);
+        int last = 0;
+        for (const fn::Builtin& builtin : fn::Get_builtins()) {
+            counts[static_cast<std::size_t>(builtin.category)]++;
+            Check("Sorted: " + std::string(builtin.name), static_cast<int>(builtin.category) >= last);
+            last = static_cast<int>(builtin.category);
+        }
+        for (std::size_t category = 0; category < counts.size(); category++) {
+            Check("Not empty: " + std::string(fn::FUNCTION_CATEGORY_NAMES[category]), counts[category] > 0);
+        }
+        const std::size_t constants = text.find("\nConstants:\n");
+        Check("Constants after the functions", constants != std::string::npos && constants > last_category);
+        for (const fn::Constant& constant : fn::Get_constants()) {
+            const std::string line = "\n  " + std::string(constant.name) + " = " + std::string(constant.shown) + " ";
+            Check("Listed: " + std::string(constant.name), text.find(line) > constants && text.find(line) != std::string::npos);
+        }
+        Check("Constants note", text.contains(lang::CONSTANTS_NOTE));
+        Check("Syntax without the function list", !lang::Get_syntax_text().contains("Nthprime"));
+        Check("Syntax names the constants", lang::Get_syntax_text().contains("Pi   E   G   C   U"));
+        Check("Window lists", lang::Get_command_help().size() > 10 && lang::Get_syntax_help().size() > 5);
+    }
+
+    void Test_time() {
+        Check_text("Microseconds", lang::Format_duration(0.0000523), "0.052 ms");
+        Check_text("Milliseconds", lang::Format_duration(0.0123), "12.3 ms");
+        Check_text("Seconds", lang::Format_duration(2.5), "2.50 s");
+        Check_text("Long", lang::Format_duration(125.4), "125 s");
+
+        Console console;
+        Calculation_settings defaults;
+        Run(console, "1 + 1", defaults);
+        Check_text("Off by default", console.Get_lines().back().note, "");
+        Check_text("On", Run(console, "/time on", defaults), "info: Time behind the result = on (this tab)");
+        Check_text("Result text without the time", Run(console, "2^0.5", defaults), "rounded: " + APPROX + "1.414213562" + num::ELLIPSIS);
+        const std::string note = console.Get_lines().back().note;
+        Check("Note " + note, note.starts_with("(") && (note.ends_with(" ms)") || note.ends_with(" s)")));
+        Run(console, "1/0", defaults);
+        Check_text("No time behind an error", console.Get_lines().back().note, "");
+        Check_text("Default", Run(console, "/time default", defaults), "info: Time behind the result = off (default)");
+        defaults.show_time = true;
+        Check_text("Default on", Run(console, "/time", defaults), "info: Time behind the result = on (default)");
+        Run(console, "3", defaults);
+        Check("Note from the default", !console.Get_lines().back().note.empty());
+        Check_text("Bad value", Run(console, "/time 5", defaults), "error: Write on, off or default");
     }
 
     void Test_other_commands() {
@@ -207,11 +281,11 @@ namespace {
         Check_text("Vars", Run(console, "/vars"), "info: a = 0.3333333333" + num::ELLIPSIS + " (1/3)\ninfo: b = 2\ninfo: ans = 0.3333333333"
                    + num::ELLIPSIS + " (1/3)");
         Check_text("Old name", Run(console, "/get_all").substr(0, 8), "info: a ");
-        Check_text("Delete", Run(console, "/delete a q ans"), "info: Deleted a\nerror: There is no variable \"q\"\n"
+        Check_text("Delete", Run(console, "/delete a q ans"), "info: Deleted a\nerror: There is no variable or function \"q\"\n"
                    "error: ans can not be deleted, use /reset to delete everything");
         Check_text("Deleted", Run(console, "a"), "error: ^ \"a\" is not defined");
-        Check_text("Delete nothing", Run(console, "/del"), "error: Write the names to delete, like /delete x y");
-        Check_text("Reset", Run(console, "/reset"), "info: Deleted all variables and ans");
+        Check_text("Delete nothing", Run(console, "/del"), "error: Write the names to delete, like /delete x f");
+        Check_text("Reset", Run(console, "/reset"), "info: Deleted all variables, functions and ans");
         Check_text("No ans", Run(console, "ans"), "error: ^^^ There is no result yet, so ans has no value");
         Check_text("Why without result", Run(console, "/why"), "info: There is no result yet");
         Run(console, "5");
@@ -221,7 +295,8 @@ namespace {
         Check_text("Later", Run(console, "/graph x^2"), "error: /graph comes in a later version");
         Check("Help", Run(console, "/help").contains("/digits [N]"));
         Check("Help lines", Run(console, "/HELP").starts_with("info: Commands:\ninfo:   /help"));
-        Check("Func", Run(console, "/func").contains("Variables:"));
+        Check("Syntax", Run(console, "/syntax").contains("Variables:"));
+        Check("Other name in the help", Run(console, "/help").contains("/vars (/get_all)"));
         // Every command line has a gap of two spaces between the usage and the description
         const std::string help = lang::Get_help_text();
         std::size_t start = 0;
@@ -316,6 +391,8 @@ std::vector<Test> Get_console_tests() {
         Make_test("Console: inputs for up and down", Test_inputs),
         Make_test("Console: settings commands", Test_setting_commands),
         Make_test("Console: other commands", Test_other_commands),
+        Make_test("Console: time behind the result", Test_time),
+        Make_test("Console: function help by category", Test_function_help),
         Make_test("Console: cancel", Test_cancel),
         Make_test("Console: worker", Test_worker),
         Make_test("Console: deep calculations in the worker thread", Test_deep_in_thread),

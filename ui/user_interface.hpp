@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -7,6 +8,7 @@
 #include "../data_classes/data_settings.hpp"
 #include "../engine/window.hpp"
 #include "console_tab.hpp"
+#include "help_window.hpp"
 
 namespace ui {
 
@@ -35,6 +37,13 @@ namespace ui {
         int current_tab_number = 0; // The console that was focused last, for the settings window
         bool show_settings = false;
         bool show_help = false;
+        Help_state help;
+
+        // The "Save session" and "Load session" dialogs of the File menu. They send /save and /load to the console.
+        enum class File_dialog { NONE, SAVE, LOAD };
+        File_dialog open_dialog = File_dialog::NONE; // Opened in this frame
+        std::array<char, 512> dialog_name = {};      // The typed name
+        std::vector<std::string> saved_sessions;     // For the load dialog, read when it opens
 
         void New_console();
         Console_tab* Get_current_tab();
@@ -43,5 +52,11 @@ namespace ui {
         void Draw_tabs(ImGuiID dock_id);
         void Draw_settings_window();
         void Draw_help_window();
+        // Opens the help on that page. If it is already shown on that page, it closes (F1 and F2 toggle).
+        void Toggle_help(Help_page page);
+        void Save_session();         // Into its file, or asks for a name
+        void Open_file_dialog(File_dialog dialog);
+        void Draw_file_dialogs();
+        void Run_in_tab(Console_tab& tab, const std::string& command);
     };
 }

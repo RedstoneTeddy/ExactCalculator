@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
     for (const std::vector<Test>& more_tests : {
         Get_framework_tests(), Get_big_int_tests(), Get_decimal_tests(), Get_number_tests(), Get_number_text_tests(),
         Get_tokenizer_tests(), Get_parser_tests(), Get_evaluator_tests(), Get_console_tests(),
-        Get_functions_tests()
+        Get_functions_tests(), Get_power_tests(), Get_trig_tests(), Get_user_function_tests(), Get_session_file_tests()
     }) {
         tests.insert(tests.end(), more_tests.begin(), more_tests.end());
     }

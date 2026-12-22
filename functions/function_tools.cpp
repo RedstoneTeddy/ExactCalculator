@@ -63,6 +63,15 @@ namespace fn {
         return num::Number::From_decimal(rounded.value, value.Is_exact() && !rounded.lost);
     }
 
+    num::Number Rounded_result(const num::Decimal& value, const dNumber::Precision& precision) {
+        return num::Number::From_decimal(num::Make_decimal(value.mantissa, value.exponent, precision.Working_digits()).value, false);
+    }
+
+    std::string Not_a_fraction_reason(std::string_view what, const dNumber::Precision& precision) {
+        return std::string(what) + " is not a fraction, so it was rounded to " + std::to_string(precision.Working_digits())
+             + " (N + G) digits";
+    }
+
     bool All_exact(const Arguments& arguments) {
         return std::ranges::all_of(arguments, [](const num::Number& value) { return value.Is_exact(); });
     }

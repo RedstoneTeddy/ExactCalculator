@@ -90,9 +90,17 @@ namespace dLanguage {
         std::size_t depth = 1; // Levels of the tree from here down. The parser limits it (lang::MAX_TREE_DEPTH).
     };
 
-    // A place in the input where exactness was lost, and why (for /why)
+    // A place in the input where exactness was lost, and why (for /why).
+    // Inside a user function, "span" is the call in the input, and the place in the function is extra:
+    //   3 * f(2)
+    //       ^^^^ Rounded inside f:
+    //   f(x) := Sqrt(x) + 1
+    //           ^^^^^^^ This square root is not a fraction, so it was rounded to 120 (N + G) digits
     struct Loss {
         Span span;
         std::string reason;
+        std::string function_name = {}; // Empty when it was not inside a user function
+        std::string function_text = {}; // The definition, as typed: "f(x) := Sqrt(x) + 1"
+        Span function_span = {};        // The place in function_text
     };
 }

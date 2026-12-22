@@ -7,7 +7,12 @@ namespace lang {
 
     Evaluation Calculate_line(std::string_view input, const Variables& variables, const dNumber::Precision& precision,
                               const std::mt19937_64& random, const std::atomic<bool>* cancel) {
-        const std::unique_ptr<dLanguage::Node> tree = Parse(input);
+        std::shared_ptr<const dLanguage::Node> tree = Parse(input);
+        if (tree->kind == dLanguage::Node_kind::DEFINE) {
+            Evaluation evaluation{Value(), {}, {}, random};
+            evaluation.defined = Make_user_function(input, std::move(tree));
+            return evaluation;
+        }
         return Evaluate(*tree, variables, precision, random, cancel);
     }
 
@@ -18,12 +23,20 @@ namespace lang {
     Calculation_result Session::Calculate(std::string_view input, const dNumber::Precision& precision) {
         Evaluation evaluation = Calculate_line(input, *this->variables, precision, this->random);
         this->Commit(input, evaluation);
-        return Calculation_result{std::move(evaluation.value), std::move(evaluation.losses)};
+        return Calculation_result{std::move(evaluation.value), std::move(evaluation.losses), evaluation.defined.has_value()};
     }
 
     void Session::Commit(std::string_view input, const Evaluation& evaluation) {
         auto next = std::make_shared<Variables>(*this->variables);
+        if (evaluation.defined) {
+            const std::string& name = evaluation.defined->Get_name();
+            next->values.erase(name);
+            next->functions.insert_or_assign(name, *evaluation.defined);
+            this->variables = std::move(next);
+            return;
+        }
         for (const auto& [name, value] : evaluation.assigned) {
+            next->functions.erase(name);
             next->values.insert_or_assign(name, value);
         }
         next->ans = evaluation.value;
@@ -33,15 +46,25 @@ namespace lang {
         this->random = evaluation.random;
     }
 
-    bool Session::Delete_variable(std::string_view name) {
-        const auto found = this->variables->values.find(name);
-        if (found == this->variables->values.end()) {
+    bool Session::Delete_name(std::string_view name) {
+        const bool is_variable = this->variables->values.contains(name);
+        if (!is_variable && !this->variables->functions.contains(name)) {
             return false;
         }
         auto next = std::make_shared<Variables>(*this->variables);
-        next->values.erase(std::string(name));
+        if (is_variable) {
+            next->values.erase(std::string(name));
+        } else {
+            next->functions.erase(std::string(name));
+        }
         this->variables = std::move(next);
         return true;
+    }
+
+    void Session::Restore(Variables variables, std::string last_input, std::vector<dLanguage::Loss> last_losses) {
+        this->variables = std::make_shared<const Variables>(std::move(variables));
+        this->last_input = std::move(last_input);
+        this->last_losses = std::move(last_losses);
     }
 
     void Session::Delete_all() {
@@ -59,7 +82,13 @@ namespace lang {
         }
         std::string text;
         for (const dLanguage::Loss& loss : this->last_losses) {
-            text += (text.empty() ? "" : "\n") + Mark_in_input(this->last_input, loss.span, loss.reason);
+            text += text.empty() ? "" : "\n";
+            if (loss.function_name.empty()) {
+                text += Mark_in_input(this->last_input, loss.span, loss.reason);
+            } else {
+                text += Mark_in_input(this->last_input, loss.span, "Rounded inside " + loss.function_name + ":") + "\n"
+                      + Mark_in_input(loss.function_text, loss.function_span, loss.reason);
+            }
         }
         if (text.empty()) {
             // Can not happen: a rounded result always has a place where it was rounded first

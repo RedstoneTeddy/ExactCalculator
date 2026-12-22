@@ -22,6 +22,7 @@ namespace dSettings {
         std::int32_t significant_digits = 100; // N
         std::int32_t guard_percent = 20;       // G, in percent of N
         dNumber::Output_settings output;
+        bool show_time = false;                // The time of the calculation behind every result
         bool operator==(const Calculation_settings& other) const = default;
     };
 
@@ -34,6 +35,7 @@ namespace dSettings {
         std::optional<std::int32_t> scientific_from;
         std::optional<std::int32_t> scientific_below;
         std::optional<bool> show_fraction;
+        std::optional<bool> show_time;
         bool operator==(const Session_settings& other) const = default;
     };
 
@@ -43,6 +45,7 @@ namespace dSettings {
         std::int32_t guard_percent = 20;
         dNumber::Precision precision;
         dNumber::Output_settings output;
+        bool show_time = false;
     };
 
     // Everything in settings.json

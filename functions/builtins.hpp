@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <span>
 #include <string>
 #include <string_view>
@@ -18,8 +19,25 @@ namespace fn {
 
     constexpr int ANY_COUNT = -1;
 
+    // The groups of the help (Help window, tab "Functions", and /func). In this order.
+    enum class Function_category {
+        POWERS,
+        TRIGONOMETRY,
+        ROUNDING,
+        WHOLE_NUMBERS,
+        COUNTING,
+        RANDOM,
+        CONDITIONS,
+        COUNT
+    };
+    constexpr std::array<std::string_view, static_cast<std::size_t>(Function_category::COUNT)> FUNCTION_CATEGORY_NAMES = {
+        "Powers, roots and logarithms", "Trigonometry (in radians)", "Rounding and size", "Whole numbers", "Counting", "Random numbers",
+        "Conditions and loops",
+    };
+
     struct Builtin {
         std::string_view name;   // How it is written in messages and the help: "RandomInt"
+        Function_category category;
         int minimum_arguments;
         int maximum_arguments;   // ANY_COUNT for "as many as you like"
         Builtin_kind kind;

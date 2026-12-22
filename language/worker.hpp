@@ -19,10 +19,12 @@ namespace lang {
         std::string input;
         dSettings::Effective_settings settings;      // The settings it was calculated with
         std::optional<Evaluation> evaluation;        // On success
-        std::string result_text;                     // "= 7", made in the worker too, because it can be slow
+        std::string result_text;                     // "= 7", made in the worker too, because it can be slow (empty for a definition)
         std::string error;                           // On failure
         std::optional<dLanguage::Span> error_span;   // When the error has a place in the input
-        double seconds = 0;
+        std::string error_detail;                    // More lines under it, like the user function with the error
+        double seconds = 0;                          // From the start until the result was ready, with waiting and text
+        double calculation_seconds = 0;              // Only the calculation (/time)
     };
 
     // Calculates one line at a time in its own thread, so the window stays responsive.

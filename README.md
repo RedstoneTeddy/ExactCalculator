@@ -14,11 +14,20 @@ calculated with as many digits as you choose (for example 100 or 1000), and the 
 
 Type a calculation and press Enter. Up and Down go through older inputs; a double-click on an old input puts it into
 the input line again. `/help` lists the commands, for example `/digits 500` for 500 significant digits in this tab.
-`Ctrl+T` opens a new console tab, `Ctrl+,` the settings and `F1` the help. A long calculation can be stopped with
+`Ctrl+T` opens a new console tab, `Ctrl+,` the settings, `F1` the help and `F2` the list of functions. A long calculation can be stopped with
 Cancel or Escape. The settings are saved in `settings.json` next to the program.
 
-Functions that work already: `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`,
-`Nthprime`, `RandomInt`, `Random`, `If`, `Sum` and `Prod`. `/func` lists them with a short description.
+Functions that work already: `Sqrt`, `Root`, `Exp`, `Ln`, `Log`, `^` with every exponent, `Sin`, `Cos`, `Tan`,
+`Asin`, `Acos`, `Atan` (in radians), `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`,
+`Perm`, `Nthprime`, `RandomInt`, `Random`, `If`, `Sum` and `Prod`. Constants: `Pi`, `E`, `G` (measured, so never
+exact), `C` (exact) and `U`. `Pi` works in any case; `E`, `G`, `C` and `U` only as capitals, so `e`, `g`, `c` and `u`
+stay free for variables. `/func` lists everything by category with a short description. Roots stay exact where they
+can: `Sqrt(9/4) = 3/2`, `8^(2/3) = 4`.
+`/time on` shows behind every result how long the calculation took.
+
+Own functions: `f(x, y) := x*y + 2`, then `f(3, 5)`. They can call themselves:
+`fac(n) := If(n < 2, 1, n * fac(n - 1))`. `/save name` saves the tab (variables, functions, settings and lines) into
+the folder `sessions` next to the program, `/load name` loads it again (also in the File menu, Ctrl+S and Ctrl+O).
 
 ## Planned features
 
@@ -26,7 +35,6 @@ Functions that work already: `Abs`, `Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd
 - Booleans like in C (`0` is false), comparisons, `& | !`, `If(cond, a, b)`
 - Combinatorics, `Gcd`, `Lcm`, `Nthprime`, logarithms, trigonometry, rounding, random numbers, constants
 - Loops: `Sum(i=1, 5, i^2)`, `Prod(i=1, 5, i)`
-- Your own functions: `f(x, y) := x*y + 2`
 - Lists that work like numpy arrays: `[1, 2, 3] * 2 = [2, 4, 6]`, `Avg`, `Median`, ...
 - Tabs like in VS Code: every console has its own variables; graphs open in their own tabs
 - Settings for calculated digits, guard digits, shown digits and scientific notation, per tab or as default
@@ -39,7 +47,7 @@ ExactCalculator is built with `make` and g++ (C++23). Typing `make` alone only s
 make windows      # output/ExactCalculator.exe
 make linux        # output/ExactCalculator
 make tests        # build and run all tests (no window or graphics card needed)
-make benchmark    # speed test of the number core
+make benchmark    # speed test of the number core and the functions
 make clean        # delete build/ and output/
 ```
 

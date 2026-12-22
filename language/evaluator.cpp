@@ -1,11 +1,15 @@
 #include "evaluator.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 
 #include "../functions/builtins.hpp"
+#include "../functions/constants.hpp"
+#include "../functions/power_functions.hpp"
 #include "../number/cancel.hpp"
 #include "../number/number_text.hpp"
+#include "../utilities/stack_info.hpp"
 #include "language_error.hpp"
 
 // "Library-private" functions
@@ -43,6 +47,47 @@ namespace {
     // Sum(i=1, 10^12, i) would run for days. Cancel stops it too, but a clear error is better.
     constexpr std::uint64_t MAX_LOOP_STEPS = 1'000'000'000;
 
+    // A user function can call itself, and every call needs stack memory (about 4 KB per level of recursion).
+    // The evaluator stops this far before the end of the stack of its thread, so there is room for one more step,
+    // like a built-in function. Measured, not counted, so a debug build with bigger stack frames is safe too.
+    constexpr std::uintptr_t STACK_RESERVE_BYTES = 256 * 1024;
+    // When the end of the stack is not known: use at most this much
+    constexpr std::uintptr_t STACK_FALLBACK_BYTES = 1024 * 1024;
+    // Calls inside each other. Like the recursion limit of Python (1000 there). An endless recursion stops after
+    // about 0.1 s this way. With 8 MB of stack (Linux), the stack check above can stop it earlier, after about 2000.
+    constexpr std::size_t MAX_CALL_DEPTH = 5000;
+    const std::string TOO_DEEP = "Too many function calls inside each other. Does the recursion have an end?";
+
+    std::string Arguments_text(std::size_t count) {
+        return std::to_string(count) + (count == 1 ? " argument" : " arguments");
+    }
+
+    // Sum(i=1, ...) and Prod(i=1, ...): their "i=1" is not an assignment
+    bool Is_loop_call(const Node& node) {
+        if (node.kind != Node_kind::CALL) {
+            return false;
+        }
+        const fn::Builtin* builtin = fn::Find_builtin(node.text);
+        return builtin != nullptr && (builtin->kind == fn::Builtin_kind::SUM || builtin->kind == fn::Builtin_kind::PRODUCT);
+    }
+
+    // A function only calculates a value. "f(x) := y = x" would change y somewhere in the middle of a line.
+    void Check_no_assignment(const Node& node) {
+        if (node.kind == Node_kind::ASSIGN) {
+            throw Language_error("A function can not change variables, it only calculates a value", node.operator_span);
+        }
+        const bool loop = Is_loop_call(node);
+        for (std::size_t i = 0; i < node.children.size(); i++) {
+            const Node& child = *node.children[i];
+            if (loop && i == 0 && child.kind == Node_kind::ASSIGN) {
+                Check_no_assignment(*child.children[0]); // Only the start value of i
+            } else {
+                Check_no_assignment(child);
+            }
+        }
+    }
+
+
     class Evaluator {
     public:
         Evaluator(const lang::Variables& variables, const dNumber::Precision& precision, const std::mt19937_64& random,
@@ -50,6 +95,11 @@ namespace {
             : variables(variables), precision(precision), random(random), cancel(cancel) {}
 
         lang::Evaluation Run(const Node& tree) {
+            // The stack grows down: below stack_floor the next calls could reach its end
+            const std::uintptr_t limit = util::Get_stack_limit();
+            const std::uintptr_t start = util::Get_stack_position();
+            this->stack_floor = limit != 0 && limit + STACK_RESERVE_BYTES < start ? limit + STACK_RESERVE_BYTES
+                                                                                  : start - std::min(start, STACK_FALLBACK_BYTES);
             Value value = this->Evaluate(tree);
             return lang::Evaluation{std::move(value), std::move(this->assigned), std::move(this->losses), this->random};
         }
@@ -62,6 +112,24 @@ namespace {
         std::map<std::string, Value, std::less<>> assigned;
         std::vector<dLanguage::Loss> losses;
         std::vector<std::pair<std::string, Value>> loop_variables; // The i of Sum(i=1, ...), innermost last
+        // Pi and E are calculated once per line and number of digits (loops raise the digits for a while)
+        std::map<std::pair<std::string, std::int64_t>, Value> constant_values;
+        std::uintptr_t stack_floor = 0;
+
+        // A running call of a user function, innermost last
+        struct Call_frame {
+            const lang::User_function* function;
+            std::vector<Value> arguments;   // In the order of the parameters
+            std::size_t loop_base;          // The loop variables from here on belong to this call
+            dLanguage::Span outer_span;     // The call in the input line (of the outermost call), for /why
+        };
+        std::vector<Call_frame> frames;
+
+        void Check_stack(const Node& node) const {
+            if (util::Get_stack_position() < this->stack_floor) {
+                throw Language_error(TOO_DEEP, node.span);
+            }
+        }
 
         // Errors of the number core ("Division by zero") get the position of the node where they happened.
         // The innermost node catches them first; outer nodes pass a Language_error on unchanged.
@@ -69,6 +137,7 @@ namespace {
             // Every node checks it, so long calculations stop soon. A single huge multiplication can not be
             // stopped in the middle, but then the session goes on without waiting for it (see worker.hpp).
             num::Check_cancel(this->cancel);
+            this->Check_stack(node);
             try {
                 return this->Evaluate_node(node);
             } catch (const Language_error&) {
@@ -96,8 +165,8 @@ namespace {
                 case Node_kind::LIST:
                 case Node_kind::INDEX:
                     throw Language_error("Lists are not supported yet", node.span);
-                case Node_kind::DEFINE:
-                    throw Language_error("User functions are not supported yet", node.span);
+                case Node_kind::DEFINE: // Only at the start of a line, and Calculate_line handles that
+                    throw Language_error("A function can only be defined at the start of the line", node.operator_span);
                 case Node_kind::COUNT:
                     break;
             }
@@ -118,20 +187,48 @@ namespace {
             if (!inputs_exact || result.Is_exact()) {
                 return;
             }
+            dLanguage::Loss new_loss{node.span, reason};
+            if (!this->frames.empty()) {
+                // Inside a user function: mark the call in the input, and the place in the function
+                const Call_frame& frame = this->frames.back();
+                new_loss = dLanguage::Loss{frame.outer_span, reason, frame.function->Get_name(), frame.function->text, node.span};
+            }
+            const auto same = [](const dLanguage::Span& a, const dLanguage::Span& b) {
+                return a.position == b.position && a.length == b.length;
+            };
             const bool known = std::ranges::any_of(this->losses, [&](const dLanguage::Loss& loss) {
-                return loss.span.position == node.span.position && loss.span.length == node.span.length;
+                return same(loss.span, new_loss.span) && loss.function_text == new_loss.function_text
+                    && same(loss.function_span, new_loss.function_span);
             });
             if (!known) {
-                this->losses.push_back(dLanguage::Loss{node.span, reason});
+                this->losses.push_back(std::move(new_loss));
             }
         }
 
-        // First the loop variables, then the values assigned in this line, then the stored ones
-        const Value* Find_variable(std::string_view name) const {
-            for (auto loop = this->loop_variables.rbegin(); loop != this->loop_variables.rend(); ++loop) {
-                if (loop->first == name) {
-                    return &loop->second;
+        // The loop variables, then the parameters of the running user function. A function does not see the loop
+        // variables or parameters of its caller.
+        const Value* Find_local(std::string_view name) const {
+            const std::size_t loop_base = this->frames.empty() ? 0 : this->frames.back().loop_base;
+            for (std::size_t i = this->loop_variables.size(); i > loop_base; i--) {
+                if (this->loop_variables[i - 1].first == name) {
+                    return &this->loop_variables[i - 1].second;
                 }
+            }
+            if (!this->frames.empty()) {
+                const Call_frame& frame = this->frames.back();
+                for (std::size_t i = 0; i < frame.arguments.size(); i++) {
+                    if (frame.function->Get_parameter(i) == name) {
+                        return &frame.arguments[i];
+                    }
+                }
+            }
+            return nullptr;
+        }
+
+        // First the local names, then the values assigned in this line, then the stored ones
+        const Value* Find_variable(std::string_view name) const {
+            if (const Value* local = this->Find_local(name)) {
+                return local;
             }
             if (const auto found = this->assigned.find(name); found != this->assigned.end()) {
                 return &found->second;
@@ -151,8 +248,17 @@ namespace {
                 this->Note_loss(node, true, *this->variables.ans, "ans was already rounded");
                 return *this->variables.ans;
             }
+            if (const Value* local = this->Find_local(node.text)) {
+                return *local; // A rounded argument was marked where it was calculated, a loop variable is exact
+            }
             const Value* value = this->Find_variable(node.text);
             if (value == nullptr) {
+                if (const auto function = this->variables.functions.find(node.text); function != this->variables.functions.end()) {
+                    throw Language_error(node.text + " is a function, write " + function->second.Get_head(), node.span);
+                }
+                if (const fn::Constant* constant = fn::Find_constant(node.text)) {
+                    return this->Evaluate_constant(node, *constant);
+                }
                 if (const fn::Builtin* builtin = fn::Find_builtin(node.text)) {
                     throw Language_error(std::string(builtin->name) + " is a function, write " + std::string(builtin->usage), node.span);
                 }
@@ -160,6 +266,21 @@ namespace {
             }
             this->Note_loss(node, true, *value, node.text + " was already rounded when it got its value");
             return *value;
+        }
+
+        // A variable with the same name hides a constant (Find_variable comes first)
+        Value Evaluate_constant(const Node& node, const fn::Constant& constant) {
+            const std::string name(constant.name);
+            const std::pair<std::string, std::int64_t> key{name, this->precision.Working_digits()};
+            auto found = this->constant_values.find(key);
+            if (found == this->constant_values.end()) {
+                // Sum(i=1, 1000, Pi) does not calculate Pi 1000 times
+                found = this->constant_values.emplace(key, constant.value(this->precision, this->cancel)).first;
+            }
+            const std::string reason = constant.measured ? name + " is a measured constant (not exact)"
+                                                         : fn::Not_a_fraction_reason(name, this->precision);
+            this->Note_loss(node, true, found->second, reason);
+            return found->second;
         }
 
         Value Evaluate_unary(const Node& node) {
@@ -189,6 +310,13 @@ namespace {
                 // Exact, also for rounded values; the result is only as exact as the values were
                 return Make_truth(Comparison_holds(node.operation, num::Compare(left, right)), inputs_exact, this->precision);
             }
+            if (node.operation == Operation::POWER) {
+                // Roots and logarithms are in functions/, like the built-in functions
+                fn::Call_context context{this->precision, this->random, this->cancel};
+                Value result = fn::Power(left, right, context);
+                this->Note_loss(node, inputs_exact, result, this->Reason_of(context));
+                return result;
+            }
             Value result = this->Calculate(node.operation, left, right);
             this->Note_loss(node, inputs_exact, result, this->Rounded_result_reason());
             return result;
@@ -201,9 +329,13 @@ namespace {
                 case Operation::MULTIPLY: return num::Multiply(left, right, this->precision);
                 case Operation::DIVIDE:   return num::Divide(left, right, this->precision);
                 case Operation::MODULO:   return num::Modulo(left, right, this->precision);
-                case Operation::POWER:    return num::Power(left, right, this->precision);
                 default: throw std::runtime_error("Unknown operation (a bug)");
             }
+        }
+
+        // The reason a function gave for a rounded result, or the usual one
+        std::string Reason_of(const fn::Call_context& context) const {
+            return context.loss_reason.empty() ? this->Rounded_result_reason() : context.loss_reason;
         }
 
         // ---- Calls of built-in functions ----
@@ -213,8 +345,14 @@ namespace {
                 // A user name hides a built-in one (docs/PLAN.md, section 5.2)
                 throw Language_error("\"" + node.text + "\" is a variable, not a function", node.operator_span);
             }
+            if (const auto function = this->variables.functions.find(node.text); function != this->variables.functions.end()) {
+                return this->Evaluate_user_call(node, function->second); // A user function hides a built-in one
+            }
             const fn::Builtin* builtin = fn::Find_builtin(node.text);
             if (builtin == nullptr) {
+                if (const fn::Constant* constant = fn::Find_constant(node.text)) {
+                    throw Language_error(std::string(constant->name) + " is a constant, not a function", node.operator_span);
+                }
                 throw Language_error("There is no function \"" + node.text + "\"", node.operator_span);
             }
             if (!fn::Accepts_argument_count(*builtin, node.children.size())) {
@@ -238,7 +376,42 @@ namespace {
             } catch (const fn::Argument_error& e) {
                 throw Language_error(e.what(), node.children.at(e.Get_index())->span);
             }
-            this->Note_loss(node, fn::All_exact(arguments), result, this->Rounded_result_reason());
+            this->Note_loss(node, fn::All_exact(arguments), result, this->Reason_of(context));
+            return result;
+        }
+
+        // f(2, 3): the arguments are calculated here, then the body with them as parameters
+        Value Evaluate_user_call(const Node& node, const lang::User_function& function) {
+            const std::string& name = function.Get_name();
+            if (node.children.size() != function.Get_parameter_count()) {
+                throw Language_error(name + " needs " + Arguments_text(function.Get_parameter_count()) + ": "
+                                     + function.Get_head(), node.span);
+            }
+            std::vector<Value> arguments;
+            arguments.reserve(node.children.size());
+            for (const auto& child : node.children) {
+                arguments.push_back(this->Evaluate(*child));
+            }
+            if (this->frames.size() >= MAX_CALL_DEPTH) {
+                throw Language_error(TOO_DEEP, node.span);
+            }
+            const dLanguage::Span outer_span = this->frames.empty() ? node.span : this->frames.front().outer_span;
+            this->frames.push_back(Call_frame{&function, std::move(arguments), this->loop_variables.size(), outer_span});
+            Value result;
+            try {
+                result = this->Evaluate(function.Get_body());
+            } catch (const Language_error& e) {
+                this->frames.pop_back();
+                if (!e.Get_detail().empty()) {
+                    throw; // A deeper call made it already, with the place in the line (fast for deep recursion)
+                }
+                // The place in the body is in the text of the function, not in this line: show the function, and
+                // mark the outermost call in the line
+                const dLanguage::Span line_span = this->frames.empty() ? node.span : this->frames.front().outer_span;
+                throw Language_error(std::string(e.what()) + ", inside " + name + ":", line_span,
+                                     lang::Mark_in_input(function.text, e.Get_span(), ""));
+            }
+            this->frames.pop_back();
             return result;
         }
 
@@ -318,6 +491,29 @@ namespace {
 }
 
 namespace lang {
+
+    std::string User_function::Get_head() const {
+        std::string head = this->Get_name() + "(";
+        for (std::size_t i = 0; i < this->Get_parameter_count(); i++) {
+            head += (i == 0 ? "" : ", ") + this->Get_parameter(i);
+        }
+        return head + ")";
+    }
+
+    User_function Make_user_function(std::string_view text, std::shared_ptr<const dLanguage::Node> tree) {
+        const Node& define = *tree;
+        if (Is_ans(define.text)) {
+            throw Language_error("ans is the last result, it can not be a function",
+                                 dLanguage::Span{define.span.position, define.text.size()});
+        }
+        for (std::size_t i = 0; i + 1 < define.children.size(); i++) {
+            if (Is_ans(define.children[i]->text)) {
+                throw Language_error("ans can not be a parameter", define.children[i]->span);
+            }
+        }
+        Check_no_assignment(*define.children.back());
+        return User_function{std::string(text), std::move(tree)};
+    }
 
     Evaluation Evaluate(const dLanguage::Node& tree, const Variables& variables, const dNumber::Precision& precision,
                         const std::mt19937_64& random, const std::atomic<bool>* cancel) {

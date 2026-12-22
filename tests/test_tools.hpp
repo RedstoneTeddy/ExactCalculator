@@ -38,6 +38,10 @@ std::vector<Test> Get_parser_tests();      // See parser_tests.cpp
 std::vector<Test> Get_evaluator_tests();   // See evaluator_tests.cpp (also the session)
 std::vector<Test> Get_console_tests();     // See console_tests.cpp (also settings, commands and the worker)
 std::vector<Test> Get_functions_tests();   // See functions_tests.cpp (also If, Sum and Prod)
+std::vector<Test> Get_power_tests();       // See power_tests.cpp (^, Sqrt, Root, Exp, Ln, Log)
+std::vector<Test> Get_user_function_tests(); // See user_function_tests.cpp (f(x) := ...)
+std::vector<Test> Get_session_file_tests();  // See session_file_tests.cpp (/save and /load)
+std::vector<Test> Get_trig_tests();        // See trig_tests.cpp (Sin, Cos, Tan, Asin, Acos, Atan and the constants)
 
 inline void Check(const std::string& what, bool is_true) {
     if (!is_true) {

@@ -1,13 +1,14 @@
 #include "user_interface.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 
 #include "imgui/imgui.h"
 #include "imgui/imgui_impl_glfw.h"
 #include "imgui/imgui_impl_opengl3.h"
 
-#include "../language/commands.hpp"
+#include "../language/session_file.hpp"
 #include "../language/settings.hpp"
 #include "../utilities/file_handler.hpp"
 #include "../utilities/log_handler.hpp"
@@ -18,6 +19,8 @@
 namespace {
     const char* const SETTINGS_TITLE = "Settings";
     const char* const HELP_TITLE = "Help";
+    const char* const SAVE_TITLE = "Save session";
+    const char* const LOAD_TITLE = "Load session";
 
     std::filesystem::path Get_settings_path() {
         return util::Get_program_folder() / "settings.json";
@@ -98,6 +101,7 @@ namespace ui {
         this->Draw_tabs(dock_id);
         this->Draw_settings_window();
         this->Draw_help_window();
+        this->Draw_file_dialogs();
 
         // Saved when nothing is being edited, so typing "500" does not write the file three times
         if (!ImGui::IsAnyItemActive()) {
@@ -149,8 +153,17 @@ namespace ui {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Comma, ImGuiInputFlags_RouteGlobal)) {
             this->show_settings = !this->show_settings;
         }
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) {
+            this->Save_session();
+        }
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal)) {
+            this->Open_file_dialog(File_dialog::LOAD);
+        }
         if (ImGui::Shortcut(ImGuiKey_F1, ImGuiInputFlags_RouteGlobal)) {
-            this->show_help = !this->show_help;
+            this->Toggle_help(Help_page::BASICS);
+        }
+        if (ImGui::Shortcut(ImGuiKey_F2, ImGuiInputFlags_RouteGlobal)) {
+            this->Toggle_help(Help_page::FUNCTIONS);
         }
     }
 
@@ -163,6 +176,18 @@ namespace ui {
                 this->New_console();
             }
             ImGui::Separator();
+            const Console_tab* tab = this->Get_current_tab();
+            const bool can_save = tab != nullptr && !tab->Get_console().Is_busy();
+            if (ImGui::MenuItem("Save session", "Ctrl+S", false, can_save)) {
+                this->Save_session();
+            }
+            if (ImGui::MenuItem("Save session as ...", nullptr, false, can_save)) {
+                this->Open_file_dialog(File_dialog::SAVE);
+            }
+            if (ImGui::MenuItem("Load session ...", "Ctrl+O")) {
+                this->Open_file_dialog(File_dialog::LOAD);
+            }
+            ImGui::Separator();
             if (ImGui::MenuItem("Exit")) {
                 this->window.Close();
             }
@@ -171,8 +196,14 @@ namespace ui {
         if (ImGui::MenuItem("Settings", "Ctrl+,")) {
             this->show_settings = !this->show_settings;
         }
-        if (ImGui::MenuItem("Help", "F1")) {
-            this->show_help = !this->show_help;
+        if (ImGui::BeginMenu("Help")) {
+            if (ImGui::MenuItem("Basics", "F1")) {
+                this->Toggle_help(Help_page::BASICS);
+            }
+            if (ImGui::MenuItem("Functions", "F2")) {
+                this->Toggle_help(Help_page::FUNCTIONS);
+            }
+            ImGui::EndMenu();
         }
         ImGui::EndMainMenuBar();
     }
@@ -218,13 +249,130 @@ namespace ui {
         if (!this->show_help) {
             return;
         }
-        ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 50.0f, ImGui::GetFontSize() * 30.0f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 50.0f, ImGui::GetFontSize() * 34.0f), ImGuiCond_FirstUseEver);
+        if (this->help.select) {
+            ImGui::SetNextWindowFocus(); // Opened or switched: bring it to the front
+        }
         if (ImGui::Begin(HELP_TITLE, &this->show_help)) {
-            ImGui::SeparatorText("What you can type");
-            ImGui::TextUnformatted(lang::Get_syntax_text().c_str());
-            ImGui::Separator(); // The help text starts with "Commands:" itself
-            ImGui::TextUnformatted(lang::Get_help_text().c_str());
+            Draw_help(this->help);
         }
         ImGui::End();
+    }
+
+    void User_interface::Run_in_tab(Console_tab& tab, const std::string& command) {
+        // Like typed, so the console shows what happened. Does nothing while the tab calculates.
+        if (tab.Get_console().Submit(command, this->settings.defaults)) {
+            tab.Focus();
+        }
+    }
+
+    void User_interface::Save_session() {
+        Console_tab* tab = this->Get_current_tab();
+        if (tab == nullptr || tab->Get_console().Is_busy()) {
+            return;
+        }
+        if (tab->Get_console().Get_file().empty()) {
+            this->Open_file_dialog(File_dialog::SAVE);
+        } else {
+            this->Run_in_tab(*tab, "/save");
+        }
+    }
+
+    void User_interface::Open_file_dialog(File_dialog dialog) {
+        this->open_dialog = dialog;
+        this->dialog_name.fill('\0');
+        const Console_tab* tab = this->Get_current_tab();
+        const std::filesystem::path folder = tab != nullptr ? tab->Get_console().Get_sessions_folder() : lang::Get_default_sessions_folder();
+        this->saved_sessions = lang::List_session_files(folder);
+        if (dialog == File_dialog::SAVE && tab != nullptr && !tab->Get_console().Get_file().empty()) {
+            const std::string name = util::Path_to_text(tab->Get_console().Get_file().stem());
+            std::strncpy(this->dialog_name.data(), name.c_str(), this->dialog_name.size() - 1);
+        }
+    }
+
+    void User_interface::Draw_file_dialogs() {
+        if (this->open_dialog == File_dialog::SAVE) {
+            ImGui::OpenPopup(SAVE_TITLE);
+        } else if (this->open_dialog == File_dialog::LOAD) {
+            ImGui::OpenPopup(LOAD_TITLE);
+        }
+        const bool just_opened = this->open_dialog != File_dialog::NONE;
+        this->open_dialog = File_dialog::NONE;
+        const std::string folder = util::Path_to_text(lang::Get_default_sessions_folder());
+
+        if (ImGui::BeginPopupModal(SAVE_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("Name of the session:");
+            if (just_opened) {
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 25.0f);
+            const bool enter = ImGui::InputText("##name", this->dialog_name.data(), this->dialog_name.size(),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::TextDisabled("Saved in %s (a full path works too)", folder.c_str());
+            const std::string name = this->dialog_name.data();
+            if ((ImGui::Button("Save") || enter) && !name.empty()) {
+                if (Console_tab* tab = this->Get_current_tab()) {
+                    this->Run_in_tab(*tab, "/save " + name);
+                }
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+
+        if (ImGui::BeginPopupModal(LOAD_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            std::string load_name;
+            if (this->saved_sessions.empty()) {
+                ImGui::TextDisabled("No saved sessions in %s yet", folder.c_str());
+            } else {
+                ImGui::TextUnformatted("Saved sessions (double-click to load):");
+                ImGui::BeginChild("sessions", ImVec2(ImGui::GetFontSize() * 25.0f, ImGui::GetFontSize() * 12.0f), ImGuiChildFlags_Borders);
+                for (const std::string& session : this->saved_sessions) {
+                    const bool selected = session == this->dialog_name.data();
+                    if (ImGui::Selectable(session.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
+                        std::strncpy(this->dialog_name.data(), session.c_str(), this->dialog_name.size() - 1);
+                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                            load_name = session;
+                        }
+                    }
+                }
+                ImGui::EndChild();
+            }
+            ImGui::TextUnformatted("Name or full path:");
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 25.0f);
+            if (ImGui::InputText("##name", this->dialog_name.data(), this->dialog_name.size(), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                load_name = this->dialog_name.data();
+            }
+            if (ImGui::Button("Load")) {
+                load_name = this->dialog_name.data();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                ImGui::CloseCurrentPopup();
+            }
+            if (!load_name.empty()) {
+                // Into the current tab when it has nothing to lose, otherwise into a new one
+                Console_tab* tab = this->Get_current_tab();
+                if (tab == nullptr || !tab->Get_console().Is_empty() || tab->Get_console().Is_busy()) {
+                    this->New_console();
+                    tab = this->Get_current_tab();
+                }
+                this->Run_in_tab(*tab, "/load " + load_name);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+    }
+
+    void User_interface::Toggle_help(Help_page page) {
+        if (this->show_help && this->help.current == page) {
+            this->show_help = false;
+            return;
+        }
+        this->show_help = true;
+        this->help.select = page;
     }
 }
