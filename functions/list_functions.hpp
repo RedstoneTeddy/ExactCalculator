@@ -16,6 +16,19 @@ namespace fn {
     num::Number Avg(const Arguments& numbers, Call_context& context);
     // The middle number after sorting; with an even count the mean of the two in the middle. At least one number.
     num::Number Median(const Arguments& numbers, Call_context& context);
+    // The variance and the standard deviation of a sample (divided by n - 1, at least two numbers), and of a
+    // whole population (divided by n): Var, Stdev, Varp and Stdevp
+    num::Number Var(const Arguments& numbers, Call_context& context);
+    num::Number Stdev(const Arguments& numbers, Call_context& context);
+    num::Number Varp(const Arguments& numbers, Call_context& context);
+    num::Number Stdevp(const Arguments& numbers, Call_context& context);
+    // The number that comes most often; with a tie the smallest of them. At least one number.
+    num::Number Mode(const Arguments& numbers, Call_context& context);
+    // The value below which the part p (0 to 1) of the sorted numbers lies, in a straight line between two numbers
+    // (like Excel's PERCENTILE.INC and numpy's default): Quantile([1, 2, 3, 4], 1/2) = 5/2. Argument_error(1) for p.
+    num::Number Quantile(const Arguments& numbers, const num::Number& p, Call_context& context);
+    // The running sums: Cumsum([1, 2, 3]) = [1, 3, 6]
+    std::vector<num::Number> Cumsum(const Arguments& numbers, Call_context& context);
     // From small to big. Equal numbers keep their order.
     std::vector<num::Number> Sort(const Arguments& numbers, Call_context& context);
     // Range(a, b): a, a + 1, ... up to b (b too, if it is reached). Range(a, b, step) with another step, also a

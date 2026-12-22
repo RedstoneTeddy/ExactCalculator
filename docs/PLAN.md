@@ -318,7 +318,7 @@ A value is either a number or a list. Lists work like numpy arrays:
 | Functions | Work on every element: `Sqrt([4, 9]) = [2, 3]` |
 | Comparisons | Element by element, give a list of 0 and 1 |
 | List functions | `Len`, `Sum`, `Avg`, `Median`, `Min`, `Max`, `Sort` |
-| Same name, other use | Functions can have several versions with a different number of arguments: `Sum(list)` adds a list, `Sum(i=1, 5, i^2)` is the loop. |
+| Same name, other use | Functions can have several versions with a different number of arguments: `Sum(list)` adds a list, `Sum(k=1, 5, k^2)` is the loop. |
 | If with a list | Element by element, like numpy's `where`: `If([1, 0, 1], 5, 7) = [5, 7, 5]` |
 | Lists in lists | Allowed: `[[1, 2], [3, 4]]`. Element-wise math goes into the inner lists. No matrix math for now, but the `Value` type leaves room for it later. |
 
@@ -347,7 +347,7 @@ A value is either a number or a list. Lists work like numpy arrays:
   `Range(0, 1, 1/4) = [0, 1/4, 1/2, 3/4, 1]`. The numbers-only parts are in `functions/list_functions`.
 - **If** with a list as condition chooses item by item (then both branches are calculated). With a number as
   condition it stays lazy, so recursion works as before.
-- **Loops:** `f` of `Sum(i=a, b, f)` may be a list: `Sum(i=1, 3, [i, i^2]) = [6, 14]`. The limits must be numbers.
+- **Loops:** `f` of `Sum(k=a, b, f)` may be a list: `Sum(k=1, 3, [k, k^2]) = [6, 14]`. The limits must be numbers.
 - **Output:** `= [1, 0.5, [2]]`, with `≈` when any number in it was rounded (`/why` marks where). A result text
   shows at most 1000 numbers, then `… (2000 items)`.
 - **Files:** a list is saved as `{"list": [values]}`.
@@ -366,7 +366,7 @@ The full list from the old project, now with `( )`:
 | Trigonometry | `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan` |
 | Rounding | `Round`, `Floor`, `Ceil` |
 | Min and max | `Min`, `Max` (numbers or one list) |
-| Loops | `Sum(i=a, b, f)`, `Prod(i=a, b, f)` |
+| Loops | `Sum(k=a, b, f)`, `Prod(k=a, b, f)` |
 | Random | `RandomInt(n)` (0 to n), `RandomInt(a, b)` (a to b), `Random()` (0 to 1 with N digits) |
 | Constants | `Pi`, `E`, `G`, `C`, `U` |
 | Lists | `Len`, `Sum(list)`, `Prod(list)`, `Avg`, `Median`, `Sort`, `Range` |
@@ -385,8 +385,8 @@ The full list from the old project, now with `( )`:
   - `Min` and `Max` give the chosen argument, but only exact when *all* arguments are exact (with a rounded
     argument we can not be sure which is bigger). They need at least 2 numbers, or one list (milestone 7).
   - `If(cond, a, b)` only calculates the branch it takes. The result is exact only if the condition is exact.
-- **Loops:** `Sum(i=a, b, f)` and `Prod(i=a, b, f)` with whole limits; `i` is only visible inside `f` and hides a
-  variable `i`. `ans` can not be the loop variable. `a > b` gives 0 (Sum) or 1 (Prod). The same goes for the loops
+- **Loops:** `Sum(k=a, b, f)` and `Prod(k=a, b, f)` with whole limits; `k` is only visible inside `f` and hides a
+  variable `k`. `ans` can not be the loop variable, and neither can `i` (see milestone 11). `a > b` gives 0 (Sum) or 1 (Prod). The same goes for the loops
   inside `Fac`, `Choose`, `Perm`: they calculate with W + (number of digits of the step count) + 2 digits and round
   to W at the end, so rounding errors from many steps do not reach the shown digits.
 - **Limits** (for now, so a typo does not run for hours): `Fac(n)` and the k of `Choose`/`Perm` up to 10^7,
@@ -474,7 +474,7 @@ The full list from the old project, now with `( )`:
   `Pi` works in any case (`pi`, `PI`). The one-letter names only work as capitals, so `e`, `g`, `c` and `u` stay free
   for variables (the first plan said "any case"; that would take four common variable names). A variable with the
   same name hides a constant (`E = 5`), like for functions. `Pi(2)` gives "Pi is a constant, not a function". The
-  evaluator calculates each constant once per line and number of digits, so `Sum(i=1, 1000, Pi)` is fast.
+  evaluator calculates each constant once per line and number of digits, so `Sum(k=1, 1000, Pi)` is fast.
 - **Speed** (`make benchmark`, time per call):
 
   | Digits | Pi | E | Sin and Cos of 2 | Atan(2) | Asin(0.3) |
@@ -531,7 +531,7 @@ Defined fac(n)
 | Definition | `name(parameters) := body`, only at the start of a line. No parameters is allowed: `seven() := 7`. The definition is not calculated, only checked; it does not change `ans` or `/why`. The console says "Defined f(x, y)", or "Changed f(x, y)" for a new version. |
 | Names | A name is a variable or a function, never both: defining `f` deletes a variable `f`, and `f = 3` deletes the function `f`. User names are case-sensitive and hide built-in functions and constants of the same spelling (`Sqrt(x) := 5` hides `Sqrt`, but `sqrt` is still the built-in one); the console says so when it happens. `ans` can not be a function or a parameter. |
 | Variables in the body | Looked up when the function is called, like in Python: `a = 2`, `f(x) := a*x`, `a = 5`, then `f(3) = 15`. Parameters hide variables and constants. A function does not see the parameters or `Sum` variables of its caller. |
-| Assignments | Not allowed in a body ("A function can not change variables, it only calculates a value"), except the `i=1` of `Sum` and `Prod`. So a call never changes anything. |
+| Assignments | Not allowed in a body ("A function can not change variables, it only calculates a value"), except the `k=1` of `Sum`, `Prod`, `Solve`, `Derivative` and `Integral`. So a call never changes anything. |
 | Recursion | Works, with `If` to stop it: `fac(n) := If(n < 2, 1, n * fac(n - 1))`. At most 5000 calls inside each other ("Too many function calls inside each other. Does the recursion have an end?"). Every call needs about 4 KB of stack, so the evaluator also stops 256 KB before the end of the stack of its thread (`utilities/stack_info.hpp` asks the operating system where it ends). Windows threads only get 2 MB, so the Makefile gives them 64 MB (only reserved, not used); on Linux threads have 8 MB, which is about 2000 calls. |
 | Errors | The mark is at the call in the line, and two more lines show the function with the place inside it. For a call inside a call, the innermost function is shown: |
 
@@ -561,6 +561,68 @@ How it is stored: a `lang::User_function` keeps the text as typed and its parsed
 the worker thread can use it while the session goes on). `/vars` lists the functions as their text, `/delete f`
 deletes one, `/reset` deletes all of them.
 
+
+### 5.7 More functions (milestone 11)
+
+`/func` lists them all by category; `functions/function_help.cpp` has the details of each. How they work:
+
+- **Parts and rounding:** `Sign`, `Trunc` (toward 0), `Frac` (`x - Trunc(x)`, keeps the sign), `Num` and `Den` (of
+  the reduced fraction; a rounded decimal has none, that is an error). All exact when x is.
+- **`Fraction(x, m)`:** the closest fraction with a denominator up to m (10^6 by default), from the continued
+  fraction like Python's `limit_denominator` (`fn::Best_fraction`). For a rounded x it is still exact when x − |x|
+  10^-N and x + |x| 10^-N give the same answer: then it is also the answer for the true value. So
+  `Fraction(Sqrt(2)^2) = 2` is exact.
+- **Roots and angles:** `Cbrt` and `Hypot` (the squares with 10 more guard digits) go through the same exact roots
+  as `^`. `Deg`, `Rad` and `Atan2(y, x)` use Pi; `Atan2(0, x)` for x >= 0 is exactly 0.
+- **Hyperbolic functions** (`functions/hyperbolic_functions.cpp`) come from `Exp` and `Ln` of decimals. Close to 0,
+  `e^x - e^-x` and `Ln(1 + ...)` lose as many digits as x has zeros after the point, so they calculate with that many
+  more. `Acosh` works with `t = x - 1`, `Atanh` with the exact `(1 + x) / (1 - x)`. `Tanh` of a big x is ±1, rounded.
+- **Primes** (`functions/number_theory.cpp`): Miller-Rabin. Below 2^64 with 12 bases and `unsigned __int128`, which
+  is a proof. Up to 3.3 · 10^24 the first 13 primes as bases are a proof too; above it 40 bases, and a "prime" is
+  then not marked exact (/why says why). A "not prime" is always a proof. `Factor` divides by 2 to 1000, then uses
+  Pollard's rho (Brent), in 64 bits when it fits; it can be cancelled. `Divisors` and `Phi` come from the factors.
+- **`Fib(n)`:** fast doubling with whole numbers up to |n| = 100000, above that (up to 10^15) `Phi^n / Sqrt(5)`
+  with the digits of n more for Phi, because the result has far more than N + G digits anyway.
+- **Statistics:** `Var` and `Stdev` of a sample (n − 1), `Varp` and `Stdevp` of a population (n), with loop
+  precision; `Mode` (the smallest of a tie), `Quantile(list, p)` in a straight line between two numbers like Excel's
+  `PERCENTILE.INC`.
+- **List functions** of the new kind `VALUES` get the values as they are (lists in lists too) and live in
+  `language/list_builtins.cpp`, because `functions/` does not know `lang::Value`: `Reverse`, `Unique` (the first of
+  equal items stays), `Count`, `Find` (−1 if not there), `Slice` (like Python, indices outside stop at the end),
+  `Concat`, `Dot`, `Norm`, `Cross`, `Quantile`. Comparisons of rounded numbers make the result not exact.
+  `Cumsum` and `Sort` are `LIST_RESULT` (numbers in, a list out), `Factor` and `Divisors` `NUMBER_TO_LIST`.
+- **`i` is kept for complex numbers** (they come later): it can not be a variable, a list item, a function, a
+  parameter or the variable of `Sum`, `Prod`, `Solve`, `Derivative` or `Integral`. Reading `i` says the same. Files
+  with a variable or function `i` load without it. Only the small `i`; `I` is a normal name.
+
+**Derivative, Integral and Solve** (`language/calculus.cpp`) are written like `Sum`: `Derivative(x=a, f)`,
+`Integral(x=a, b, f)`, `Solve(x=a, b, f)`. x only exists inside f.
+
+- **`Derivative`** builds the tree of f' from the tree of f with the usual rules (sum, product, quotient, chain rule,
+  every built-in function), and calculates it at x = a. So it is as exact as any calculation:
+  `Derivative(x=2, 1/x) = -1/4` exactly, and rounded results have all N digits. f itself is calculated first, so an
+  error of f is shown as such. A user function f gets a derivative function `f'` (by each parameter: `g'1`, `g'2`),
+  made once per line, also for recursion. `Derivative` inside f (second derivatives), `Sum(k=a, b, f)`, `If`, `Min`
+  and `Max` work; for an `Integral` whose limits depend on x the derivative uses the internal `'At(x=p, e)` (e with
+  x = p). Functions that only jump (`Round`, `Floor`, `Sign`, ...) have the derivative 0; functions of whole numbers
+  (`Fac`, `Gcd`, ...) give an error when they depend on x. The trees are kept per line, so a loop does not build
+  them again.
+- **`Integral`:** when f is a polynomial in x as written (degree up to 200, `Polynomial_degree`) and the limits are
+  exact, f is calculated at degree + 1 exact points and the polynomial through them is integrated exactly. Otherwise
+  the tanh-sinh method with N + G + 15 digits: the points come closer to the ends double exponentially, so a function
+  that is infinite at an end (`1/Sqrt(x)`, `Ln(x)`) works too. Points near an end that is not 0 get as many more
+  digits as they need to keep their distance from the end (otherwise `1 - x` would become 0). Each level halves the
+  step and about doubles the correct digits; the change to the level before shows how many digits that level had.
+  It stops when they are more than N + 2, or when the doubling was seen and so this level has enough. It gives up
+  after level 12 (fewer for small N). Errors: f grows too fast at an end (the outermost points
+  still matter), or no convergence (a jump or kink inside: split the integral). The result is not exact, and /why
+  says "calculated numerically". Speed: about 0.05 to 0.2 s with N = 100, about 12 s with N = 1000.
+- **`Solve`:** f must have different signs at a and b. The Illinois method (the secant through the two ends, where
+  an end that stays twice gets half its value, with a bisection step when the interval does not shrink fast enough)
+  with N + G + 15 digits, until the interval is below 10^-(N + G + 3) of x (or, for a zero at 0, tiny against b - a). A point where f is exactly 0 ends it.
+  Then exactness: when the found x, or the simplest fraction close to it (denominator up to 10^50), makes f exactly
+  0, that is the exact result (`Solve(x=0, 1, 3*x - 1) = 1/3`). Errors: the same sign at both ends; a sign change
+  where f does not get small (a pole or a jump).
 
 ## 6. Sessions and threads
 
@@ -863,6 +925,8 @@ where the picture was saved.
 | 8 | Graphs (done) | `/graph f(x); g(x)`, graph tabs with a list of functions and colors, live from the variables of the console, background calculation, caching, zoom and move, saved with the session, export as PNG |
 | 9 | Polish (done) | Syntax highlighting (section 7), build and test on Linux (Ubuntu 24.04, g++ 13: app, tests and benchmark without warnings), README, help window |
 | 10 | Easier to use (done) | Section 7: Tab completion, ans for an operator, welcome, double-click and all digits of a result, digit groups, precision presets, unsaved changes, the last tabs at the start, recent sessions and dropped files, `/undo`, the variables panel, a light theme. Section 8: legend, trace, zeros and crossings. |
+| 11 | More functions (done) | Section 5.7: `Cbrt`, `Hypot`, `Atan2`, `Deg`, `Rad`, the hyperbolic functions, `Sign`, `Trunc`, `Frac`, `Num`, `Den`, `Fraction`, `Isprime`, `Factor`, `Divisors`, `Phi`, `Fib`, statistics, more list functions, `Solve`, `Derivative`, `Integral`. `i` is kept for complex numbers. |
+| 12 | Next | Matrices and complex numbers |
 
 After milestones 2 and 3 there is a working calculator again. Everything after that adds features.
 

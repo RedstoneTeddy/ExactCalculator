@@ -24,15 +24,29 @@ line starts it with `ans`, so `* 2` doubles the last result.
 | Variables | `a = 2.5`, then `a * 4` |
 | Exact where possible | `1/3 * 3 = 1`, `Sqrt(9/4) = 3/2`, `8^(2/3) = 4` |
 | Conditions (like in C, `0` is false) | `a < 3`, `a == b & !c`, `If(a > 0, a, -a)` |
-| Loops | `Sum(i=1, 100, i^2)`, `Prod(i=1, 5, i)` |
+| Loops | `Sum(k=1, 100, k^2)`, `Prod(k=1, 5, k)` (any name except `i`, which is kept for complex numbers) |
+| Solve, derive, integrate | `Solve(x=1, 2, x^2 - 2)`, `Derivative(x=3, x^3) = 27`, `Integral(x=0, 1, x^2) = 1/3` |
 | Own functions (also recursive) | `f(x, y) := x*y + 2`, `fac(n) := If(n < 2, 1, n * fac(n - 1))` |
 | Lists, math goes item by item | `x = [5, 1, 2, 8]`, `x[0]`, `x[-1]`, `x[0] = 7`, `x * 2`, `Sqrt([4, 9])`, `Range(1, 5)^2` |
 | Graphs | `/graph x^2; Sin(x); a*Cos(x)` |
 
-**Functions:** `Sqrt`, `Root`, `Exp`, `Ln`, `Log`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan` (in radians), `Abs`,
-`Round`, `Floor`, `Ceil`, `Min`, `Max`, `Gcd`, `Lcm`, `Fac`, `Choose`, `Perm`, `Nthprime`, `RandomInt`, `Random`, `If`,
-`Sum`, `Prod`, and for lists `Len`, `Avg`, `Median`, `Sort` and `Range`. `Sum`, `Prod`, `Min`, `Max`, `Gcd` and
-`Lcm` also take a single list. Constants: `Pi`, `E`, `G` (measured, so never exact), `C` (exact) and `U`. `Pi` works
+**Functions** (74 in all):
+
+| Group | Functions |
+|---|---|
+| Powers, roots, logarithms | `Sqrt`, `Cbrt`, `Root`, `Exp`, `Ln`, `Log`, `Hypot` |
+| Angles (in radians) | `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Deg`, `Rad`, and `Sinh`, `Cosh`, `Tanh`, `Asinh`, `Acosh`, `Atanh` |
+| Rounding and parts | `Abs`, `Sign`, `Round`, `Floor`, `Ceil`, `Trunc`, `Frac`, `Num`, `Den`, `Fraction`, `Min`, `Max` |
+| Whole numbers | `Gcd`, `Lcm`, `Isprime`, `Nthprime`, `Factor`, `Divisors`, `Phi`, `Fib`, `Fac`, `Choose`, `Perm` |
+| Random | `RandomInt`, `Random` |
+| Conditions and loops | `If`, `Sum`, `Prod` |
+| Lists | `Len`, `Sort`, `Reverse`, `Unique`, `Count`, `Find`, `Slice`, `Concat`, `Cumsum`, `Range`, `Dot`, `Norm`, `Cross` |
+| Statistics | `Avg`, `Median`, `Mode`, `Var`, `Stdev`, `Varp`, `Stdevp`, `Quantile` |
+| Calculus | `Solve`, `Derivative`, `Integral` |
+
+`Sum`, `Prod`, `Min`, `Max`, `Gcd`, `Lcm` and the statistics also take a single list. `Derivative` works with the
+formula, so `Derivative(x=2, 1/x) = -1/4` is exact. `Integral` is exact for polynomials and otherwise calculated
+numerically to all N digits; `Solve` finds a zero to all N digits, and is exact when the zero is a simple fraction. Constants: `Pi`, `E`, `G` (measured, so never exact), `C` (exact) and `U`. `Pi` works
 in any case; `E`, `G`, `C` and `U` only as capitals, so `e`, `g`, `c` and `u` stay free for variables.
 `/func` lists everything by category, `/func Round` shows the details of one function.
 

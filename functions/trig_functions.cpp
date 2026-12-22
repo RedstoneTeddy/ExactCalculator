@@ -119,6 +119,20 @@ namespace {
     Decimal Input_for_inverse(const Number& x, std::int64_t digits) {
         return To_decimal(x, digits + Zeros_near_one(x) + 5);
     }
+
+    // x * 180 / Pi or x * Pi / 180
+    Number Convert_angle(const Number& x, bool to_degrees, Call_context& context) {
+        if (x.Is_zero()) {
+            return x;
+        }
+        const std::int64_t digits = context.precision.Working_digits() + 5;
+        const Decimal pi = Pi(digits, context.cancel);
+        const Decimal value = To_decimal(x, digits);
+        const Decimal result = to_degrees ? Divide_d(Multiply_d(value, Whole(180), digits), pi, digits)
+                                          : Divide_d(Multiply_d(value, pi, digits), Whole(180), digits);
+        context.loss_reason = Not_a_fraction_reason("Pi", context.precision);
+        return Rounded_result(result, context.precision);
+    }
 }
 
 namespace fn {
@@ -166,5 +180,36 @@ namespace fn {
         const std::int64_t digits = context.precision.Working_digits() + 5;
         context.loss_reason = Not_a_fraction_reason("Atan of a number other than 0", context.precision);
         return Rounded_result(Atan_of_decimal(To_decimal(x, digits + 5), digits, context.cancel), context.precision);
+    }
+
+    num::Number Atan2(const Arguments& arguments, Call_context& context) {
+        const Number& y = arguments[0];
+        const Number& x = arguments[1];
+        const bool exact = All_exact(arguments);
+        const std::int64_t digits = context.precision.Working_digits() + 5;
+        if (y.Is_zero() && x.Sign() >= 0) {
+            return With_exact(Number(), exact, context.precision); // Atan2(0, 0) = 0, like in C
+        }
+        context.loss_reason = Not_a_fraction_reason("This angle", context.precision);
+        const Decimal half_pi = Divide_d(Pi(digits, context.cancel), Whole(2), digits);
+        if (x.Is_zero()) {
+            return Rounded_result(y.Sign() > 0 ? half_pi : num::Negate(half_pi), context.precision);
+        }
+        // Atan(y / x), and for x < 0 half a turn more or less. The quotient needs only the digits of the result.
+        const Decimal ratio = Divide_d(To_decimal(y, digits + 5), To_decimal(x, digits + 5), digits + 5);
+        Decimal angle = ratio.mantissa.Is_zero() ? Decimal{} : Atan_of_decimal(ratio, digits, context.cancel);
+        if (x.Sign() < 0) {
+            const Decimal pi = Pi(digits, context.cancel);
+            angle = y.Sign() >= 0 ? Add_d(angle, pi, digits) : Subtract_d(angle, pi, digits);
+        }
+        return Rounded_result(angle, context.precision);
+    }
+
+    num::Number Deg(const Arguments& arguments, Call_context& context) {
+        return Convert_angle(arguments[0], true, context);
+    }
+
+    num::Number Rad(const Arguments& arguments, Call_context& context) {
+        return Convert_angle(arguments[0], false, context);
     }
 }

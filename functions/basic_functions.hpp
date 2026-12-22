@@ -12,6 +12,9 @@ namespace fn {
     num::Number Round(const Arguments& arguments, Call_context& context);
     num::Number Floor(const Arguments& arguments, Call_context& context);
     num::Number Ceil(const Arguments& arguments, Call_context& context);
+    num::Number Trunc(const Arguments& arguments, Call_context& context); // Toward 0: Trunc(-2.7) = -2
+    num::Number Frac(const Arguments& arguments, Call_context& context);  // x - Trunc(x): Frac(-2.75) = -0.75
+    num::Number Sign(const Arguments& arguments, Call_context& context);  // -1, 0 or 1
     // Any number of arguments, at least two
     num::Number Min(const Arguments& arguments, Call_context& context);
     num::Number Max(const Arguments& arguments, Call_context& context);

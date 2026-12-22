@@ -11,6 +11,7 @@
 #include "../functions/integer_functions.hpp"
 #include "../functions/random_functions.hpp"
 #include "../language/language_error.hpp"
+#include "../language/list_builtins.hpp"
 #include "../language/session.hpp"
 #include "../number/cancel.hpp"
 #include "../number/number_text.hpp"
@@ -190,8 +191,8 @@ namespace {
         Check_text("Fac(1000)", Shown("Fac(1000)", small, 20), Shown("Fac(1000)", exact, 20));
         Check_text("Choose(1000, 500)", Shown("Choose(1000, 500)", small, 20), Shown("Choose(1000, 500)", exact, 20));
         Check_text("Perm(1000, 400)", Shown("Perm(1000, 400)", small, 20), Shown("Perm(1000, 400)", exact, 20));
-        Check_text("Sum of 1/i", Shown("Sum(i=1, 1000, 1/i)", small, 20), Shown("Sum(i=1, 1000, 1/i)", exact, 20));
-        Check_text("Prod of (1+1/i^2)", Shown("Prod(i=1, 300, 1 + 1/i^2)", small, 20), Shown("Prod(i=1, 300, 1 + 1/i^2)", exact, 20));
+        Check_text("Sum of 1/i", Shown("Sum(k=1, 1000, 1/k)", small, 20), Shown("Sum(k=1, 1000, 1/k)", exact, 20));
+        Check_text("Prod of (1+1/i^2)", Shown("Prod(k=1, 300, 1 + 1/k^2)", small, 20), Shown("Prod(k=1, 300, 1 + 1/k^2)", exact, 20));
     }
 
     void Test_choose_perm() {
@@ -299,12 +300,12 @@ namespace {
 
     void Test_sum_prod() {
         const std::vector<std::pair<std::string, std::string>> cases = {
-            {"Sum(i=1, 5, i^2)", "55"}, {"Prod(i=1, 5, i)", "120"}, {"Sum(i=1, 0, i)", "0"}, {"Prod(i=5, 1, i)", "1"},
-            {"Sum(i=-2, 2, i)", "0"}, {"Sum(i=1, 1, 7)", "7"}, {"Sum(i=1, 3, Sum(j=1, i, j))", "10"},
-            {"Sum(i=1, 3, Sum(i=1, i, i))", "10"}, // The inner i hides the outer one
-            {"Sum(i=1, 100, 1/i)", "14466636279520351160221518043104131447711/2788815009188499086581352357412492142272"},
-            {"SUM(k=1, 10, k)", "55"}, {"Prod(i=1, 3, Sum(j=1, i, 1))", "6"}, {"Sum(i=10^20, 10^20 + 2, i)", "300000000000000000003"},
-            {"Sum(i=2*1, 6/2, i)", "5"},
+            {"Sum(k=1, 5, k^2)", "55"}, {"Prod(k=1, 5, k)", "120"}, {"Sum(k=1, 0, k)", "0"}, {"Prod(k=5, 1, k)", "1"},
+            {"Sum(k=-2, 2, k)", "0"}, {"Sum(k=1, 1, 7)", "7"}, {"Sum(k=1, 3, Sum(j=1, k, j))", "10"},
+            {"Sum(k=1, 3, Sum(k=1, k, k))", "10"}, // The inner i hides the outer one
+            {"Sum(k=1, 100, 1/k)", "14466636279520351160221518043104131447711/2788815009188499086581352357412492142272"},
+            {"SUM(k=1, 10, k)", "55"}, {"Prod(k=1, 3, Sum(j=1, k, 1))", "6"}, {"Sum(k=10^20, 10^20 + 2, k)", "300000000000000000003"},
+            {"Sum(k=2*1, 6/2, k)", "5"},
         };
         for (const auto& [input, expected] : cases) {
             Check_text(input, Exact(input), expected);
@@ -314,32 +315,32 @@ namespace {
         Result(session, "x = 100");
         Check_text("Loop variable hides x", Result(session, "Sum(x=1, 3, x)"), "= 6");
         Check_text("x is still 100", Result(session, "x"), "= 100");
-        Check_text("i is gone", Marked_error(session, "Sum(i=1, 3, i) + i"), "Sum(i=1, 3, i) + i\n                 ^ \"i\" is not defined");
-        Check_text("Assignment in the loop", Result(session, "Sum(i=1, 3, y = i)"), "= 6");
+        Check_text("i is gone", Marked_error(session, "Sum(k=1, 3, k) + k"), "Sum(k=1, 3, k) + k\n                 ^ \"k\" is not defined");
+        Check_text("Assignment in the loop", Result(session, "Sum(k=1, 3, y = k)"), "= 6");
         Check_text("Last assignment stays", Result(session, "y"), "= 3");
 
-        Check_text("Not whole", Marked_error("Sum(i=1.5, 3, i)"), "Sum(i=1.5, 3, i)\n      ^^^ Sum needs whole numbers as limits");
-        Check_text("End not whole", Marked_error("Prod(i=1, 1/2, i)"), "Prod(i=1, 1/2, i)\n          ^^^ Prod needs whole numbers as limits");
-        Check_text("No i=", Marked_error("Sum(1, 3, i)"), "Sum(1, 3, i)\n    ^ Write the first argument like i=1: Sum(i=a, b, f)");
-        Check_text("Too many steps", Marked_error("Sum(i=1, 10^10, i)"),
-                   "Sum(i=1, 10^10, i)\n^^^^^^^^^^^^^^^^^^ Sum can do at most 1000000000 steps");
-        Check_text("Huge decimal limit", Marked_error("Sum(i=1, 1e500, i)"),
-                   "Sum(i=1, 1e500, i)\n         ^^^^^ Sum can do at most 1000000000 steps");
+        Check_text("Not whole", Marked_error("Sum(k=1.5, 3, k)"), "Sum(k=1.5, 3, k)\n      ^^^ Sum needs whole numbers as limits");
+        Check_text("End not whole", Marked_error("Prod(k=1, 1/2, k)"), "Prod(k=1, 1/2, k)\n          ^^^ Prod needs whole numbers as limits");
+        Check_text("No i=", Marked_error("Sum(1, 3, k)"), "Sum(1, 3, k)\n    ^ Write the first argument like k=1: Sum(k=a, b, f)");
+        Check_text("Too many steps", Marked_error("Sum(k=1, 10^10, k)"),
+                   "Sum(k=1, 10^10, k)\n^^^^^^^^^^^^^^^^^^ Sum can do at most 1000000000 steps");
+        Check_text("Huge decimal limit", Marked_error("Sum(k=1, 1e500, k)"),
+                   "Sum(k=1, 1e500, k)\n         ^^^^^ Sum can do at most 1000000000 steps");
         Check_text("ans", Marked_error("Sum(ans=1, 2, ans)"), "Sum(ans=1, 2, ans)\n    ^^^^^ ans can not be the loop variable");
-        Check_text("Error inside", Marked_error("Sum(i=-1, 1, 1/i)"), "Sum(i=-1, 1, 1/i)\n             ^^^ Division by zero");
-        Check_text("Wrong count", Marked_error("Sum(i=1, 2)"), "Sum(i=1, 2)\n^^^^^^^^^^^ Sum needs a list, or 3 arguments: Sum(i=a, b, f)");
+        Check_text("Error inside", Marked_error("Sum(k=-1, 1, 1/k)"), "Sum(k=-1, 1, 1/k)\n             ^^^ Division by zero");
+        Check_text("Wrong count", Marked_error("Sum(k=1, 2)"), "Sum(k=1, 2)\n^^^^^^^^^^^ Sum needs a list, or 3 arguments: Sum(k=a, b, f)");
 
         // Each term is exact, but the sum gets too long: the Sum itself is marked, once
-        Check_text("Sum is marked", Losses("Sum(i=1, 1000, 1/i)", SMALL),
+        Check_text("Sum is marked", Losses("Sum(k=1, 1000, 1/k)", SMALL),
                    "0+19: The exact result has more than 15 (N + G) digits, so it was rounded");
         // A rounded term is marked where it is rounded, not at the Sum
-        Check_text("Term is marked", Losses("Sum(i=1, 3, Fac(30))", SMALL),
+        Check_text("Term is marked", Losses("Sum(k=1, 3, Fac(30))", SMALL),
                    "12+7: The exact result has more than 18 (N + G) digits, so it was rounded");
     }
 
     void Test_names_and_errors() {
         Check_text("Name without call", Marked_error("Fac + 1"), "Fac + 1\n^^^ Fac is a function, write Fac(n)");
-        Check_text("Name in any case", Marked_error("2 * sum"), "2 * sum\n    ^^^ Sum is a function, write Sum(list), Sum(i=a, b, f)");
+        Check_text("Name in any case", Marked_error("2 * sum"), "2 * sum\n    ^^^ Sum is a function, write Sum(list), Sum(k=a, b, f)");
         Check_text("Unknown", Marked_error("sinus(2)"), "sinus(2)\n^^^^^ There is no function \"sinus\"");
         Session session(SEED);
         Check_text("A user variable hides a built-in name", Result(session, "fac = 3"), "= 3");
@@ -355,6 +356,10 @@ namespace {
             Check(std::string(builtin.name) + " found", fn::Find_builtin(builtin.name) == &builtin);
             const bool needs_function = builtin.kind == fn::Builtin_kind::NORMAL || builtin.kind == fn::Builtin_kind::REDUCE;
             Check(std::string(builtin.name) + " function", needs_function == (builtin.function != nullptr));
+            const bool needs_list_function = builtin.kind == fn::Builtin_kind::LIST_RESULT || builtin.kind == fn::Builtin_kind::NUMBER_TO_LIST;
+            Check(std::string(builtin.name) + " list function", needs_list_function == (builtin.list_function != nullptr));
+            Check(std::string(builtin.name) + " values function",
+                  (builtin.kind == fn::Builtin_kind::VALUES) == (lang::Find_list_function(builtin.name) != nullptr));
         }
         Check("Unknown name", fn::Find_builtin("Sinus") == nullptr);
     }
@@ -367,7 +372,7 @@ namespace {
         Check_error("Nthprime", "Cancelled", [&] { fn::Nthprime({Number::From_int(100000)}, context); });
         Check_error("Choose", "Cancelled", [&] { fn::Choose({Number::From_int(100), Number::From_int(50)}, context); });
         Check_error("Sum", "Cancelled", [&] {
-            lang::Calculate_line("Sum(i=1, 10, i)", lang::Variables{}, DEFAULT, random, &cancel);
+            lang::Calculate_line("Sum(k=1, 10, k)", lang::Variables{}, DEFAULT, random, &cancel);
         });
     }
 
@@ -466,10 +471,10 @@ namespace {
                 sum += j;
                 square_sum += j * j;
             }
-            Check_text(std::format("Sum i from {} to {}", a, b), Exact(std::format("Sum(i={}, {}, i)", a, b)), std::to_string(sum));
-            Check_text(std::format("Sum i^2 from {} to {}", a, b), Exact(std::format("Sum(i={}, {}, i^2)", a, b)), std::to_string(square_sum));
+            Check_text(std::format("Sum i from {} to {}", a, b), Exact(std::format("Sum(k={}, {}, k)", a, b)), std::to_string(sum));
+            Check_text(std::format("Sum i^2 from {} to {}", a, b), Exact(std::format("Sum(k={}, {}, k^2)", a, b)), std::to_string(square_sum));
             const double expected = std::pow(1.5, static_cast<double>(std::max<std::int64_t>(0, std::min<std::int64_t>(b, 60) - a + 1)));
-            const std::string input = std::format("Prod(i={}, {}, 1.5)", a, std::min<std::int64_t>(b, 60));
+            const std::string input = std::format("Prod(k={}, {}, 1.5)", a, std::min<std::int64_t>(b, 60));
             Session session(SEED);
             Check_near(input, session.Calculate(input, DEFAULT).value.Get_number().To_double(), expected);
         }

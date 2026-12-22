@@ -486,13 +486,13 @@ namespace lang {
             text += "\n" + std::string(fn::FUNCTION_CATEGORY_NAMES[category]) + ":";
             for (const fn::Builtin& builtin : fn::Get_builtins()) {
                 if (static_cast<std::size_t>(builtin.category) == category) {
-                    text += std::format("\n  {:<32}{}", builtin.usage, builtin.description);
+                    text += std::format("\n  {:<34} {}", builtin.usage, builtin.description);
                 }
             }
         }
         text += "\nConstants:";
         for (const fn::Constant& constant : fn::Get_constants()) {
-            text += std::format("\n  {:<32}{}", std::string(constant.name) + " = " + std::string(constant.shown),
+            text += std::format("\n  {:<34} {}", std::string(constant.name) + " = " + std::string(constant.shown),
                                 constant.description);
         }
         text += "\n" + std::string(CONSTANTS_NOTE);

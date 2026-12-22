@@ -76,7 +76,7 @@ namespace {
     void Test_func_command() {
         lang::Console console;
         const std::string round = Run(console, "/func round");
-        Check("Usage first", round.starts_with("Round(x), Round(x, d)  (Rounding and size)\n  Rounds x"));
+        Check("Usage first", round.starts_with("Round(x), Round(x, d)  (Rounding, parts and size)\n  Rounds x"));
         Check("Parameter", round.contains("\n    d     digits after the point"));
         Check("Parameter once", round.find("    x     the number") == round.rfind("    x     the number"));
         Check("Constant", Run(console, "/func pi").starts_with("Pi = 3.14159"));
@@ -103,7 +103,7 @@ namespace {
         Check_text("Operator before the bracket", Call_at_end("x * (2"), "none");
         Check_text("A list is the argument of the call", Call_at_end("Max([1, 2, "), "Max:0");
         Check_text("List closed", Call_at_end("Max([1, 2], "), "Max:1");
-        Check_text("Sum", Call_at_end("Sum(i=1, 10, i^2"), "Sum:2");
+        Check_text("Sum", Call_at_end("Sum(k=1, 10, k^2"), "Sum:2");
         Check_text("Too many closing brackets", Call_at_end("1)) + Ln("), "Ln:0");
 
         // The cursor in the middle of the input
@@ -138,6 +138,15 @@ namespace {
         Check("No parameter", random.has_value() && Form_text(*random) == "Random()" && random->active_parameter.empty());
         const auto too_many = help_at_end("Sqrt(1, ");
         Check("Too many arguments", too_many.has_value() && Form_text(*too_many) == "Sqrt(x)" && too_many->active_parameter.empty());
+        // The new functions of milestone 11, also the ones written like Sum
+        const auto integral = help_at_end("Integral(x=0, 1, ");
+        Check("Integral", integral.has_value() && Form_text(*integral) == "Integral(x=a, b, [f])");
+        const auto solve_start = help_at_end("Solve(");
+        Check("Solve", solve_start.has_value() && Form_text(*solve_start) == "Solve([x=a], b, f)");
+        const auto slice = help_at_end("Slice([1, 2, 3], ");
+        Check("Slice", slice.has_value() && slice->forms.size() == 2 && slice->active_parameter.starts_with("a: "));
+        const auto sinh = help_at_end("sinh(");
+        Check("Sinh", sinh.has_value() && Form_text(*sinh) == "Sinh([x])");
         Check("Unknown function", !help_at_end("Foo("));
         Check("Not in a call", !help_at_end("1 + 2"));
         Check("Not in a command", !help_at_end(" /func Round("));

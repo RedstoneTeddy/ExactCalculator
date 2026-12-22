@@ -17,4 +17,8 @@ namespace fn {
     num::Number Asin(const Arguments& arguments, Call_context& context); // -1 <= x <= 1, result from -Pi/2 to Pi/2
     num::Number Acos(const Arguments& arguments, Call_context& context); // -1 <= x <= 1, result from 0 to Pi
     num::Number Atan(const Arguments& arguments, Call_context& context); // Result from -Pi/2 to Pi/2
+    // Atan2(y, x): the angle of the point (x, y), from -Pi to Pi. Atan2(0, 0) = 0, like in C.
+    num::Number Atan2(const Arguments& arguments, Call_context& context);
+    num::Number Deg(const Arguments& arguments, Call_context& context); // Radians to degrees: Deg(Pi) = 180
+    num::Number Rad(const Arguments& arguments, Call_context& context); // Degrees to radians: Rad(180) = Pi
 }

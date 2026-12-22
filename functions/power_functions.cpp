@@ -239,6 +239,32 @@ namespace fn {
         return result.value;
     }
 
+    num::Number Cbrt(const Arguments& arguments, Call_context& context) {
+        // Like x^(1/3): a negative x has the negative cube root, Cbrt(-8) = -2
+        const Number third = Number::From_fraction(num::Make_fraction(BigInt(1), BigInt(3)), context.precision);
+        const Power_result result = Real_power(arguments[0], third, context.precision, context.cancel);
+        if (result.not_a_fraction) {
+            context.loss_reason = Not_a_fraction_reason("This cube root", context.precision);
+        }
+        return result.value;
+    }
+
+    num::Number Hypot(const Arguments& arguments, Call_context& context) {
+        // The squares and their sum with more digits, so only the square root rounds
+        Precision more = context.precision;
+        more.guard_digits += 10;
+        Number sum;
+        for (const Number& value : arguments) {
+            sum = num::Add(sum, num::Multiply(value, value, more), more);
+        }
+        const Number half = Number::From_fraction(num::Make_fraction(BigInt(1), BigInt(2)), context.precision);
+        const Power_result result = Real_power(sum, half, context.precision, context.cancel);
+        if (result.not_a_fraction) {
+            context.loss_reason = Not_a_fraction_reason("This square root", context.precision);
+        }
+        return result.value;
+    }
+
     num::Number Exp(const Arguments& arguments, Call_context& context) {
         const Number& x = arguments[0];
         if (x.Is_zero()) {

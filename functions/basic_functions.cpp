@@ -6,7 +6,7 @@ namespace {
     using num::Fraction;
     using num::Number;
 
-    enum class Rounding { FLOOR, CEIL, ROUND };
+    enum class Rounding { FLOOR, CEIL, ROUND, TRUNC };
 
     BigInt Round_fraction(const Fraction& value, Rounding mode) {
         switch (mode) {
@@ -14,6 +14,8 @@ namespace {
                 return num::Floor(value);
             case Rounding::CEIL:
                 return -num::Floor(num::Negate(value));
+            case Rounding::TRUNC: // Toward 0
+                return value.numerator.Is_negative() ? -num::Floor(num::Negate(value)) : num::Floor(value);
             default: {
                 // Half away from zero: Floor(|x| + 1/2) with the sign of x
                 const Fraction half = num::Make_fraction(BigInt(1), BigInt(2));
@@ -90,6 +92,21 @@ namespace fn {
 
     num::Number Ceil(const Arguments& arguments, Call_context& context) {
         return Round_number(arguments.at(0), Rounding::CEIL, context.precision);
+    }
+
+    num::Number Trunc(const Arguments& arguments, Call_context& context) {
+        return Round_number(arguments.at(0), Rounding::TRUNC, context.precision);
+    }
+
+    num::Number Frac(const Arguments& arguments, Call_context& context) {
+        const Number& x = arguments.at(0);
+        // x - Trunc(x) is exact: both have the same digits before the point
+        return num::Subtract(x, Round_number(x, Rounding::TRUNC, context.precision), context.precision);
+    }
+
+    num::Number Sign(const Arguments& arguments, Call_context& context) {
+        // A rounded x close to 0 could really have the other sign, so then it is not exact
+        return With_exact(Number::From_int(arguments.at(0).Sign()), arguments[0].Is_exact(), context.precision);
     }
 
     num::Number Min(const Arguments& arguments, Call_context& context) {

@@ -59,4 +59,10 @@ namespace lang {
 
     // "ans", "Ans" and "ANS" are the same. Built-in names do not depend on the case.
     bool Is_ans(std::string_view name);
+
+    // "i" is kept for complex numbers, which come in a later version: it can not be a variable, a function, a
+    // parameter or the variable of Sum, Prod, Solve, Integral or Derivative. Only the small i; I is a normal name.
+    bool Is_reserved_name(std::string_view name);
+    inline const std::string RESERVED_NAME_MESSAGE = "i is kept for complex numbers (they come in a later version), "
+                                                     "use another name";
 }

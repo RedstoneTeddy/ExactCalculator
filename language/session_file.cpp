@@ -111,12 +111,12 @@ namespace {
         throw std::runtime_error("it has no \"fraction\" or \"decimal\"");
     }
 
-    // A name the user could have typed: letters, digits and _, not starting with a digit, not ans
+    // A name the user could have typed: letters, digits and _, not starting with a digit, not ans, not i
     bool Is_valid_name(std::string_view name) {
         try {
             const std::vector<dLanguage::Token> tokens = lang::Tokenize(name);
             return tokens.size() == 2 && tokens[0].kind == dLanguage::Token_kind::NAME && tokens[0].text == name
-                && !lang::Is_ans(name);
+                && !lang::Is_ans(name) && !lang::Is_reserved_name(name);
         } catch (const lang::Language_error&) {
             return false;
         }

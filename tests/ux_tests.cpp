@@ -151,7 +151,7 @@ namespace {
         Check_text("Built-ins in any case", Candidates("sq", 2, none), "[0,2) Sqrt(");
         Check_text("Own names first, then built-ins", Candidates("1 + su", 6, variables), "[4,6) sum_of_all Sum(");
         Check_text("Own functions get a bracket", Candidates("squ", 3, variables), "[0,3) square(");
-        Check_text("Constants without bracket", Candidates("P", 1, none), "[0,1) Perm( Prod( Pi");
+        Check_text("Constants without bracket", Candidates("P", 1, none), "[0,1) Perm( Phi( Prod( Pi");
         Check_text("E only as a capital", Candidates("e", 1, none), "[0,1) Exp(");
         Check_text("ans", Candidates("an", 2, variables), "[0,2) ans");
         Check_text("No ans without a result", Candidates("an", 2, none), "none");
@@ -162,7 +162,7 @@ namespace {
         Check_text("Commands", Candidates("/sa", 3, none), "[0,3) /save ");
         Check_text("All commands with /", Candidates("/", 1, none).substr(0, 18), "[0,1) /clear /dele");
         Check_text("Commands without arguments get no space", Candidates("/wh", 3, none), "[0,3) /why");
-        Check_text("The functions of /graph", Candidates("/graph Si", 9, none), "[7,9) Sin(");
+        Check_text("The functions of /graph", Candidates("/graph Si", 9, none), "[7,9) Sign( Sin( Sinh(");
         Check_text("Not in other commands", Candidates("/load Si", 8, none), "none");
 
         // Using one: the word is replaced, the cursor goes behind it

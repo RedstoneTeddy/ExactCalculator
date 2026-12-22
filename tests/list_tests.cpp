@@ -58,7 +58,7 @@ namespace {
         Check_text("ans is the list", Result_after({"x = [1, 2]", "x[1] = 5", "ans"}), "= [1, 5]");
         Check_text("Other copies stay", Result_after({"x = [1, 2]", "y = x", "x[0] = 9", "y"}), "= [1, 2]");
         Check_text("Twice in one line", Result_after({"x = [1, 2]", "(x[0] = 3) + (x[1] = 4)", "x"}), "= [3, 4]");
-        Check_text("New in this line", Result_after({"z = [0, 0, 0]", "Sum(i=0, 2, z[i] = i^2)", "z"}), "= [0, 1, 4]");
+        Check_text("New in this line", Result_after({"z = [0, 0, 0]", "Sum(k=0, 2, z[k] = k^2)", "z"}), "= [0, 1, 4]");
         Check_text("Rounded index", Result_after({"x = [1, 2]", "x[Round(Sqrt(2)) - 1] = 5"}), APPROX + "[5, 2]");
         Check_text("Rounded value", Result_after({"x = [1, 2]", "x[0] = Sqrt(2)"}, SMALL), APPROX + "[1.414213562" + num::ELLIPSIS + ", 2]");
 
@@ -83,9 +83,9 @@ namespace {
         Check_text("Not whole", error("x[1/2] = 1"), "x[1/2] = 1\n  ^^^ An index must be a whole number");
         Check_text("Several indices", error("x[[0, 1]] = 1"), "x[[0, 1]] = 1\n  ^^^^^^ Change one item at a time, like x[0] = 1");
         Check_text("Function", error("f[0] = 1"), "f[0] = 1\n^ f is a function, write f(t)");
-        Check_text("Loop variable", error("Sum(i=1, 2, i[0] = 1)"),
-                   "Sum(i=1, 2, i[0] = 1)\n            ^ Only a variable can be changed, i is a loop variable or parameter");
-        Check_text("Loop start", error("Sum(i[0]=1, 2, i)"), "Sum(i[0]=1, 2, i)\n    ^^^^^^ Write the first argument like i=1: Sum(i=a, b, f)");
+        Check_text("Loop variable", error("Sum(k=1, 2, k[0] = 1)"),
+                   "Sum(k=1, 2, k[0] = 1)\n            ^ Only a variable can be changed, k is a loop variable or parameter");
+        Check_text("Loop start", error("Sum(k[0]=1, 2, k)"), "Sum(k[0]=1, 2, k)\n    ^^^^^^ Write the first argument like k=1: Sum(k=a, b, f)");
         Check_text("Not in a function", error("g(v) := v[0] = 1"),
                    "g(v) := v[0] = 1\n             ^ A function can not change variables, it only calculates a value");
         Check_text("Unchanged after errors", lang::Result_to_text(session.Get_variables().values.at("x"), {}, DEFAULT), "= [[1], 2]");
@@ -133,8 +133,8 @@ namespace {
         Check_text("Sum of nothing", Result("Sum([])"), "= 0");
         Check_text("Prod", Result("Prod([2, 3, 4])"), "= 24");
         Check_text("Prod of nothing", Result("Prod([])"), "= 1");
-        Check_text("Sum of a number", Marked_error("Sum(5)"), "Sum(5)\n    ^ Sum needs a list, or 3 arguments: Sum(i=a, b, f)");
-        Check_text("Loop with lists", Result("Sum(i=1, 3, [i, i^2])"), "= [6, 14]");
+        Check_text("Sum of a number", Marked_error("Sum(5)"), "Sum(5)\n    ^ Sum needs a list, or 3 arguments: Sum(k=a, b, f)");
+        Check_text("Loop with lists", Result("Sum(k=1, 3, [k, k^2])"), "= [6, 14]");
         Check_text("Avg", Result("Avg([1, 2, 6])"), "= 3");
         Check_text("Avg exact", Result("Avg(1, 2)"), "= 1.5");
         Check_text("Avg of nothing", Marked_error("Avg([])"), "Avg([])\n    ^^ Avg needs at least one number, the list is empty");
@@ -187,8 +187,8 @@ namespace {
         Check_text("ans", Result_after({"[1, 2]", "ans * 2"}), "= [2, 4]");
         Check_text("User function", Result_after({"mean(v) := Sum(v) / Len(v)", "mean([1, 2, 6])"}), "= 3");
         Check_text("Item by item in a function", Result_after({"f(x) := x^2 + 1", "f([1, 2])"}), "= [2, 5]");
-        Check_text("Loop over a list", Result_after({"v = [3, 4]", "Sum(i=0, Len(v) - 1, v[i]^2)"}), "= 25");
-        Check_text("Loop limit", Marked_error("Sum(i=1, [3], i)"), "Sum(i=1, [3], i)\n         ^^^ Sum needs whole numbers as limits, not a list");
+        Check_text("Loop over a list", Result_after({"v = [3, 4]", "Sum(k=0, Len(v) - 1, v[k]^2)"}), "= 25");
+        Check_text("Loop limit", Marked_error("Sum(k=1, [3], k)"), "Sum(k=1, [3], k)\n         ^^^ Sum needs whole numbers as limits, not a list");
 
         // Lists in lists, at most MAX_LIST_DEPTH levels
         Session session(SEED);

@@ -172,8 +172,8 @@ namespace {
         Check_text("pi hides Pi", num::To_text(session.Calculate("pi", DEFAULT).value.Get_number().Get_fraction()), "3");
         Check("Pi is still there", !session.Calculate("Pi", DEFAULT).value.Get_number().Is_exact());
         // A constant inside a loop, also with the raised precision of loops
-        Check_same("Sum(i=1, 50, Pi)", "50 * Pi", DEFAULT, 118);
-        Check_same("Sum(i=1, 3, Sin(i * Pi / 7))", "Sin(Pi/7) + Sin(2*Pi/7) + Sin(3*Pi/7)", DEFAULT, 115);
+        Check_same("Sum(k=1, 50, Pi)", "50 * Pi", DEFAULT, 118);
+        Check_same("Sum(k=1, 3, Sin(k * Pi / 7))", "Sin(Pi/7) + Sin(2*Pi/7) + Sin(3*Pi/7)", DEFAULT, 115);
         Check_near("G", Value("G").To_double(), 6.6743e-11, 1e-15);
         Check_near("U", Value("U").To_double(), 1.66053906892e-27, 1e-15);
         Check_near("Few digits", Value("G", Precision{3, 0}).To_double(), 6.67e-11, 1e-15);

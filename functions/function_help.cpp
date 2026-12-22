@@ -13,6 +13,10 @@ namespace {
          "Exact when x is the square of a fraction: Sqrt(9/4) = 3/2, Sqrt(2^200) = 2^100. Otherwise it is rounded to "
          "N + G digits: Sqrt(2) = 1.414213562...\n"
          "Sqrt(-4) is an error: a negative number has no real square root. Sqrt(x) is the same as x^(1/2)."},
+        {"Cbrt", {{{"x", "any number"}}},
+         "The cube root of x: the number that gives x when taken three times. Cbrt(27/8) = 3/2, and a negative x has "
+         "a negative cube root: Cbrt(-8) = -2.\n"
+         "Exact when the root is a fraction, otherwise rounded to N + G digits. The same as Root(3, x)."},
         {"Root", {{{"n", "which root: 3 for the cube root"}, {"x", "the number"}}},
          "The n-th root of x, the same as x^(1/n): Root(3, 8) = 2, Root(4, 81/16) = 3/2.\n"
          "A negative x needs an odd n: Root(3, -27) = -3, but Root(2, -4) is an error. n can be any number except 0, "
@@ -31,6 +35,11 @@ namespace {
          "Exact when the result is a fraction: Log(4, 8) = 3/2, Log(9, 1/27) = -3/2. Otherwise rounded: Log(10, 2) = "
          "0.30102999...\n"
          "The base comes first, like in Root(n, x). Log(10, x) is the common logarithm, Log(2, x) the binary one."},
+
+        {"Hypot", {{{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},
+         "Sqrt(a^2 + b^2): the long side of a right triangle with the short sides a and b. Hypot(3, 4) = 5.\n"
+         "With more numbers it is the length of a vector in more dimensions: Hypot(1, 2, 2) = 3. Exact when the result "
+         "is a fraction."},
 
         // ---- Trigonometry ----
         {"Sin", {{{"x", "an angle in radians"}}},
@@ -55,10 +64,43 @@ namespace {
          "gives almost Pi/2.\n"
          "Only Atan(0) = 0 is exact."},
 
-        // ---- Rounding and size ----
+        {"Atan2", {{{"y", "the height of the point"}, {"x", "the width of the point"}}},
+         "The angle of the point (x, y) from the positive x axis, from -Pi to Pi (in radians). Unlike Atan(y/x) it "
+         "knows the quarter: Atan2(1, 1) = Pi/4, Atan2(1, -1) = 3/4 Pi, Atan2(-1, -1) = -3/4 Pi.\n"
+         "y comes first, like in most languages. Atan2(0, 0) = 0, and Atan2(0, x) = 0 is exact for x > 0."},
+        {"Deg", {{{"x", "an angle in radians"}}},
+         "Converts radians to degrees, x * 180 / Pi: Deg(Pi) = 180, Deg(Pi/6) = 30.\n"
+         "Only Deg(0) = 0 is exact, because Pi is rounded."},
+        {"Rad", {{{"x", "an angle in degrees"}}},
+         "Converts degrees to radians, x * Pi / 180: Rad(180) = Pi. So Sin(Rad(30)) = 1/2 works with degrees.\n"
+         "Only Rad(0) = 0 is exact, because Pi is rounded."},
+        {"Sinh", {{{"x", "any number"}}},
+         "The hyperbolic sine (e^x - e^-x) / 2. Sinh(0) = 0 is exact, all other results are rounded.\n"
+         "Close to 0 all digits stay right: Sinh(10^-30) = 1.000...e-30."},
+        {"Cosh", {{{"x", "any number"}}},
+         "The hyperbolic cosine (e^x + e^-x) / 2, always >= 1. A hanging chain has this shape. Cosh(0) = 1 is exact, "
+         "all other results are rounded. Cosh(x)^2 - Sinh(x)^2 = 1."},
+        {"Tanh", {{{"x", "any number"}}},
+         "The hyperbolic tangent Sinh(x) / Cosh(x), always between -1 and 1. Tanh(0) = 0 is exact, all other results "
+         "are rounded. For a big x it is so close to 1 that it shows as \u2248 1."},
+        {"Asinh", {{{"x", "any number"}}},
+         "The inverse of Sinh: the number whose Sinh is x. Asinh(x) = Ln(x + Sqrt(x^2 + 1)), and Asinh(Sinh(2)) = 2.\n"
+         "Asinh(0) = 0 is exact, all other results are rounded."},
+        {"Acosh", {{{"x", "a number >= 1"}}},
+         "The inverse of Cosh: the number >= 0 whose Cosh is x. Acosh(x) = Ln(x + Sqrt(x^2 - 1)).\n"
+         "Acosh(1) = 0 is exact, all other results are rounded. Numbers below 1 give an error."},
+        {"Atanh", {{{"x", "a number between -1 and 1"}}},
+         "The inverse of Tanh: the number whose Tanh is x. Atanh(x) = Ln((1 + x) / (1 - x)) / 2.\n"
+         "Atanh(0) = 0 is exact, all other results are rounded. -1, 1 and numbers outside give an error."},
+
+        // ---- Rounding, parts and size ----
         {"Abs", {{{"x", "any number"}}},
          "The distance of x from 0, so the number without its sign: Abs(-3) = 3, Abs(5/2) = 5/2.\n"
          "Always exact when x is."},
+        {"Sign", {{{"x", "any number"}}},
+         "The sign of x: -1 for a negative number, 0 for 0, 1 for a positive number. Sign(-2.5) = -1.\n"
+         "Exact when x is. With a rounded x close to 0 the result is marked as rounded, because x could have the other "
+         "sign."},
         {"Round", {{{"x", "the number"}}, {{"x", "the number"}, {"d", "digits after the point; negative: before"}}},
          "Rounds x to the nearest whole number. A number exactly in the middle goes away from 0: Round(2.5) = 3, "
          "Round(-2.5) = -3.\n"
@@ -72,6 +114,27 @@ namespace {
         {"Ceil", {{{"x", "the number"}}},
          "Rounds up to the next whole number: Ceil(2.1) = 3, Ceil(-2.5) = -2, Ceil(4) = 4.\n"
          "Exact when x is."},
+        {"Trunc", {{{"x", "the number"}}},
+         "Cuts off the digits after the point, so it rounds toward 0: Trunc(2.7) = 2, Trunc(-2.7) = -2.\n"
+         "For a positive x it is Floor(x), for a negative x Ceil(x). Exact when x is."},
+        {"Frac", {{{"x", "the number"}}},
+         "The part after the point: x - Trunc(x). Frac(7/4) = 3/4, Frac(2.25) = 0.25, Frac(-2.25) = -0.25 (it keeps "
+         "the sign of x).\n"
+         "Exact when x is."},
+        {"Num", {{{"x", "a fraction"}}},
+         "The numerator of x as a reduced fraction: Num(6/4) = 3, Num(0.75) = 3, Num(5) = 5.\n"
+         "A rounded decimal like Sqrt(2) has no exact fraction, so that is an error; Fraction(x) finds a fraction "
+         "close to it."},
+        {"Den", {{{"x", "a fraction"}}},
+         "The denominator of x as a reduced fraction: Den(6/4) = 2, Den(0.75) = 4, Den(5) = 1.\n"
+         "A rounded decimal like Sqrt(2) has no exact fraction, so that is an error; Fraction(x) finds a fraction "
+         "close to it."},
+        {"Fraction", {{{"x", "the number"}}, {{"x", "the number"}, {"m", "the biggest allowed denominator"}}},
+         "The fraction closest to x whose denominator is at most m (1000000 if m is left out). Fraction(Pi, 1000) = "
+         "355/113, Fraction(0.3333333333) = 1/3, Fraction(Sqrt(2), 100) = 140/99.\n"
+         "It uses the continued fraction of x, so no fraction with a smaller denominator is closer.\n"
+         "The result is exact when x is exact, and also for a rounded x when every value within its N digits has the "
+         "same answer. So Fraction(Sqrt(2)^2) = 2 is exact."},
         {"Min", {{{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}, {{"list", "a list of numbers"}}},
          "The smallest of the numbers: Min(4, -1, 7) = -1. Needs at least 2 numbers, or one list: Min([4, -1, 7]) = -1.\n"
          "The comparison is exact, also between a fraction and a rounded number."},
@@ -90,9 +153,33 @@ namespace {
          "The least common multiple: the smallest whole number > 0 that all of them divide. Lcm(4, 6) = 12, "
          "Lcm(2, 3, 4) = Lcm([2, 3, 4]) = 12.\n"
          "Signs do not matter. If one of them is 0, the result is 0. The numbers must be whole."},
+        {"Isprime", {{{"n", "a whole number"}}},
+         "1 if n is a prime number, otherwise 0: Isprime(97) = 1, Isprime(91) = 0 (91 = 7 * 13). Numbers below 2 are "
+         "no primes.\n"
+         "Fast also for numbers with hundreds of digits (Miller-Rabin test). Up to 3.3 * 10^24 the answer is proven. "
+         "Above it, a 0 is still proven, but a 1 is only almost sure (wrong with a chance below 10^-24), so it is "
+         "marked as not exact."},
         {"Nthprime", {{{"n", "which prime: 1 for the first"}}},
          "The n-th prime number: Nthprime(1) = 2, Nthprime(3) = 5, Nthprime(1000) = 7919.\n"
          "n must be a whole number from 1 to 10000000."},
+
+        {"Factor", {{{"n", "a whole number, not 0"}}},
+         "The prime factors of n from small to big, each as often as it divides: Factor(360) = [2, 2, 2, 3, 3, 5], "
+         "Factor(97) = [97]. A negative n gets the factor -1 first, and Factor(1) = [].\n"
+         "Small factors come fast. A number that is the product of two primes with more than about 25 digits each can "
+         "take very long; Esc cancels it."},
+        {"Divisors", {{{"n", "a whole number, not 0"}}},
+         "All divisors of n from small to big: Divisors(12) = [1, 2, 3, 4, 6, 12], Divisors(7) = [1, 7].\n"
+         "For a negative n the divisors of -n. Len(Divisors(n)) counts them, Sum(Divisors(n)) adds them."},
+        {"Phi", {{{"n", "a whole number >= 1"}}},
+         "Euler's totient: how many of the numbers 1 to n have no common divisor with n (other than 1). Phi(12) = 4 "
+         "(1, 5, 7, 11), and Phi(p) = p - 1 for a prime p.\n"
+         "Calculated from the prime factors of n."},
+        {"Fib", {{{"n", "a whole number"}}},
+         "The n-th Fibonacci number: 0, 1, 1, 2, 3, 5, 8, ... Fib(0) = 0, Fib(1) = 1, Fib(10) = 55, and each is the "
+         "sum of the two before.\n"
+         "Negative n work too: Fib(-n) = (-1)^(n+1) Fib(n). Exact up to n = 100000; above that (up to 10^15) it is "
+         "calculated from Phi^n / Sqrt(5) and rounded, because it has more than N + G digits anyway."},
 
         // ---- Counting ----
         {"Fac", {{{"n", "a whole number >= 0"}}},
@@ -127,24 +214,67 @@ namespace {
          "A list as condition chooses item by item: If([1, 0, 1], 5, 7) = [5, 7, 5], and If(x > 0, x, 0) keeps the "
          "positive items of a list x. Then a and b are both calculated."},
         {"Sum", {{{"list", "a list of numbers"}},
-                 {{"i=a", "the counting variable and its first value"}, {"b", "its last value"}, {"f", "what is added, for every i"}}},
+                 {{"k=a", "the counting variable and its first value"}, {"b", "its last value"}, {"f", "what is added, for every k"}}},
          "Sum([1, 2, 3]) = 6 adds the numbers of a list; an empty list gives 0.\n"
-         "Sum(i=a, b, f) adds f for every whole number i from a to b: Sum(i=1, 5, i^2) = 1 + 4 + 9 + 16 + 25 = 55. "
-         "If f is a list, the result is a list: Sum(i=1, 3, [i, i^2]) = [6, 14].\n"
-         "Any name works for i, and i only exists inside the Sum. a and b are whole numbers; if b < a, the result is "
-         "0. At most 10^9 steps.\n"
+         "Sum(k=a, b, f) adds f for every whole number k from a to b: Sum(k=1, 5, k^2) = 1 + 4 + 9 + 16 + 25 = 55. "
+         "If f is a list, the result is a list: Sum(k=1, 3, [k, k^2]) = [6, 14].\n"
+         "Any name works for k (except i, which is kept for complex numbers), and k only exists inside the Sum. a and b "
+         "are whole numbers; if b < a, the result is 0. At most 10^9 steps.\n"
          "The steps are calculated with more guard digits, so the rounding of many steps does not reach the N digits."},
         {"Prod", {{{"list", "a list of numbers"}},
-                  {{"i=a", "the counting variable and its first value"}, {"b", "its last value"}, {"f", "what is multiplied, for every i"}}},
+                  {{"k=a", "the counting variable and its first value"}, {"b", "its last value"}, {"f", "what is multiplied, for every k"}}},
          "Prod([2, 3, 4]) = 24 multiplies the numbers of a list; an empty list gives 1.\n"
-         "Prod(i=a, b, f) multiplies f for every whole number i from a to b: Prod(i=1, 5, i) = 120, "
+         "Prod(k=a, b, f) multiplies f for every whole number k from a to b: Prod(k=1, 5, k) = 120, "
          "Prod(k=1, 10, 1 + 1/k) = 11.\n"
-         "Any name works for i, and i only exists inside the Prod. If b < a, the result is 1. At most 10^9 steps."},
+         "Any name works for k (except i), and k only exists inside the Prod. If b < a, the result is 1. At most 10^9 steps."},
 
         // ---- Lists ----
         {"Len", {{{"list", "a list"}}},
          "The number of items of a list: Len([5, 1, 2]) = 3, Len([]) = 0.\n"
          "A list in the list is one item: Len([[1, 2], 3]) = 2. The last item is x[Len(x) - 1], or shorter x[-1]."},
+        {"Sort", {{{"list", "a list of numbers"}}, {{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},
+         "The numbers from small to big: Sort([3, 1, 2]) = [1, 2, 3]. Big to small: -Sort(-x).\n"
+         "The comparison is exact, also between a fraction and a rounded number."},
+        {"Reverse", {{{"list", "a list"}}},
+         "The items in the opposite order: Reverse([1, 2, 3]) = [3, 2, 1]. Big to small: Reverse(Sort(x))."},
+        {"Unique", {{{"list", "a list"}}},
+         "The list without repeated items: only the first of equal items stays, and the order is kept. "
+         "Unique([3, 1, 3, 2, 1]) = [3, 1, 2].\n"
+         "Items that are lists count as equal when all their items are equal."},
+        {"Count", {{{"list", "a list"}, {"v", "the item to count"}}},
+         "How often v is in the list: Count([1, 2, 1, 1], 1) = 3. How many items are bigger than 5: "
+         "Sum(x > 5).\n"
+         "The comparison is exact; with rounded numbers the result is marked as rounded."},
+        {"Find", {{{"list", "a list"}, {"v", "the item to look for"}}},
+         "The index of the first item equal to v, or -1 if there is none: Find([5, 7, 5], 5) = 0, "
+         "Find([5, 7], 9) = -1. Indices start at 0, like in x[0]."},
+        {"Slice", {{{"list", "a list"}, {"a", "the first index"}}, {{"list", "a list"}, {"a", "the first index"}, {"b", "the end index (not included)"}}},
+         "The items from index a up to before index b: Slice([5, 6, 7, 8], 1, 3) = [6, 7]. Without b it goes to the "
+         "end: Slice(x, 1) is x without its first item.\n"
+         "Negative indices count from the end: Slice(x, -2) are the last two items. Indices outside the list stop at "
+         "its end, like in Python."},
+        {"Concat", {{{"a", "a list or a number"}, {"b", "a list or a number"}, {"...", "more"}}},
+         "Joins lists into one: Concat([1, 2], [3], [4, 5]) = [1, 2, 3, 4, 5]. A number becomes one item: "
+         "Concat(0, [1, 2]) = [0, 1, 2]."},
+        {"Cumsum", {{{"list", "a list of numbers"}}},
+         "The running sums: each item is the sum of the items up to it. Cumsum([1, 2, 3, 4]) = [1, 3, 6, 10].\n"
+         "The last item is Sum(list)."},
+        {"Range", {{{"a", "the first number"}, {"b", "the end: the last number, if it is reached"}},
+                   {{"a", "the first number"}, {"b", "the end: the last number, if it is reached"}, {"step", "the distance, not 0"}}},
+         "The list a, a + step, a + 2*step, ... as long as it does not go past b. The step is 1 if it is left out: "
+         "Range(1, 4) = [1, 2, 3, 4], Range(0, 1, 1/4) = [0, 1/4, 1/2, 3/4, 1], Range(5, 1, -2) = [5, 3, 1].\n"
+         "With math on the list it makes tables: Range(1, 5)^2 = [1, 4, 9, 16, 25]. At most 1000000 items."},
+        {"Dot", {{{"a", "a list of numbers"}, {"b", "a list of numbers, as long as a"}}},
+         "The dot product of two vectors: a[0] b[0] + a[1] b[1] + ... Dot([1, 2, 3], [4, 5, 6]) = 32.\n"
+         "0 when the vectors are at a right angle. The same as Sum(a * b)."},
+        {"Norm", {{{"v", "a list of numbers (a vector)"}}},
+         "The length of a vector, Sqrt(Dot(v, v)): Norm([3, 4]) = 5, Norm([1, 2, 2]) = 3. For a number it is Abs.\n"
+         "Exact when the result is a fraction."},
+        {"Cross", {{{"a", "a list of 3 numbers"}, {"b", "a list of 3 numbers"}}},
+         "The cross product of two vectors in space: a vector at a right angle to both, as long as the area of the "
+         "parallelogram they span. Cross([1, 0, 0], [0, 1, 0]) = [0, 0, 1]."},
+
+        // ---- Statistics ----
         {"Avg", {{{"list", "a list of numbers"}}, {{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},
          "The mean: the sum divided by the count. Avg([1, 2, 6]) = 3, Avg(1, 2) = 3/2.\n"
          "Exact for exact numbers. Needs at least one number."},
@@ -152,14 +282,52 @@ namespace {
          "The number in the middle after sorting: Median([5, 1, 3]) = 3. With an even count it is the mean of the "
          "two in the middle: Median([1, 2, 3, 10]) = 5/2.\n"
          "Unlike Avg, one very big number does not move it much. Needs at least one number."},
-        {"Sort", {{{"list", "a list of numbers"}}, {{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},
-         "The numbers from small to big: Sort([3, 1, 2]) = [1, 2, 3]. Big to small: -Sort(-x).\n"
-         "The comparison is exact, also between a fraction and a rounded number."},
-        {"Range", {{{"a", "the first number"}, {"b", "the end: the last number, if it is reached"}},
-                   {{"a", "the first number"}, {"b", "the end: the last number, if it is reached"}, {"step", "the distance, not 0"}}},
-         "The list a, a + step, a + 2*step, ... as long as it does not go past b. The step is 1 if it is left out: "
-         "Range(1, 4) = [1, 2, 3, 4], Range(0, 1, 1/4) = [0, 1/4, 1/2, 3/4, 1], Range(5, 1, -2) = [5, 3, 1].\n"
-         "With math on the list it makes tables: Range(1, 5)^2 = [1, 4, 9, 16, 25]. At most 1000000 items."},
+        {"Mode", {{{"list", "a list of numbers"}}, {{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},
+         "The number that is in the list most often: Mode([1, 3, 3, 2]) = 3. If several numbers are there equally "
+         "often, the smallest of them: Mode([2, 1]) = 1."},
+        {"Var", {{{"list", "a list of numbers"}}, {{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},
+         "The variance of a sample: the sum of the squared distances from the mean, divided by n - 1. "
+         "Var([1, 2, 3, 4]) = 5/3.\n"
+         "Use it when the numbers are a sample of something bigger; for a whole population use Varp. Needs at least two "
+         "numbers. Exact for exact numbers."},
+        {"Stdev", {{{"list", "a list of numbers"}}, {{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},
+         "The standard deviation of a sample, Sqrt(Var): how far the numbers are from their mean, typically. "
+         "Stdev([2, 4, 4, 4, 5, 5, 7, 9]) = 2.138...\n"
+         "For a whole population use Stdevp. Needs at least two numbers."},
+        {"Varp", {{{"list", "a list of numbers"}}, {{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},
+         "The variance of a whole population: the mean of the squared distances from the mean (divided by n). "
+         "Varp([1, 2, 3, 4]) = 5/4."},
+        {"Stdevp", {{{"list", "a list of numbers"}}, {{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}},
+         "The standard deviation of a whole population, Sqrt(Varp): Stdevp([2, 4, 4, 4, 5, 5, 7, 9]) = 2."},
+        {"Quantile", {{{"list", "a list of numbers"}, {"p", "the part, from 0 to 1"}}},
+         "The value below which the part p of the sorted numbers lies: Quantile(x, 0.5) is the median, "
+         "Quantile(x, 0.25) the lower quartile, Quantile(x, 0.9) the 90th percentile.\n"
+         "Between two numbers it goes in a straight line (like Excel's PERCENTILE.INC): Quantile([1, 2, 3, 4], 0.5) "
+         "= 2.5."},
+
+        // ---- Solving, derivatives and integrals ----
+        {"Solve", {{{"x=a", "the variable and one end of the search"}, {"b", "the other end"}, {"f", "the formula that should be 0"}}},
+         "An x from a to b where f is 0: Solve(x=1, 2, x^2 - 2) = Sqrt(2) = 1.414213562... To solve an equation "
+         "g = h, solve g - h: Solve(x=0, 1, Cos(x) - x) = 0.739085133...\n"
+         "f must have different signs at a and b; then there is a zero between them (if f has no jump). With "
+         "several zeros it finds one of them, so make the range small.\n"
+         "All N digits are right. The result is exact when the zero is a fraction that makes f exactly 0: "
+         "Solve(x=0, 1, 3*x - 1) = 1/3. Any name works for x (except i)."},
+        {"Derivative", {{{"x=a", "the variable and the point"}, {"f", "the formula"}}},
+         "The derivative of f at x = a, the slope of its graph there: Derivative(x=3, x^2) = 6, "
+         "Derivative(x=0, Sin(x)) = 1.\n"
+         "It works with the formula, not with small steps, so it is as exact as any calculation: exact results stay "
+         "exact. It also works through your own functions: Derivative(x=2, f(x)). The second derivative: "
+         "Derivative(x=a, Derivative(y=x, f(y))).\n"
+         "Functions that only jump (Round, Floor, Sign) have the derivative 0. Functions of whole numbers (Fac, Gcd) "
+         "have none. To draw f', write it as a function: g(x) := Derivative(t=x, f(t))."},
+        {"Integral", {{{"x=a", "the variable and where it starts"}, {"b", "where it ends"}, {"f", "the formula"}}},
+         "The integral of f from a to b, the area under its graph (below the axis it counts negative): "
+         "Integral(x=0, 1, x^2) = 1/3, Integral(x=0, Pi, Sin(x)) = 2.\n"
+         "A polynomial with exact numbers gives an exact result. Everything else is calculated numerically (with the "
+         "tanh-sinh method) to all N digits, and is rounded: Integral(x=0, 1, 4/(1 + x^2)) = Pi.\n"
+         "f may be infinite at an end, like Integral(x=0, 1, 1/Sqrt(x)) = 2. A jump or a kink in the middle slows it "
+         "down: then split the integral at that point. a and b must be numbers (no infinity yet)."},
     };
 
     bool Equal_ignoring_case(std::string_view a, std::string_view b) {

@@ -13,6 +13,8 @@ namespace fn {
 
     num::Number Sqrt(const Arguments& arguments, Call_context& context);
     num::Number Root(const Arguments& arguments, Call_context& context); // Root(n, x) = x^(1/n)
+    num::Number Cbrt(const Arguments& arguments, Call_context& context); // Cube root, also of a negative x
+    num::Number Hypot(const Arguments& arguments, Call_context& context); // Sqrt(a^2 + b^2 + ...)
     num::Number Exp(const Arguments& arguments, Call_context& context);
     num::Number Ln(const Arguments& arguments, Call_context& context);
     num::Number Log(const Arguments& arguments, Call_context& context);  // Log(b, x): the logarithm of x to the base b

@@ -162,7 +162,7 @@ namespace {
 
         // A slow curve can be stopped: the plotter ends without waiting for all points
         graph::Plotter slow;
-        slow.Set_input({"Sum(i=1, 10^6, i)"}, session.Get_variables_snapshot(), graph::Graph_precision(10));
+        slow.Set_input({"Sum(k=1, 10^6, k)"}, session.Get_variables_snapshot(), graph::Graph_precision(10));
         slow.Request(graph::Sample_range{0, 0, 1000});
         const auto start = std::chrono::steady_clock::now();
         slow.Set_input({"x"}, session.Get_variables_snapshot(), graph::Graph_precision(10)); // Starts over: cancels

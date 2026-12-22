@@ -150,9 +150,10 @@ namespace {
                 "zero": {"fraction": "1/0", "exact": true},
                 "text": {"fraction": "abc", "exact": true},
                 "exponent": {"decimal": "15ex", "exact": false},
-                "both": {"fraction": "2", "exact": true}
+                "both": {"fraction": "2", "exact": true},
+                "i": {"fraction": "1", "exact": true}
             },
-            "functions": ["f(x) := x + good", "g(x) := y = x", "1 + 2", "both(t) := t", 5],
+            "functions": ["f(x) := x + good", "g(x) := y = x", "1 + 2", "both(t) := t", 5, "i(x) := x"],
             "ans": {"nothing": 1},
             "why": {"losses": []},
             "inputs": ["a", 3, "b"],
@@ -169,6 +170,7 @@ namespace {
             "\"1x\" is not a valid variable name, it was left out",
             "\"ans\" is not a valid variable name, it was left out",
             "The variable exponent was left out: the exponent \"x\" is not a whole number",
+            "\"i\" is not a valid variable name, it was left out",
             "The variable no_exact was left out: \"exact\" must be true or false",
             "The variable text was left out: ",
             "The variable zero was left out: the denominator is 0",
@@ -176,6 +178,7 @@ namespace {
             "The function \"1 + 2\" was left out: it is not a definition like f(x) := x^2",
             "both is a variable and a function in the file, the function was kept",
             "A function is not a text, it was left out",
+            "The function \"i(x) := x\" was left out: i is kept for complex numbers (they come in a later version), use another name",
             "ans was left out: \"exact\" must be true or false",
             "/why for the last result was left out: \"input\" must be a text",
             "2 console lines could not be read and were left out",

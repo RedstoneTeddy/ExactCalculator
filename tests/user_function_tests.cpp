@@ -69,7 +69,7 @@ namespace {
         Check_text("Another function inside", Result_after({"sq(x) := x^2", "g(x) := sq(x) + sq(x + 1)", "g(3)"}), "= 25");
         Check_text("Defined later", Result_after({"g(x) := later(x) * 2", "later(x) := x + 1", "g(4)"}), "= 10");
         Check_text("Loop inside", Result_after({"s(n) := Sum(k=1, n, k^2)", "s(5)"}), "= 55");
-        Check_text("In a loop", Result_after({"sq(x) := x^2", "Sum(i=1, 4, sq(i))"}), "= 30");
+        Check_text("In a loop", Result_after({"sq(x) := x^2", "Sum(k=1, 4, sq(k))"}), "= 30");
         Check_text("If inside", Result_after({"sign(x) := If(x < 0, -1, If(x == 0, 0, 1))", "sign(-5) + 10*sign(3)"}), "= 9");
         Check_text("Changed", Result_after({"f(x) := x + 1", "f(x) := x + 2", "f(1)"}), "= 3");
         Check_text("Spaces kept as typed", Result_after({"f( a ,b ):=a-b", "f(5, 3)"}), "= 2");
@@ -82,11 +82,11 @@ namespace {
         Check_text("Constant", Result_after({"twice(x) := 2*x*C", "twice(1)"}), "= 599584916");
         Check_text("Parameter hides a constant", Result_after({"f(C) := C + 1", "f(1)"}), "= 2");
         Check_text("Variable of this line", Result_after({"f(x) := x + b", "(b = 2) + f(1)"}), "= 5");
-        Check_text("Loop variable as argument", Result_after({"f(x) := 2*x", "Sum(i=1, 3, f(i))"}), "= 12");
+        Check_text("Loop variable as argument", Result_after({"f(x) := 2*x", "Sum(k=1, 3, f(k))"}), "= 12");
 
         // A function does not see the loop variables or parameters of its caller
-        Check_text("Caller's loop variable", Full_error_after({"g(y) := y + i"}, "Sum(i=1, 3, g(i))"),
-                   "Sum(i=1, 3, g(i))\n            ^^^^ \"i\" is not defined, inside g:\ng(y) := y + i\n            ^");
+        Check_text("Caller's loop variable", Full_error_after({"g(y) := y + k"}, "Sum(k=1, 3, g(k))"),
+                   "Sum(k=1, 3, g(k))\n            ^^^^ \"k\" is not defined, inside g:\ng(y) := y + k\n            ^");
         Check_text("Caller's parameter", Full_error_after({"inner() := x", "outer(x) := inner()"}, "outer(1)"),
                    "outer(1)\n^^^^^^^^ \"x\" is not defined, inside inner:\ninner() := x\n           ^");
 
@@ -133,7 +133,7 @@ namespace {
             {"ans(x) := x", "ans(x) := x\n^^^ ans is the last result, it can not be a function"},
             {"f(ans) := 1", "f(ans) := 1\n  ^^^ ans can not be a parameter"},
             {"f(x) := y = x", "f(x) := y = x\n          ^ A function can not change variables, it only calculates a value"},
-            {"f(x) := Sum(i=(j=2), 3, i)", "f(x) := Sum(i=(j=2), 3, i)\n                ^ A function can not change variables, it only calculates a value"},
+            {"f(x) := Sum(k=(j=2), 3, k)", "f(x) := Sum(k=(j=2), 3, k)\n                ^ A function can not change variables, it only calculates a value"},
             {"f(x, x) := 1", "f(x, x) := 1\n     ^ The parameter \"x\" is used twice"},
             {"f(2) := 1", "f(2) := 1\n  ^ A parameter must be a name"},
             {"f := 1", "f := 1\n^ Write a function like f(x) := x^2"},
@@ -143,7 +143,7 @@ namespace {
         for (const auto& [input, expected] : cases) {
             Check_text(input, Full_error_after({}, input), expected);
         }
-        Check_text("Loop variable is fine", Result_after({"f(n) := Sum(i=1, n, i)", "f(4)"}), "= 10");
+        Check_text("Loop variable is fine", Result_after({"f(n) := Sum(k=1, n, k)", "f(4)"}), "= 10");
 
         // A definition with an error changes nothing
         Session session(SEED);
@@ -195,7 +195,7 @@ namespace {
                    "q(2) + q(3)\n^^^^ Rounded inside r:\nr(x) := Sqrt(x) + 1\n        ^^^^^^^ " + WHY_SQRT
                    + "\nq(2) + q(3)\n       ^^^^ Rounded inside r:\nr(x) := Sqrt(x) + 1\n        ^^^^^^^ " + WHY_SQRT);
         // Many calls in a loop: marked once
-        session.Calculate("Sum(i=2, 50, r(i))", DEFAULT);
+        session.Calculate("Sum(k=2, 50, r(k))", DEFAULT);
         Check_equal("Once in a loop", session.Explain_last_result().find("Rounded inside r:"),
                     session.Explain_last_result().rfind("Rounded inside r:"));
         // A rounded variable inside a function

@@ -3,16 +3,22 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 
 #include "../functions/builtins.hpp"
 #include "../functions/constants.hpp"
+#include "../functions/decimal_tools.hpp"
 #include "../functions/list_functions.hpp"
+#include "../functions/number_theory.hpp"
 #include "../functions/power_functions.hpp"
 #include "../number/cancel.hpp"
 #include "../number/number_text.hpp"
 #include "../utilities/stack_info.hpp"
+#include "calculus.hpp"
 #include "language_error.hpp"
+#include "list_builtins.hpp"
 
 // "Library-private" functions
 namespace {
@@ -46,7 +52,7 @@ namespace {
         }
     }
 
-    // Sum(i=1, 10^12, i) would run for days. Cancel stops it too, but a clear error is better.
+    // Sum(k=1, 10^12, k) would run for days. Cancel stops it too, but a clear error is better.
     constexpr std::uint64_t MAX_LOOP_STEPS = 1'000'000'000;
 
     // A user function can call itself, and every call needs stack memory (about 4 KB per level of recursion).
@@ -77,14 +83,25 @@ namespace {
         return std::ranges::all_of(values, [](const Value& value) { return value.Is_exact(); });
     }
 
-    // Sum(i=1, ...) and Prod(i=1, ...): their "i=1" is not an assignment
+    // Sum(k=1, ...), Prod, Solve, Derivative and Integral: their "k=1" is not an assignment
+    bool Has_loop_variable(fn::Builtin_kind kind) {
+        return kind == fn::Builtin_kind::SUM || kind == fn::Builtin_kind::PRODUCT || kind == fn::Builtin_kind::SOLVE
+            || kind == fn::Builtin_kind::DERIVATIVE || kind == fn::Builtin_kind::INTEGRAL;
+    }
+
     bool Is_loop_call(const Node& node) {
         if (node.kind != Node_kind::CALL) {
             return false;
         }
         const fn::Builtin* builtin = fn::Find_builtin(node.text);
-        return builtin != nullptr && (builtin->kind == fn::Builtin_kind::SUM || builtin->kind == fn::Builtin_kind::PRODUCT);
+        return builtin != nullptr && Has_loop_variable(builtin->kind);
     }
+
+    // Solve, Integral and Derivative calculate with this many more guard digits
+    constexpr std::int32_t CALCULUS_GUARD_DIGITS = 15;
+
+    // A simple fraction that Solve tries as an exact zero has a denominator below 10^this (at most)
+    constexpr std::int64_t MAX_ZERO_DENOMINATOR_DIGITS = 50;
 
     // A function only calculates a value. "f(x) := y = x" would change y somewhere in the middle of a line.
     void Check_no_assignment(const Node& node) {
@@ -126,10 +143,13 @@ namespace {
         const std::atomic<bool>* cancel;
         std::map<std::string, Value, std::less<>> assigned;
         std::vector<dLanguage::Loss> losses;
-        std::vector<std::pair<std::string, Value>> loop_variables; // The i of Sum(i=1, ...), innermost last
+        std::vector<std::pair<std::string, Value>> loop_variables; // The k of Sum(k=1, ...), innermost last
         // Pi and E are calculated once per line and number of digits (loops raise the digits for a while)
         std::map<std::pair<std::string, std::int64_t>, Value> constant_values;
         std::uintptr_t stack_floor = 0;
+        // The derivatives of user functions ("f'"), and of the f of Derivative(x=a, f), made once per line
+        std::map<std::string, lang::User_function, std::less<>> derived_functions;
+        std::map<const Node*, std::shared_ptr<const Node>> derivative_trees;
 
         // A running call of a user function, innermost last
         struct Call_frame {
@@ -276,6 +296,10 @@ namespace {
                 if (const fn::Builtin* builtin = fn::Find_builtin(node.text)) {
                     throw Language_error(std::string(builtin->name) + " is a function, write " + std::string(builtin->usage), node.span);
                 }
+                if (lang::Is_reserved_name(node.text)) {
+                    throw Language_error("i is kept for complex numbers, which come in a later version (for a loop, "
+                                         "use another name, like k)", node.span);
+                }
                 throw Language_error("\"" + node.text + "\" is not defined", node.span);
             }
             this->Note_loss(node, true, *value, node.text + " was already rounded when it got its value");
@@ -288,7 +312,7 @@ namespace {
             const std::pair<std::string, std::int64_t> key{name, this->precision.Working_digits()};
             auto found = this->constant_values.find(key);
             if (found == this->constant_values.end()) {
-                // Sum(i=1, 1000, Pi) does not calculate Pi 1000 times
+                // Sum(k=1, 1000, Pi) does not calculate Pi 1000 times
                 found = this->constant_values.emplace(key, constant.value(this->precision, this->cancel)).first;
             }
             const std::string reason = constant.measured ? name + " is a measured constant (not exact)"
@@ -380,6 +404,12 @@ namespace {
         // ---- Calls of built-in functions ----
 
         Value Evaluate_call(const Node& node) {
+            if (node.text == lang::AT_FUNCTION) {
+                return this->Evaluate_at(node);
+            }
+            if (const auto derived = this->derived_functions.find(node.text); derived != this->derived_functions.end()) {
+                return this->Evaluate_user_call(node, derived->second);
+            }
             if (this->Find_variable(node.text) != nullptr) {
                 // A user name hides a built-in one (docs/PLAN.md, section 5.2)
                 throw Language_error("\"" + node.text + "\" is a variable, not a function", node.operator_span);
@@ -403,6 +433,12 @@ namespace {
             }
             if (loop && node.children.size() == 3) {
                 return this->Evaluate_loop(node, *builtin, builtin->kind == fn::Builtin_kind::PRODUCT);
+            }
+            switch (builtin->kind) {
+                case fn::Builtin_kind::DERIVATIVE: return this->Evaluate_derivative(node);
+                case fn::Builtin_kind::INTEGRAL:   return this->Evaluate_integral(node);
+                case fn::Builtin_kind::SOLVE:      return this->Evaluate_solve(node);
+                default:                           break;
             }
             std::vector<Value> arguments;
             arguments.reserve(node.children.size());
@@ -436,8 +472,17 @@ namespace {
                     }
                     return builtin.function(numbers, context);
                 }
-                case fn::Builtin_kind::SORT:
-                    return List_of(fn::Sort(this->Numbers_of(node, builtin, arguments, from_list), context));
+                case fn::Builtin_kind::LIST_RESULT:
+                    return List_of(builtin.list_function(this->Numbers_of(node, builtin, arguments, from_list), context));
+                case fn::Builtin_kind::NUMBER_TO_LIST:
+                    return this->Number_to_list(arguments[0], builtin, context);
+                case fn::Builtin_kind::VALUES: {
+                    const lang::List_function function = lang::Find_list_function(builtin.name);
+                    if (function == nullptr) {
+                        throw Language_error("This function is missing (a bug)", node.span);
+                    }
+                    return function(arguments, context);
+                }
                 case fn::Builtin_kind::SUM:
                 case fn::Builtin_kind::PRODUCT: {
                     if (!arguments[0].Is_list()) {
@@ -464,6 +509,18 @@ namespace {
                 default:
                     throw Language_error("Unknown kind of function (a bug)", node.span);
             }
+        }
+
+        // Factor(12) = [2, 2, 3], and Factor([12, 15]) = [[2, 2, 3], [3, 5]]
+        Value Number_to_list(const Value& value, const fn::Builtin& builtin, fn::Call_context& context) {
+            if (!value.Is_list()) {
+                return List_of(builtin.list_function(fn::Arguments{value.Get_number()}, context));
+            }
+            std::vector<Value> items;
+            for (const Value& item : value.Get_items()) {
+                items.push_back(this->Number_to_list(item, builtin, context));
+            }
+            return Value::Make_list(std::move(items));
         }
 
         // The numbers for Max(4, 7) or Max([4, 7]): the arguments, or the items of a single list
@@ -557,15 +614,18 @@ namespace {
             return lang::Element_wise(value, [&](const Number& number) { return fn::With_exact(number, exact, this->precision); });
         }
 
-        // Sum(i=a, b, f) and Prod(i=a, b, f)
+        // Sum(k=a, b, f) and Prod(k=a, b, f)
         Value Evaluate_loop(const Node& node, const fn::Builtin& builtin, bool product) {
             const Node& start = *node.children[0];
             const std::string name(builtin.name);
             if (start.kind != Node_kind::ASSIGN || start.children.size() != 1) {
-                throw Language_error("Write the first argument like i=1: " + name + "(i=a, b, f)", start.span);
+                throw Language_error("Write the first argument like k=1: " + name + "(k=a, b, f)", start.span);
             }
             if (lang::Is_ans(start.text)) {
                 throw Language_error("ans can not be the loop variable", start.span);
+            }
+            if (lang::Is_reserved_name(start.text)) {
+                throw Language_error(lang::RESERVED_NAME_MESSAGE, dLanguage::Span{start.span.position, start.text.size()});
             }
             const Value from = this->Evaluate(*start.children[0]);
             const Value to = this->Evaluate(*node.children[1]);
@@ -592,7 +652,7 @@ namespace {
                 this->loop_variables.back().second = Number::From_fraction(num::Fraction{i}, this->precision);
                 const Value term = this->Evaluate(*node.children[2]);
                 all_exact = all_exact && term.Is_exact();
-                // A list as f gives a list: Sum(i=1, 3, [i, i^2]) = [6, 14]
+                // A list as f gives a list: Sum(k=1, 3, [k, k^2]) = [6, 14]
                 const std::array<Value, 2> values{result, term};
                 result = lang::Element_wise(values, [&](const std::vector<Number>& numbers) {
                     return product ? num::Multiply(numbers[0], numbers[1], this->precision)
@@ -604,6 +664,233 @@ namespace {
             this->precision = outer_precision;
             result = lang::Element_wise(result, [&](const Number& number) { return fn::Round_to_precision(number, this->precision); });
             this->Note_loss(node, all_exact, result, this->Rounded_result_reason());
+            return result;
+        }
+
+        // ---- Derivative, Integral and Solve (language/calculus.hpp) ----
+
+        // The "x=a" of Derivative(x=a, f), Integral and Solve
+        const Node& Variable_start(const Node& node, const std::string& usage) {
+            const Node& start = *node.children[0];
+            if (start.kind != Node_kind::ASSIGN || start.children.size() != 1) {
+                throw Language_error("Write the first argument like x=1: " + usage, start.span);
+            }
+            if (lang::Is_ans(start.text)) {
+                throw Language_error("ans can not be the variable here", start.span);
+            }
+            if (lang::Is_reserved_name(start.text)) {
+                throw Language_error(lang::RESERVED_NAME_MESSAGE, dLanguage::Span{start.span.position, start.text.size()});
+            }
+            return start;
+        }
+
+        Number Number_value(const Node& node, const std::string& function) {
+            const Value value = this->Evaluate(node);
+            if (value.Is_list()) {
+                throw Language_error(function + " needs a number here, not a list", node.span);
+            }
+            return value.Get_number();
+        }
+
+        // "body" with the variable "name" = x
+        Value Evaluate_with(const std::string& name, const Value& x, const Node& body) {
+            this->loop_variables.emplace_back(name, x);
+            Value value = this->Evaluate(body);
+            this->loop_variables.pop_back();
+            return value;
+        }
+
+        // 'At(x=p, e): e with x = p (only the derivative makes it)
+        Value Evaluate_at(const Node& node) {
+            const Node& start = *node.children[0];
+            return this->Evaluate_with(start.text, this->Evaluate(*start.children[0]), *node.children[1]);
+        }
+
+        // f with the variable "name" = x, as a function for Integrate_numerically and Find_zero. Calculates with the
+        // precision that the evaluator has at that time.
+        lang::Real_function Function_of(const std::string& name, const Node& body, const std::string& function) {
+            return [this, &name, &body, function](const Number& x) {
+                const Value value = this->Evaluate_with(name, x, body);
+                if (value.Is_list()) {
+                    throw Language_error(function + " needs f to be a number, not a list", body.span);
+                }
+                return value.Get_number();
+            };
+        }
+
+        // The tree of the derivative of "body" by "name", made once per line. Null when it is 0.
+        const Node* Derivative_tree(const Node& body, const std::string& name) {
+            auto found = this->derivative_trees.find(&body);
+            if (found == this->derivative_trees.end()) {
+                lang::Derivative_tools tools{this->variables, this->derived_functions};
+                found = this->derivative_trees.emplace(&body, lang::Differentiate(body, name, tools)).first;
+            }
+            return found->second.get();
+        }
+
+        // Derivative(x=a, f): f' from the formula, calculated at x = a
+        Value Evaluate_derivative(const Node& node) {
+            const Node& start = this->Variable_start(node, "Derivative(x=a, f)");
+            const std::string& name = start.text;
+            const Value point = this->Evaluate(*start.children[0]);
+            const Node& body = *node.children[1];
+            // f itself first: where f has no value, it has no derivative either, and its error is clearer
+            const Value value = this->Evaluate_with(name, point, body);
+            const Node* tree = this->Derivative_tree(body, name);
+            if (tree == nullptr) {
+                return lang::Element_wise(value, [&](const Number& number) {
+                    return fn::With_exact(Number(), number.Is_exact() && point.Is_exact(), this->precision);
+                });
+            }
+            try {
+                return this->Evaluate_with(name, point, *tree);
+            } catch (const Language_error& e) {
+                if (!e.Get_detail().empty()) {
+                    throw;
+                }
+                throw Language_error("The derivative has no value here: " + std::string(e.what()), e.Get_span());
+            }
+        }
+
+        // The exact fraction of a number, if it has one that is not too long
+        std::optional<num::Fraction> Exact_fraction(const Number& value) const {
+            if (!value.Is_exact()) {
+                return std::nullopt;
+            }
+            if (value.Is_fraction()) {
+                return value.Get_fraction();
+            }
+            try {
+                return num::Decimal_to_fraction(value.Get_decimal(), 4 * this->precision.Working_digits() + 1000);
+            } catch (const std::runtime_error&) {
+                return std::nullopt;
+            }
+        }
+
+        // The integral of a polynomial of this degree from its exact values at degree + 1 points. Nothing when a
+        // value is not exact.
+        std::optional<num::Fraction> Integral_of_polynomial(const std::string& name, const Node& body, const num::Fraction& a,
+                                                            const num::Fraction& b, int degree) {
+            std::vector<num::Fraction> values;
+            for (int j = 0; j <= degree; j++) {
+                num::Fraction x = a;
+                if (j > 0) {
+                    const num::Fraction part = num::Make_fraction(num::BigInt(j), num::BigInt(degree));
+                    x = num::Add(a, num::Multiply(num::Subtract(b, a), part));
+                }
+                const Value value = this->Evaluate_with(name, Number::From_fraction(x, this->precision), body);
+                if (value.Is_list()) {
+                    throw Language_error("Integral needs f to be a number, not a list", body.span);
+                }
+                const std::optional<num::Fraction> exact = this->Exact_fraction(value.Get_number());
+                if (!exact) {
+                    return std::nullopt;
+                }
+                values.push_back(*exact);
+            }
+            return lang::Integrate_polynomial(a, b, values, this->cancel);
+        }
+
+        // Integral(x=a, b, f)
+        Value Evaluate_integral(const Node& node) {
+            const Node& start = this->Variable_start(node, "Integral(x=a, b, f)");
+            const std::string& name = start.text;
+            Number a = this->Number_value(*start.children[0], "Integral");
+            Number b = this->Number_value(*node.children[1], "Integral");
+            const Node& body = *node.children[2];
+            const bool inputs_exact = a.Is_exact() && b.Is_exact();
+            const int order = num::Compare(a, b);
+            if (order == 0) {
+                return fn::With_exact(Number(), inputs_exact, this->precision);
+            }
+            if (order > 0) {
+                std::swap(a, b); // From b to a is minus the integral from a to b
+            }
+            const auto with_sign = [&](const Number& value) { return order > 0 ? num::Negate(value) : value; };
+
+            // A polynomial with exact values: exact through enough points
+            const std::optional<num::Fraction> fraction_a = this->Exact_fraction(a);
+            const std::optional<num::Fraction> fraction_b = this->Exact_fraction(b);
+            if (fraction_a && fraction_b) {
+                if (const std::optional<int> degree = lang::Polynomial_degree(body, name, this->variables)) {
+                    if (const auto exact = this->Integral_of_polynomial(name, body, *fraction_a, *fraction_b, *degree)) {
+                        const Value result(with_sign(Number::From_fraction(*exact, this->precision)));
+                        this->Note_loss(node, true, result, this->Rounded_result_reason());
+                        return result;
+                    }
+                }
+            }
+
+            // Otherwise numerically, with more digits for every value of f
+            const dNumber::Precision outer = this->precision;
+            this->precision.guard_digits += CALCULUS_GUARD_DIGITS;
+            const lang::Real_function f = this->Function_of(name, body, "Integral");
+            const dNumber::Precision normal = this->precision;
+            const auto f_with_digits = [&](const Number& x, std::int64_t more_digits) {
+                this->precision.guard_digits = normal.guard_digits + static_cast<std::int32_t>(more_digits);
+                Number value = f(x);
+                this->precision = normal;
+                return value;
+            };
+            const num::Decimal integral = lang::Integrate_numerically(a, b, f_with_digits, outer.Working_digits(), this->cancel);
+            this->precision = outer;
+            const Value result(with_sign(fn::Rounded_result(integral, this->precision)));
+            this->Note_loss(node, inputs_exact, result, "This integral was calculated numerically, to "
+                                                        + this->Working_digits_text() + " digits");
+            return result;
+        }
+
+        // f(x) is exactly 0 for this x. Errors of f count as "no".
+        bool Is_exact_zero(const std::string& name, const Node& body, const Number& x) {
+            const dNumber::Precision saved_precision = this->precision;
+            const std::size_t saved_variables = this->loop_variables.size();
+            try {
+                const Value value = this->Evaluate_with(name, x, body);
+                return !value.Is_list() && value.Get_number().Is_zero() && value.Is_exact();
+            } catch (const Language_error&) {
+                this->precision = saved_precision;
+                this->loop_variables.resize(saved_variables, {std::string(), Value()});
+                return false;
+            }
+        }
+
+        // Solve(x=a, b, f)
+        Value Evaluate_solve(const Node& node) {
+            const Node& start = this->Variable_start(node, "Solve(x=a, b, f)");
+            const std::string& name = start.text;
+            const Number a = this->Number_value(*start.children[0], "Solve");
+            const Number b = this->Number_value(*node.children[1], "Solve");
+            const Node& body = *node.children[2];
+            const bool inputs_exact = a.Is_exact() && b.Is_exact();
+
+            const dNumber::Precision outer = this->precision;
+            this->precision.guard_digits += CALCULUS_GUARD_DIGITS;
+            const lang::Zero zero = lang::Find_zero(a, b, this->Function_of(name, body, "Solve"), this->precision, this->cancel);
+            this->precision = outer;
+
+            // An exact zero: the found x itself, or a simple fraction close to it
+            const Number found = fn::Round_to_precision(zero.x, this->precision);
+            if (inputs_exact && zero.hit && found.Is_exact() && this->Is_exact_zero(name, body, found)) {
+                return found;
+            }
+            if (inputs_exact) {
+                try {
+                    const num::Fraction close = num::Decimal_to_fraction(fn::To_decimal(zero.x, this->precision.Working_digits()),
+                                                                         4 * this->precision.Working_digits() + 1000);
+                    const std::int64_t digits = std::min<std::int64_t>(MAX_ZERO_DENOMINATOR_DIGITS, this->precision.Working_digits() / 2 - 5);
+                    const num::Fraction guess = fn::Best_fraction(close, num::BigInt::Power_of_ten(static_cast<std::uint64_t>(std::max<std::int64_t>(1, digits))));
+                    const Number candidate = Number::From_fraction(guess, this->precision);
+                    const bool inside = num::Compare(candidate, num::Compare(a, b) <= 0 ? a : b) >= 0
+                                     && num::Compare(candidate, num::Compare(a, b) <= 0 ? b : a) <= 0;
+                    if (candidate.Is_exact() && inside && this->Is_exact_zero(name, body, candidate)) {
+                        return candidate;
+                    }
+                } catch (const std::runtime_error&) {
+                    // No fraction: then the rounded zero
+                }
+            }
+            const Value result(fn::With_exact(found, false, this->precision));
+            this->Note_loss(node, inputs_exact, result, "This zero was found numerically, to " + this->Working_digits_text() + " digits");
             return result;
         }
 
@@ -683,6 +970,9 @@ namespace {
             if (lang::Is_ans(node.text)) {
                 throw Language_error("ans is the last result and can not be changed", node.operator_span);
             }
+            if (lang::Is_reserved_name(node.text)) {
+                throw Language_error(lang::RESERVED_NAME_MESSAGE, dLanguage::Span{node.span.position, node.text.size()});
+            }
             Value value = this->Evaluate(*node.children[0]);
             if (node.children.size() > 1) {
                 value = this->Change_item(node, value); // x[0] = 1: the whole list with the new item
@@ -757,9 +1047,15 @@ namespace lang {
             throw Language_error("ans is the last result, it can not be a function",
                                  dLanguage::Span{define.span.position, define.text.size()});
         }
+        if (Is_reserved_name(define.text)) {
+            throw Language_error(RESERVED_NAME_MESSAGE, dLanguage::Span{define.span.position, define.text.size()});
+        }
         for (std::size_t i = 0; i + 1 < define.children.size(); i++) {
             if (Is_ans(define.children[i]->text)) {
                 throw Language_error("ans can not be a parameter", define.children[i]->span);
+            }
+            if (Is_reserved_name(define.children[i]->text)) {
+                throw Language_error(RESERVED_NAME_MESSAGE, define.children[i]->span);
             }
         }
         Check_no_assignment(*define.children.back());
@@ -773,6 +1069,10 @@ namespace lang {
 
     std::string Result_to_text(const Value& value, const dNumber::Output_settings& output, const dNumber::Precision& precision) {
         return (value.Is_exact() ? "= " : APPROXIMATELY + " ") + lang::Value_to_text(value, output, precision);
+    }
+
+    bool Is_reserved_name(std::string_view name) {
+        return name == "i";
     }
 
     bool Is_ans(std::string_view name) {

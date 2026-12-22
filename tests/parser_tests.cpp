@@ -82,7 +82,7 @@ namespace {
         Check_text("== is not =", Tree("x == 3"), "Equal(x, 3)");
         Check_text("Call", Tree("f(1, g(2), 3)"), "Call(f, 1, Call(g, 2), 3)");
         Check_text("No arguments", Tree("Random()"), "Call(Random)");
-        Check_text("Loop syntax", Tree("Sum(i=1, 5, i^2)"), "Call(Sum, Assign(i, 1), 5, Power(i, 2))");
+        Check_text("Loop syntax", Tree("Sum(k=1, 5, k^2)"), "Call(Sum, Assign(k, 1), 5, Power(k, 2))");
         Check_text("List", Tree("[1, 2 + 3, x]"), "List(1, Add(2, 3), x)");
         Check_text("Empty list", Tree("[]"), "List()");
         Check_text("Nested list", Tree("[[1, 2], [3]]"), "List(List(1, 2), List(3))");
