@@ -141,7 +141,7 @@ namespace ui {
 
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        for (const std::unique_ptr<Graph_tab>& graph_tab : this->graph_tabs) {
+        for (const std::unique_ptr<Graph_window>& graph_tab : this->graph_tabs) {
             graph_tab->Save_picture(this->window); // "Export PNG": the pixels of the frame just drawn
         }
     }
@@ -149,7 +149,7 @@ namespace ui {
     bool User_interface::Is_calculating() const {
         return std::ranges::any_of(this->tabs, [](const std::unique_ptr<Console_tab>& tab) {
             return tab->Get_console().Is_busy();
-        }) || std::ranges::any_of(this->graph_tabs, [](const std::unique_ptr<Graph_tab>& tab) {
+        }) || std::ranges::any_of(this->graph_tabs, [](const std::unique_ptr<Graph_window>& tab) {
             return tab->Is_busy();
         });
     }
@@ -462,15 +462,19 @@ namespace ui {
     void User_interface::Draw_graph_tabs(ImGuiID dock_id) {
         for (const std::unique_ptr<Console_tab>& tab : this->tabs) {
             for (const dGraph::Graph& graph : tab->Get_console().Get_graphs()) {
-                const bool shown = std::ranges::any_of(this->graph_tabs, [&](const std::unique_ptr<Graph_tab>& graph_tab) {
+                const bool shown = std::ranges::any_of(this->graph_tabs, [&](const std::unique_ptr<Graph_window>& graph_tab) {
                     return graph_tab->Get_console_number() == tab->Get_number() && graph_tab->Get_graph_id() == graph.id;
                 });
                 if (!shown) {
-                    this->graph_tabs.push_back(std::make_unique<Graph_tab>(tab->Get_number(), graph.id));
+                    if (graph.three_d) {
+                        this->graph_tabs.push_back(std::make_unique<Graph_3d_tab>(tab->Get_number(), graph.id));
+                    } else {
+                        this->graph_tabs.push_back(std::make_unique<Graph_tab>(tab->Get_number(), graph.id));
+                    }
                 }
             }
         }
-        std::erase_if(this->graph_tabs, [&](std::unique_ptr<Graph_tab>& graph_tab) {
+        std::erase_if(this->graph_tabs, [&](std::unique_ptr<Graph_window>& graph_tab) {
             const auto owner = std::ranges::find_if(this->tabs, [&](const std::unique_ptr<Console_tab>& tab) {
                 return tab->Get_number() == graph_tab->Get_console_number();
             });
@@ -488,7 +492,7 @@ namespace ui {
 
     void User_interface::Change_font_size_with_wheel() {
         const ImGuiIO& io = ImGui::GetIO();
-        const bool graph_zoomed = std::ranges::any_of(this->graph_tabs, [](const std::unique_ptr<Graph_tab>& tab) {
+        const bool graph_zoomed = std::ranges::any_of(this->graph_tabs, [](const std::unique_ptr<Graph_window>& tab) {
             return tab->Used_wheel();
         });
         if (!io.KeyCtrl || io.MouseWheel == 0.0f || graph_zoomed) {

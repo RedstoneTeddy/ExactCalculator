@@ -9,6 +9,7 @@
 #include "../data_classes/data_settings.hpp"
 #include "../engine/window.hpp"
 #include "console_tab.hpp"
+#include "graph_3d_tab.hpp"
 #include "graph_tab.hpp"
 #include "help_window.hpp"
 #include "variables_window.hpp"
@@ -37,7 +38,7 @@ namespace ui {
         float font_wheel_rest = 0.0f; // Ctrl + wheel: the part of a step a touchpad gave so far
 
         std::vector<std::unique_ptr<Console_tab>> tabs;
-        std::vector<std::unique_ptr<Graph_tab>> graph_tabs; // One for each graph of each console
+        std::vector<std::unique_ptr<Graph_window>> graph_tabs; // One for each graph of each console (2D or 3D)
         int next_tab_number = 1;
         int current_tab_number = 0; // The console that was focused last, for the settings window
         bool show_settings = false;

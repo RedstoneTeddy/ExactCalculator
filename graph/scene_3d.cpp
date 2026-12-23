@@ -1,0 +1,418 @@
+#include "scene_3d.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+// "Library-private" functions
+namespace {
+    using graph::Box_3d;
+    using graph::Point;
+    using graph::Scene_item;
+    using graph::Vec3;
+
+    constexpr double MIN_SHADE = 0.35;
+
+    Vec3 Minus(const Vec3& a, const Vec3& b) {
+        return Vec3{a.x - b.x, a.y - b.y, a.z - b.z};
+    }
+
+    Vec3 Cross(const Vec3& a, const Vec3& b) {
+        return Vec3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    }
+
+    double Dot(const Vec3& a, const Vec3& b) {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+    }
+
+    Vec3 Normalized(const Vec3& a) {
+        const double length = std::sqrt(Dot(a, a));
+        return length > 0.0 ? Vec3{a.x / length, a.y / length, a.z / length} : Vec3{0.0, 0.0, 1.0};
+    }
+
+    // The first multiple of "step" from "value" on
+    std::int64_t First_multiple(std::int64_t value, std::int64_t step) {
+        const std::int64_t rest = ((value % step) + step) % step;
+        return rest == 0 ? value : value + (step - rest);
+    }
+
+    bool Is_multiple(std::int64_t value, std::int64_t step) {
+        return value % step == 0;
+    }
+
+    // Everything that is the same for all pieces of one picture
+    struct Context {
+        const dGraph::View_3d& view;
+        const graph::Screen_area& area;
+        const Box_3d& box;
+        Vec3 light; // In the scaled box, length 1
+    };
+
+    graph::Projected Project_world(const Context& context, const Vec3& world) {
+        return graph::Project(context.view, context.area, graph::To_scaled(context.box, world));
+    }
+
+    // A grid line along an edge of a triangle, cut at the box
+    void Add_grid_line(const Context& context, Scene_item& item, const Vec3& a, const Vec3& b) {
+        const auto clipped = graph::Clip_line_to_box(a, b, context.box);
+        if (!clipped) {
+            return;
+        }
+        const graph::Projected from = Project_world(context, clipped->first);
+        const graph::Projected to = Project_world(context, clipped->second);
+        item.grid_lines.emplace_back(Point{from.x, from.y}, Point{to.x, to.y});
+    }
+
+    // One triangle of a surface. "grid": whether each edge (corner k to corner k + 1) is a line of the grid.
+    void Add_triangle(const Context& context, std::size_t function, std::size_t item_index, const std::array<Vec3, 3>& corners,
+                      const std::array<bool, 3>& grid, std::vector<Scene_item>& scene) {
+        std::vector<Vec3> clipped = graph::Clip_to_box({corners[0], corners[1], corners[2]}, context.box);
+        if (clipped.empty()) {
+            return;
+        }
+        Scene_item item;
+        item.kind = graph::Scene_kind::TRIANGLE;
+        item.function = function;
+        item.item = item_index;
+        // The light comes from the viewer and from above; both sides of a surface are lit the same
+        const Vec3 a = graph::To_scaled(context.box, corners[0]);
+        const Vec3 b = graph::To_scaled(context.box, corners[1]);
+        const Vec3 c = graph::To_scaled(context.box, corners[2]);
+        const Vec3 normal = Normalized(Cross(Minus(b, a), Minus(c, a)));
+        item.shade = MIN_SHADE + (1.0 - MIN_SHADE) * std::fabs(Dot(normal, context.light));
+        double depth = 0.0;
+        for (const Vec3& corner : clipped) {
+            const graph::Projected projected = Project_world(context, corner);
+            item.points.push_back(Point{projected.x, projected.y});
+            depth += projected.depth;
+        }
+        item.depth = depth / static_cast<double>(clipped.size());
+        item.world = std::move(clipped);
+        for (std::size_t k = 0; k < 3; k++) {
+            if (grid[k]) {
+                Add_grid_line(context, item, corners[k], corners[(k + 1) % 3]);
+            }
+        }
+        scene.push_back(std::move(item));
+    }
+
+    void Add_surface(const graph::Plotter_3d& plotter, std::size_t function, const graph::Grid_3d& grid, const Context& context,
+                     std::vector<Scene_item>& scene) {
+        const std::optional<int> done_step = plotter.Get_done_step(function, grid);
+        if (!done_step) {
+            return;
+        }
+        const std::int64_t step = *done_step;
+        const std::int64_t grid_step = std::max<std::int64_t>(step, graph::GRID_LINE_CELLS);
+        const auto world = [&](std::int64_t i, std::int64_t j, double z) {
+            return Vec3{graph::Sample_x(grid.level, i), graph::Sample_x(grid.level, j), z};
+        };
+        for (std::int64_t i = First_multiple(grid.first_x, step); i + step <= grid.last_x; i += step) {
+            for (std::int64_t j = First_multiple(grid.first_y, step); j + step <= grid.last_y; j += step) {
+                const graph::Sample* s00 = plotter.Find(function, grid.level, i, j);
+                const graph::Sample* s10 = plotter.Find(function, grid.level, i + step, j);
+                const graph::Sample* s11 = plotter.Find(function, grid.level, i + step, j + step);
+                const graph::Sample* s01 = plotter.Find(function, grid.level, i, j + step);
+                if (s00 == nullptr || s10 == nullptr || s11 == nullptr || s01 == nullptr) {
+                    continue;
+                }
+                const std::size_t items = std::max({s00->size(), s10->size(), s11->size(), s01->size()});
+                for (std::size_t k = 0; k < items; k++) {
+                    // A corner without a value (1/0, Sqrt(-1), ...) leaves a hole: the triangles without it are kept
+                    const auto value = [&](const graph::Sample* sample) {
+                        return k < sample->size() && std::isfinite((*sample)[k]) ? std::optional<double>((*sample)[k]) : std::nullopt;
+                    };
+                    const std::optional<double> z00 = value(s00);
+                    const std::optional<double> z10 = value(s10);
+                    const std::optional<double> z11 = value(s11);
+                    const std::optional<double> z01 = value(s01);
+                    if (z00 && z10 && z11) {
+                        Add_triangle(context, function, k, {world(i, j, *z00), world(i + step, j, *z10), world(i + step, j + step, *z11)},
+                                     {Is_multiple(j, grid_step), Is_multiple(i + step, grid_step), false}, scene);
+                    }
+                    if (z00 && z11 && z01) {
+                        Add_triangle(context, function, k, {world(i + step, j + step, *z11), world(i, j + step, *z01), world(i, j, *z00)},
+                                     {Is_multiple(j + step, grid_step), Is_multiple(i, grid_step), false}, scene);
+                    }
+                }
+            }
+        }
+    }
+
+    void Add_curve(const graph::Plotter_3d& plotter, std::size_t function, const Context& context, std::vector<Scene_item>& scene) {
+        const std::map<std::int64_t, graph::Sample>* points = plotter.Find_curve(function);
+        if (points == nullptr || points->size() < 2) {
+            return;
+        }
+        for (auto before = points->begin(), after = std::next(before); after != points->end(); before = after, ++after) {
+            if (before->second.size() != 3 || after->second.size() != 3) {
+                continue; // The curve has no value here
+            }
+            const Vec3 a{before->second[0], before->second[1], before->second[2]};
+            const Vec3 b{after->second[0], after->second[1], after->second[2]};
+            const auto clipped = graph::Clip_line_to_box(a, b, context.box);
+            if (!clipped) {
+                continue;
+            }
+            const graph::Projected from = Project_world(context, clipped->first);
+            const graph::Projected to = Project_world(context, clipped->second);
+            Scene_item item;
+            item.kind = graph::Scene_kind::LINE;
+            item.function = function;
+            item.points = {Point{from.x, from.y}, Point{to.x, to.y}};
+            item.world = {clipped->first, clipped->second};
+            item.depth = (from.depth + to.depth) / 2.0;
+            scene.push_back(std::move(item));
+        }
+    }
+
+    double Cross_2d(const Point& a, const Point& b, const Point& c) {
+        return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    }
+
+    // The point at (x, y) in triangle a, b, c: weights of the corners, or nothing when it is outside
+    std::optional<std::array<double, 3>> Weights(const Point& a, const Point& b, const Point& c, double x, double y) {
+        const double area = Cross_2d(a, b, c);
+        if (area == 0.0) {
+            return std::nullopt;
+        }
+        const Point p{x, y};
+        const double wa = Cross_2d(p, b, c) / area;
+        const double wb = Cross_2d(a, p, c) / area;
+        const double wc = 1.0 - wa - wb;
+        constexpr double EDGE = -1e-9; // A point on an edge counts
+        if (wa < EDGE || wb < EDGE || wc < EDGE) {
+            return std::nullopt;
+        }
+        return std::array{wa, wb, wc};
+    }
+
+    Vec3 Weighted(const Vec3& a, const Vec3& b, const Vec3& c, const std::array<double, 3>& weights) {
+        return Vec3{a.x * weights[0] + b.x * weights[1] + c.x * weights[2], a.y * weights[0] + b.y * weights[1] + c.y * weights[2],
+                    a.z * weights[0] + b.z * weights[1] + c.z * weights[2]};
+    }
+
+    // The corners of the box, in the scaled box: bit 0 is x, bit 1 is y, bit 2 is z (0 for min, 1 for max)
+    Vec3 Corner(int bits) {
+        return Vec3{(bits & 1) ? 1.0 : -1.0, (bits & 2) ? 1.0 : -1.0, (bits & 4) ? graph::BOX_HALF_HEIGHT : -graph::BOX_HALF_HEIGHT};
+    }
+
+    double Coordinate(const Vec3& point, int axis) {
+        return axis == 0 ? point.x : (axis == 1 ? point.y : point.z);
+    }
+
+    // A face of the box: the axis it is across, and its side (0 for min, 1 for max)
+    bool Is_back_face(const Vec3& viewer, int axis, int side) {
+        const double toward_viewer = Coordinate(viewer, axis) * (side == 1 ? 1.0 : -1.0);
+        return toward_viewer < 0.0;
+    }
+}
+
+namespace graph {
+
+    Box_3d Get_scene_box(const Plotter_3d& plotter, std::size_t function_count, const Grid_3d& grid, const dGraph::View_3d& view) {
+        const std::optional<double> field_from = plotter.Get_z_from();
+        const std::optional<double> field_to = plotter.Get_z_to();
+        if (field_from && field_to) {
+            return Get_box(view, *field_from, *field_to); // No need to look at the values
+        }
+        const Box_3d area = Get_box(view, 0.0, 0.0);
+        const auto in_area = [&](double x, double y) {
+            return x >= area.x_min && x <= area.x_max && y >= area.y_min && y <= area.y_max;
+        };
+        std::vector<double> values;
+        for (std::size_t function = 0; function < function_count; function++) {
+            if (plotter.Is_surface(function)) {
+                const std::optional<int> step = plotter.Get_done_step(function, grid);
+                if (!step) {
+                    continue;
+                }
+                for (std::int64_t i = First_multiple(grid.first_x, *step); i <= grid.last_x; i += *step) {
+                    for (std::int64_t j = First_multiple(grid.first_y, *step); j <= grid.last_y; j += *step) {
+                        const Sample* sample = plotter.Find(function, grid.level, i, j);
+                        if (sample != nullptr && in_area(Sample_x(grid.level, i), Sample_x(grid.level, j))) {
+                            values.insert(values.end(), sample->begin(), sample->end());
+                        }
+                    }
+                }
+            } else if (const std::map<std::int64_t, Sample>* points = plotter.Find_curve(function)) {
+                for (const auto& [index, sample] : *points) {
+                    if (sample.size() == 3 && in_area(sample[0], sample[1])) {
+                        values.push_back(sample[2]);
+                    }
+                }
+            }
+        }
+        const auto [auto_from, auto_to] = Auto_z_range(std::move(values));
+        const double spread = auto_to - auto_from;
+        double from = field_from.value_or(auto_from);
+        double to = field_to.value_or(auto_to);
+        if (!(from < to)) {
+            // One end from a field is beyond the values: the other end keeps the size of the automatic range
+            if (field_from) {
+                to = from + spread;
+            } else {
+                from = to - spread;
+            }
+        }
+        return Get_box(view, from, to);
+    }
+
+    std::vector<Scene_item> Build_scene(const Plotter_3d& plotter, std::size_t function_count, const Grid_3d& grid,
+                                        const dGraph::View_3d& view, const Screen_area& area, const Box_3d& box) {
+        const Vec3 viewer = Viewer_direction(view);
+        const Context context{view, area, box, Normalized(Vec3{viewer.x, viewer.y, viewer.z + 1.0})};
+        std::vector<Scene_item> scene;
+        if (grid.Is_empty()) {
+            return scene;
+        }
+        for (std::size_t function = 0; function < function_count; function++) {
+            if (plotter.Is_surface(function)) {
+                Add_surface(plotter, function, grid, context, scene);
+            } else if (plotter.Is_curve(function)) {
+                Add_curve(plotter, function, context, scene);
+            }
+        }
+        std::ranges::stable_sort(scene, [](const Scene_item& a, const Scene_item& b) { return a.depth < b.depth; });
+        return scene;
+    }
+
+    std::optional<Scene_hit> Find_hit(const std::vector<Scene_item>& scene, double x, double y, double max_distance) {
+        for (auto item = scene.rbegin(); item != scene.rend(); ++item) {
+            if (item->kind == Scene_kind::LINE) {
+                const Point& a = item->points[0];
+                const Point& b = item->points[1];
+                const double length_squared = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y);
+                const double part = length_squared > 0.0
+                                        ? std::clamp(((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / length_squared, 0.0, 1.0)
+                                        : 0.0;
+                const Point nearest{a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part};
+                if (std::hypot(x - nearest.x, y - nearest.y) <= max_distance) {
+                    const Vec3& from = item->world[0];
+                    const Vec3& to = item->world[1];
+                    return Scene_hit{item->function, item->item,
+                                     Vec3{from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part, from.z + (to.z - from.z) * part},
+                                     nearest};
+                }
+                continue;
+            }
+            // A triangle cut at the box is convex: a fan of triangles from its first corner
+            for (std::size_t k = 1; k + 1 < item->points.size(); k++) {
+                const auto weights = Weights(item->points[0], item->points[k], item->points[k + 1], x, y);
+                if (weights) {
+                    // The projection is straight (orthographic), so the same weights give the point in the plane
+                    return Scene_hit{item->function, item->item,
+                                     Weighted(item->world[0], item->world[k], item->world[k + 1], *weights), Point{x, y}};
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
+    Box_picture Get_box_picture(const dGraph::View_3d& view, const Screen_area& area, const Box_3d& box, double line_count) {
+        Box_picture picture;
+        const Vec3 viewer = Viewer_direction(view);
+        const auto screen = [&](const Vec3& scaled) {
+            const Projected projected = Project(view, area, scaled);
+            return Point{projected.x, projected.y};
+        };
+        const std::array<std::pair<double, double>, 3> limits = {{{box.x_min, box.x_max}, {box.y_min, box.y_max}, {box.z_min, box.z_max}}};
+        std::array<double, 3> steps{};
+        std::array<std::vector<double>, 3> lines;
+        for (std::size_t axis = 0; axis < 3; axis++) {
+            steps[axis] = Nice_step(limits[axis].second - limits[axis].first, line_count);
+            lines[axis] = Grid_lines(limits[axis].first, limits[axis].second, steps[axis]);
+        }
+        // A value of an axis in the scaled box
+        const auto scaled = [&](int axis, double value) {
+            Vec3 point;
+            point.x = point.y = point.z = value;
+            const Vec3 result = To_scaled(box, point);
+            return Coordinate(result, axis);
+        };
+
+        // The back walls: their grid lines
+        for (int axis = 0; axis < 3; axis++) {
+            for (int side = 0; side < 2; side++) {
+                if (!Is_back_face(viewer, axis, side)) {
+                    continue;
+                }
+                const double wall = Coordinate(Corner(side == 1 ? 7 : 0), axis);
+                for (int other = 0; other < 3; other++) {
+                    if (other == axis) {
+                        continue;
+                    }
+                    const int along = 3 - axis - other; // The line goes along this axis
+                    for (const double value : lines[static_cast<std::size_t>(other)]) {
+                        Vec3 from = Corner(0);
+                        Vec3 to = Corner(7);
+                        const auto set = [](Vec3& point, int index, double coordinate) {
+                            (index == 0 ? point.x : (index == 1 ? point.y : point.z)) = coordinate;
+                        };
+                        set(from, axis, wall);
+                        set(to, axis, wall);
+                        set(from, other, scaled(other, value));
+                        set(to, other, scaled(other, value));
+                        set(from, along, Coordinate(Corner(0), along));
+                        set(to, along, Coordinate(Corner(7), along));
+                        picture.back.push_back(Box_line{screen(from), screen(to), false});
+                    }
+                }
+            }
+        }
+        // The edges: at the back when a wall next to it is at the back, else in front
+        for (int bits = 0; bits < 8; bits++) {
+            for (int axis = 0; axis < 3; axis++) {
+                if (bits & (1 << axis)) {
+                    continue; // Each edge once: from the corner with the smaller coordinate
+                }
+                const int other_bits = bits | (1 << axis);
+                bool back = false;
+                for (int face_axis = 0; face_axis < 3; face_axis++) {
+                    if (face_axis != axis) {
+                        back = back || Is_back_face(viewer, face_axis, (bits >> face_axis) & 1);
+                    }
+                }
+                (back ? picture.back : picture.front).push_back(Box_line{screen(Corner(bits)), screen(Corner(other_bits)), true});
+            }
+        }
+        // The numbers: x and y along the lowest edge on the screen, z along the edge most to the left
+        const Point center = screen(Vec3{});
+        for (int axis = 0; axis < 3; axis++) {
+            int best_bits = 0;
+            double best = 0.0;
+            bool first = true;
+            for (int bits = 0; bits < 8; bits++) {
+                if (bits & (1 << axis)) {
+                    continue;
+                }
+                const Point a = screen(Corner(bits));
+                const Point b = screen(Corner(bits | (1 << axis)));
+                const double score = axis == 2 ? -(a.x + b.x) : a.y + b.y; // Lowest, or most to the left
+                if (first || score > best + 1e-9) {
+                    best = score;
+                    best_bits = bits;
+                    first = false;
+                }
+            }
+            const auto on_edge = [&](double value) {
+                Vec3 point = Corner(best_bits);
+                (axis == 0 ? point.x : (axis == 1 ? point.y : point.z)) = value;
+                return point;
+            };
+            // Away from the middle of the box, through the middle of the edge
+            const Point middle = screen(on_edge(0.0));
+            const double away_x = middle.x - center.x;
+            const double away_y = middle.y - center.y;
+            const double length = std::hypot(away_x, away_y);
+            const Point away = length > 1e-9 ? Point{away_x / length, away_y / length} : Point{0.0, 1.0};
+            for (const double value : lines[static_cast<std::size_t>(axis)]) {
+                picture.labels.push_back(Box_label{screen(on_edge(scaled(axis, value))), away, Axis_label(value, steps[static_cast<std::size_t>(axis)])});
+            }
+            const double end = axis == 2 ? BOX_HALF_HEIGHT : 1.0;
+            const Point end_point = screen(on_edge(end * 1.12));
+            picture.labels.push_back(Box_label{end_point, away, axis == 0 ? "x" : (axis == 1 ? "y" : "z"), true});
+        }
+        return picture;
+    }
+}

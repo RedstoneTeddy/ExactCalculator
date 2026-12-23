@@ -40,6 +40,7 @@ namespace lang {
         std::optional<std::vector<std::string>> loaded_inputs = {};
         std::optional<std::vector<dGraph::Graph>> loaded_graphs = {}; // /load: these replace the graphs of the tab
         std::optional<std::vector<dGraph::Function>> new_graph = {};  // /graph: a new graph with these functions
+        bool new_graph_3d = false;                                    // /graph3d: new_graph is a 3D graph
     };
 
     // "x^2; Sin(x)" -> {"x^2", "Sin(x)"}: split at ";", without spaces at both ends and without empty parts
@@ -55,15 +56,30 @@ namespace lang {
     };
     std::optional<Curve_parts> Split_curve(std::string_view text);
 
-    // The trees of a function in a graph: "y" for a function of x, "x" and "y" for a curve (x(t), y(t)). Throws a
-    // Language_error with its place in the whole text. A definition (f(x) := ...) is parsed, the caller rejects it.
+    // The parts of any point, "(Cos(t), Sin(t), t/5)": the text of each part and where it starts. Nothing when the
+    // text is no point with at least two parts.
+    struct Point_part {
+        std::string_view text;
+        std::size_t start = 0;
+    };
+    std::optional<std::vector<Point_part>> Split_point(std::string_view text);
+
+    // The trees of a function in a graph. 2D: "y" for a function of x, "x" and "y" for a curve (x(t), y(t)).
+    // 3D ("three_d"): "z" for a surface z = f(x, y), "x", "y" and "z" for a curve (x(t), y(t), z(t)). Throws a
+    // Language_error with its place in the whole text, also for a point with the wrong number of parts. A definition
+    // (f(x) := ...) is parsed, the caller rejects it.
     struct Graph_trees {
         std::shared_ptr<const dLanguage::Node> x; // Only for a curve
-        std::shared_ptr<const dLanguage::Node> y;
+        std::shared_ptr<const dLanguage::Node> y; // 2D, and the y of a curve in 3D
+        std::shared_ptr<const dLanguage::Node> z; // Only in 3D
         bool Is_curve() const { return this->x != nullptr; }
+        bool Is_space_curve() const { return this->x != nullptr && this->z != nullptr; }
         bool Has_definition() const;
     };
-    Graph_trees Parse_graph_function(std::string_view text);
+    Graph_trees Parse_graph_function(std::string_view text, bool three_d = false);
+
+    // "/graph", "/graph3d" or "/graph3" (any case): the commands whose arguments are functions to calculate
+    bool Is_graph_command(std::string_view name);
 
     // A line that starts with "/": "/func Round", "/why", ... Never throws; errors are ERROR lines.
     Command_result Run_command(std::string_view line, Command_context& context);

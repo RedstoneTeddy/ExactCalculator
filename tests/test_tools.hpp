@@ -73,6 +73,7 @@ std::vector<Test> Get_more_functions_tests(); // See more_functions_tests.cpp (m
 std::vector<Test> Get_calculus_tests();        // See calculus_tests.cpp (Derivative, Integral, Solve)
 std::vector<Test> Get_complex_tests();         // See complex_tests.cpp (4i, the math, the functions, the setting)
 std::vector<Test> Get_matrix_tests();          // See matrix_tests.cpp (@, Det, Inv, Rref, Linsolve, ...)
+std::vector<Test> Get_graph_3d_tests();        // See graph_3d_tests.cpp (/graph3d, surfaces, space curves, the 3D view)
 std::vector<Test> Get_ux_tests();            // See ux_tests.cpp (helpers of the user interface: all digits, ans, ...)
 
 inline void Check(const std::string& what, bool is_true) {

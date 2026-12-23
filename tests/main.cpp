@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
         Get_tokenizer_tests(), Get_parser_tests(), Get_evaluator_tests(), Get_console_tests(),
         Get_functions_tests(), Get_power_tests(), Get_trig_tests(), Get_user_function_tests(), Get_session_file_tests(),
         Get_input_help_tests(), Get_list_tests(), Get_graph_tests(), Get_highlight_tests(), Get_ux_tests(),
-        Get_more_functions_tests(), Get_calculus_tests(), Get_complex_tests(), Get_matrix_tests()
+        Get_more_functions_tests(), Get_calculus_tests(), Get_complex_tests(), Get_matrix_tests(), Get_graph_3d_tests()
     }) {
         tests.insert(tests.end(), more_tests.begin(), more_tests.end());
     }

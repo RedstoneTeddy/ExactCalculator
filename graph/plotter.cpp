@@ -44,31 +44,6 @@ namespace {
     constexpr std::size_t HAND_OVER_EVERY = 64;          // The thread hands over points in pieces of this size
     const std::string VARIABLE = "x";
 
-    void Add_exact_numbers(const lang::Value& value, std::vector<num::Number>& numbers) {
-        if (value.Is_list()) {
-            for (const lang::Value& item : value.Get_items()) {
-                Add_exact_numbers(item, numbers);
-            }
-            return;
-        }
-        numbers.push_back(value.Get_number());
-    }
-
-    void Add_numbers(const lang::Value& value, Sample& sample) {
-        if (value.Is_list()) {
-            for (const lang::Value& item : value.Get_items()) {
-                Add_numbers(item, sample);
-            }
-            return;
-        }
-        if (value.Is_complex()) { // Not on the real plane: a gap
-            sample.push_back(std::numeric_limits<double>::quiet_NaN());
-            return;
-        }
-        const double y = value.Get_number().To_double();
-        sample.push_back(std::isfinite(y) ? y : std::numeric_limits<double>::quiet_NaN());
-    }
-
     Sample Calculate_point(const Node& tree, lang::Variables& variables, const dNumber::Precision& precision, int level,
                            std::int64_t index, const std::atomic<bool>* cancel) {
         variables.values.insert_or_assign(VARIABLE, lang::Value(graph::Sample_x_number(level, index)));
@@ -76,7 +51,7 @@ namespace {
         const std::mt19937_64 random(static_cast<std::uint64_t>(index) * 2654435761u + static_cast<std::uint64_t>(level));
         Sample sample;
         try {
-            Add_numbers(lang::Evaluate(tree, variables, precision, random, cancel).value, sample);
+            graph::Add_sample_values(lang::Evaluate(tree, variables, precision, random, cancel).value, sample);
         } catch (const num::Cancelled_error&) {
             throw;
         } catch (const std::exception&) {
@@ -85,45 +60,19 @@ namespace {
         return sample;
     }
 
-    // The number of a curve: a list or a complex number has no place on a curve
-    std::optional<double> Curve_coordinate(const lang::Value& value) {
-        if (value.Is_list() || value.Is_complex()) {
-            return std::nullopt;
-        }
-        const double number = value.Get_number().To_double();
-        return std::isfinite(number) ? std::optional<double>(number) : std::nullopt;
-    }
-
-    // t = from + (to - from) * index / CURVE_END
-    num::Number Curve_t(const std::pair<num::Number, num::Number>& range, std::int64_t index, const dNumber::Precision& precision) {
-        const num::Number part = num::Number::From_fraction(num::Make_fraction(num::BigInt(index), num::BigInt(graph::CURVE_END)), precision);
-        return num::Add(range.first, num::Multiply(num::Subtract(range.second, range.first, precision), part, precision), precision);
-    }
-
     // {x, y} of a curve at one t, or empty where it has no value
     Sample Calculate_curve_point(const Node& x_tree, const Node& y_tree, lang::Variables& variables, const dNumber::Precision& precision,
                                  const std::pair<num::Number, num::Number>& range, std::int64_t index, const std::atomic<bool>* cancel) {
-        variables.values.insert_or_assign(graph::CURVE_VARIABLE, lang::Value(Curve_t(range, index, precision)));
+        variables.values.insert_or_assign(graph::CURVE_VARIABLE, lang::Value(graph::Curve_t(range, index, graph::CURVE_END, precision)));
         const std::mt19937_64 random(static_cast<std::uint64_t>(index) * 2654435761u);
         try {
-            const std::optional<double> x = Curve_coordinate(lang::Evaluate(x_tree, variables, precision, random, cancel).value);
-            const std::optional<double> y = Curve_coordinate(lang::Evaluate(y_tree, variables, precision, random, cancel).value);
+            const std::optional<double> x = graph::Single_coordinate(lang::Evaluate(x_tree, variables, precision, random, cancel).value);
+            const std::optional<double> y = graph::Single_coordinate(lang::Evaluate(y_tree, variables, precision, random, cancel).value);
             return x && y ? Sample{*x, *y} : Sample{};
         } catch (const num::Cancelled_error&) {
             throw;
         } catch (const std::exception&) {
             return Sample{}; // No point here, like 1/0 in a function of x
-        }
-    }
-
-    // Gives "name" back the value it has in the console, or removes it: x of a function of x must not reach a curve
-    // (x(t), y(t)) calculated after it, and t of a curve not a function of x
-    void Restore(lang::Variables& variables, const lang::Variables& console, const std::string& name) {
-        const auto original = console.values.find(name);
-        if (original != console.values.end()) {
-            variables.values.insert_or_assign(name, original->second);
-        } else {
-            variables.values.erase(name);
         }
     }
 
@@ -145,10 +94,10 @@ namespace {
                 if (job->curve_x[function]) {
                     samples.push_back(Calculate_curve_point(*job->curve_x[function], *job->trees[function], variables, job->precision,
                                                             *job->t_ranges[function], index, &job->cancel));
-                    Restore(variables, *job->variables, graph::CURVE_VARIABLE);
+                    graph::Restore_variable(variables, *job->variables, graph::CURVE_VARIABLE);
                 } else {
                     samples.push_back(Calculate_point(*job->trees[function], variables, job->precision, job->level, index, &job->cancel));
-                    Restore(variables, *job->variables, VARIABLE);
+                    graph::Restore_variable(variables, *job->variables, VARIABLE);
                 }
                 points.emplace_back(function, index);
                 if (points.size() >= HAND_OVER_EVERY) {
@@ -163,75 +112,6 @@ namespace {
         job->done = true;
     }
 
-    // ---- What the functions use from the variables ----
-
-    void Collect_names(const Node& node, std::set<std::string>& names) {
-        if (node.kind == Node_kind::NAME || node.kind == Node_kind::CALL || node.kind == Node_kind::ASSIGN) {
-            names.insert(node.text);
-        }
-        for (const auto& child : node.children) {
-            Collect_names(*child, names);
-        }
-    }
-
-    void Value_text(const lang::Value& value, std::string& text) {
-        if (value.Is_list()) {
-            text += "[";
-            for (const lang::Value& item : value.Get_items()) {
-                Value_text(item, text);
-                text += ",";
-            }
-            text += "]";
-            return;
-        }
-        const auto number_text = [&](const num::Number& number) {
-            if (number.Is_fraction()) {
-                text += num::To_text(number.Get_fraction());
-            } else {
-                text += number.Get_decimal().mantissa.To_text() + "e" + std::to_string(number.Get_decimal().exponent);
-            }
-            text += number.Is_exact() ? "" : "~";
-        };
-        if (value.Is_complex()) {
-            number_text(value.Get_complex().Get_real());
-            text += "+i";
-            number_text(value.Get_complex().Get_imaginary());
-            return;
-        }
-        number_text(value.Get_number());
-    }
-
-    // Every name the functions use, also inside user functions they call, with its value or definition
-    std::string Used_values(const std::vector<std::shared_ptr<const Node>>& trees, const lang::Variables& variables) {
-        std::set<std::string> names;
-        for (const auto& tree : trees) {
-            if (tree) {
-                Collect_names(*tree, names);
-            }
-        }
-        std::set<std::string> done;
-        std::string text;
-        while (!names.empty()) {
-            const std::string name = *names.begin();
-            names.erase(names.begin());
-            if (!done.insert(name).second || name == VARIABLE) {
-                continue;
-            }
-            text += name + "=";
-            if (lang::Is_ans(name)) {
-                if (variables.ans) {
-                    Value_text(*variables.ans, text);
-                }
-            } else if (const auto value = variables.values.find(name); value != variables.values.end()) {
-                Value_text(value->second, text);
-            } else if (const auto function = variables.functions.find(name); function != variables.functions.end()) {
-                text += function->second.text;
-                Collect_names(function->second.Get_body(), names);
-            }
-            text += ";";
-        }
-        return text;
-    }
 }
 
 namespace graph {
@@ -284,15 +164,8 @@ namespace graph {
                     }
                     if (parsed.Is_curve()) {
                         // The ends of t, each with its own errors
-                        const auto parse_end = [](const std::string& end_text, const char* name) -> std::shared_ptr<const Node> {
-                            try {
-                                return lang::Parse(end_text);
-                            } catch (const lang::Language_error& e) {
-                                throw std::runtime_error(std::string(name) + ": " + lang::Mark_in_input(end_text, e.Get_span(), e.what()));
-                            }
-                        };
-                        this->t_from[i] = parse_end(functions[i].t_from, "t from");
-                        this->t_to[i] = parse_end(functions[i].t_to, "t to");
+                        this->t_from[i] = Parse_range_end(functions[i].t_from, "t from");
+                        this->t_to[i] = Parse_range_end(functions[i].t_to, "t to");
                         this->curve_x[i] = parsed.x;
                     }
                     this->trees[i] = parsed.y;
@@ -316,7 +189,7 @@ namespace graph {
         all_trees.insert(all_trees.end(), this->curve_x.begin(), this->curve_x.end());
         all_trees.insert(all_trees.end(), this->t_from.begin(), this->t_from.end());
         all_trees.insert(all_trees.end(), this->t_to.begin(), this->t_to.end());
-        const std::string used = this->variables ? Used_values(all_trees, *this->variables) : "";
+        const std::string used = this->variables ? Used_values(all_trees, *this->variables, {VARIABLE}) : "";
         if (!same_functions || used != this->used_values) {
             this->used_values = used;
             this->Start_over();
@@ -351,7 +224,7 @@ namespace graph {
         const std::mt19937_64 random(0);
         try {
             std::vector<num::Number> numbers;
-            Add_exact_numbers(lang::Evaluate(*this->derivatives[function], *this->own_variables, this->precision, random, nullptr).value, numbers);
+            graph::Add_exact_numbers(lang::Evaluate(*this->derivatives[function], *this->own_variables, this->precision, random, nullptr).value, numbers);
             return numbers;
         } catch (const std::exception&) {
             return std::nullopt; // No derivative here (or none at all, like Floor)
@@ -369,7 +242,7 @@ namespace graph {
         const std::mt19937_64 random(0);
         try {
             std::vector<num::Number> numbers;
-            Add_exact_numbers(lang::Evaluate(*this->trees[function], *this->own_variables, this->precision, random, nullptr).value, numbers);
+            graph::Add_exact_numbers(lang::Evaluate(*this->trees[function], *this->own_variables, this->precision, random, nullptr).value, numbers);
             return numbers;
         } catch (const std::exception&) {
             return std::nullopt; // 1/0, Sqrt(-1), ...
@@ -388,21 +261,9 @@ namespace graph {
             if (!this->curve_x[i] || !this->variables) {
                 continue;
             }
-            const std::mt19937_64 random(0);
-            const auto end_value = [&](const Node& tree, const char* name) -> std::optional<num::Number> {
-                try {
-                    const lang::Value value = lang::Evaluate(tree, *this->variables, this->precision, random, nullptr).value;
-                    if (!value.Is_list()) {
-                        return value.Get_number();
-                    }
-                    this->errors[i] = std::string(name) + " must be a number, not a list";
-                } catch (const std::exception& e) {
-                    this->errors[i] = std::string(name) + ": " + e.what();
-                }
-                return std::nullopt;
-            };
-            const std::optional<num::Number> from = end_value(*this->t_from[i], "t from");
-            const std::optional<num::Number> to = from ? end_value(*this->t_to[i], "t to") : std::nullopt;
+            const std::optional<num::Number> from = Evaluate_range_end(*this->t_from[i], *this->variables, this->precision, "t from", this->errors[i]);
+            const std::optional<num::Number> to = from ? Evaluate_range_end(*this->t_to[i], *this->variables, this->precision, "t to", this->errors[i])
+                                                       : std::nullopt;
             if (from && to) {
                 this->t_ranges[i] = std::pair(*from, *to);
             }

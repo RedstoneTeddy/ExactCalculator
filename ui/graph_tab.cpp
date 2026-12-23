@@ -3,48 +3,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <format>
 
 #include "../graph/curves.hpp"
 #include "../graph/markers.hpp"
 #include "../graph/graph_view.hpp"
 #include "../language/commands.hpp"
-#include "../utilities/file_handler.hpp"
-#include "../utilities/png_file.hpp"
 #include "colors.hpp"
-#include "highlighted_text.hpp"
+#include "graph_tools.hpp"
 
 // "Library-private" functions
 namespace {
-    const char* const EXPORT_TITLE = "Export PNG";
     // Digits of the curves. A double has about 16, so more would not change the picture.
     constexpr std::int32_t GRAPH_DIGITS = 16;
     constexpr float ZOOM_PER_WHEEL_STEP = 0.85f; // One step of the wheel shows 85 % of the area
-
-    // ImGui only knows char buffers. This lets an input field grow a std::string.
-    int Input_callback(ImGuiInputTextCallbackData* data) {
-        if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
-            std::string* text = static_cast<ui::Graph_tab*>(data->UserData)->Resize_target();
-            text->resize(static_cast<std::size_t>(data->BufTextLen));
-            data->Buf = text->data();
-        }
-        return 0;
-    }
-
-    // The first color no function uses yet, so a new curve looks different
-    int Free_color(const std::vector<dGraph::Function>& functions) {
-        for (int color = 0; color < dGraph::COLOR_COUNT; color++) {
-            if (std::ranges::none_of(functions, [&](const dGraph::Function& f) { return f.color == color; })) {
-                return color;
-            }
-        }
-        return static_cast<int>(functions.size() % dGraph::COLOR_COUNT);
-    }
-
-    ImVec4 Curve_color(int color) {
-        return ui::Colors().curves[static_cast<std::size_t>(std::clamp(color, 0, dGraph::COLOR_COUNT - 1))];
-    }
 
     void Draw_grid(ImDrawList* draw_list, const dGraph::View& view, const graph::Screen_area& area) {
         const float font = ImGui::GetFontSize();
@@ -108,76 +80,15 @@ namespace {
             draw_list->AddText(ImVec2(axis_x - gap - ImGui::CalcTextSize("0").x, axis_y + gap), label, "0");
         }
     }
-
-    struct Box_line {
-        std::string text;
-        ImVec4 color = ui::Colors().box_text;
-        bool swatch = false; // A short line in the color before the text (the legend)
-    };
-
-    // Lines of text with a dark box behind them, so they can be read over the curves. "corner" is the top left
-    // corner of the text, or its top right corner when "right" is true.
-    void Draw_box_lines(ImDrawList* draw_list, ImVec2 corner, const std::vector<Box_line>& lines, bool right = false) {
-        if (lines.empty()) {
-            return;
-        }
-        const float font = ImGui::GetFontSize();
-        const float swatch_width = font * 1.2f;
-        float width = 0.0f;
-        for (const Box_line& line : lines) {
-            width = std::max(width, ImGui::CalcTextSize(line.text.c_str()).x + (line.swatch ? swatch_width + font * 0.4f : 0.0f));
-        }
-        const float line_height = ImGui::GetTextLineHeightWithSpacing();
-        const float height = line_height * static_cast<float>(lines.size()) - (line_height - font);
-        const ImVec2 position(right ? corner.x - width : corner.x, corner.y);
-        const float pad = font * 0.3f;
-        draw_list->AddRectFilled(ImVec2(position.x - pad, position.y - pad), ImVec2(position.x + width + pad, position.y + height + pad),
-                                 ImGui::GetColorU32(ui::Colors().box_background), 4.0f);
-        float y = position.y;
-        for (const Box_line& line : lines) {
-            float x = position.x;
-            if (line.swatch) {
-                const float middle = std::round(y + font / 2.0f);
-                draw_list->AddLine(ImVec2(x, middle), ImVec2(x + swatch_width, middle), ImGui::GetColorU32(line.color),
-                                   std::max(2.0f, font / 7.0f));
-                x += swatch_width + font * 0.4f;
-            }
-            draw_list->AddText(ImVec2(x, y), ImGui::GetColorU32(line.swatch ? ui::Colors().box_text : line.color), line.text.c_str());
-            y += line_height;
-        }
-    }
-
-    void Draw_box_text(ImDrawList* draw_list, ImVec2 position, const std::string& text) {
-        Draw_box_lines(draw_list, position, {Box_line{text}});
-    }
-
-    // The text of a function for the legend and the trace: without spaces at the ends, cut after about 30 letters.
-    // "item": the item of a list, shown as "[1]" when the function gives more than one curve.
-    std::string Function_label(const std::string& text, std::optional<std::size_t> item = std::nullopt) {
-        const std::size_t start = text.find_first_not_of(" \t");
-        std::string label = start == std::string::npos ? "" : text.substr(start, text.find_last_not_of(" \t") + 1 - start);
-        constexpr std::size_t MAX_LENGTH = 30;
-        if (label.size() > MAX_LENGTH) {
-            std::size_t end = MAX_LENGTH - 3;
-            while (end > 0 && (static_cast<unsigned char>(label[end]) & 0xC0) == 0x80) {
-                end--; // Not inside a character that has several bytes
-            }
-            label = label.substr(0, end) + "...";
-        }
-        return item ? label + " [" + std::to_string(*item) + "]" : label;
-    }
 }
 
 namespace ui {
 
     Graph_tab::Graph_tab(int console_number, int graph_id)
-        : console_number(console_number), graph_id(graph_id) {
-        const char* const name = "graph";
-        std::strncpy(this->export_name.data(), name, this->export_name.size() - 1);
-    }
+        : console_number(console_number), graph_id(graph_id) {}
 
     bool Graph_tab::Is_busy() const {
-        return this->plotter.Is_busy() || this->export_step != Export_step::NONE;
+        return this->plotter.Is_busy() || this->picture_export.Is_busy();
     }
 
     bool Graph_tab::Draw(lang::Console& console, const std::string& console_title, ImGuiID dock_id) {
@@ -213,29 +124,15 @@ namespace ui {
             canvas_drawn = true;
         }
         ImGui::End();
-        if (!canvas_drawn && this->export_step == Export_step::CAPTURE) {
-            this->export_step = Export_step::WAITING; // Another tab is in front: wait until this one is shown again
+        if (!canvas_drawn) {
+            this->picture_export.Not_drawn();
         }
         return open;
     }
 
     void Graph_tab::Draw_functions(dGraph::Graph& graph, const lang::Variables& variables) {
         ImGui::TextUnformatted("Functions of x, or curves (x(t), y(t))");
-        std::optional<std::size_t> remove;
-        for (std::size_t i = 0; i < graph.functions.size(); i++) {
-            bool remove_this = false;
-            this->Draw_function_row(graph, i, variables, remove_this);
-            if (remove_this) {
-                remove = i;
-            }
-        }
-        if (remove) {
-            graph.functions.erase(graph.functions.begin() + static_cast<std::ptrdiff_t>(*remove));
-        }
-        if (ImGui::Button("+ Add function")) {
-            graph.functions.push_back(dGraph::Function{"", Free_color(graph.functions), true});
-            this->focus_function = graph.functions.size() - 1;
-        }
+        Draw_function_list(graph, variables, this->plotter.Get_errors(), false, this->focus_function);
 
         ImGui::Spacing();
         ImGui::Separator();
@@ -245,17 +142,11 @@ namespace ui {
         }
         ImGui::SameLine();
         if (ImGui::Button("Export PNG ...")) {
-            this->open_export_dialog = true;
+            this->picture_export.Open();
         }
         ImGui::Checkbox("Legend", &graph.legend);
         ImGui::SetItemTooltip("The functions and their colors at the top right of the graph, also in the PNG");
-        if (this->export_step != Export_step::NONE) {
-            ImGui::TextDisabled("Saving the picture when the curves are done ...");
-        } else if (!this->export_message.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, this->export_failed ? Colors().error : Colors().info);
-            ImGui::TextWrapped("%s", this->export_message.c_str());
-            ImGui::PopStyleColor();
-        }
+        this->picture_export.Draw_status();
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, Colors().note);
         ImGui::TextWrapped("Drag to move, mouse wheel to zoom (with Shift only x, with Ctrl only y). "
@@ -263,112 +154,7 @@ namespace ui {
                            "A curve is written like a point, (Cos(t), Sin(t)), with the range of t below it. "
                            "Zeros, crossings, minima and maxima are marked: the mouse on a mark shows its exact place.");
         ImGui::PopStyleColor();
-        this->Draw_export_dialog();
-    }
-
-    void Graph_tab::Draw_function_row(dGraph::Graph& graph, std::size_t index, const lang::Variables& variables, bool& remove) {
-        dGraph::Function& function = graph.functions[index];
-        ImGui::PushID(static_cast<int>(index));
-
-        // The color: a click chooses another one
-        if (ImGui::ColorButton("##color", Curve_color(function.color), ImGuiColorEditFlags_NoTooltip,
-                               ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()))) {
-            ImGui::OpenPopup("colors");
-        }
-        if (ImGui::BeginPopup("colors")) {
-            for (int color = 0; color < dGraph::COLOR_COUNT; color++) {
-                ImGui::PushID(color);
-                if (color > 0) {
-                    ImGui::SameLine();
-                }
-                if (ImGui::ColorButton("##choice", Curve_color(color), ImGuiColorEditFlags_NoTooltip)) {
-                    function.color = color;
-                    ImGui::CloseCurrentPopup();
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndPopup();
-        }
-        ImGui::SameLine();
-        ImGui::Checkbox("##visible", &function.visible);
-        ImGui::SetItemTooltip("Show or hide the curve");
-        ImGui::SameLine();
-
-        const float remove_width = ImGui::GetFrameHeight();
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - remove_width - ImGui::GetStyle().ItemSpacing.x);
-        if (this->focus_function == index) {
-            ImGui::SetKeyboardFocusHere();
-            this->focus_function.reset();
-        }
-        this->resize_target = &function.text;
-        Highlighted_input("##text", "x^2", function.text, ImGuiInputTextFlags_None, Input_callback, this, variables, std::nullopt);
-        ImGui::SameLine();
-        if (ImGui::Button("x", ImVec2(remove_width, 0))) {
-            remove = true;
-        }
-        ImGui::SetItemTooltip("Remove this function");
-
-        // A curve (x(t), y(t)): the range of t
-        if (lang::Split_curve(function.text)) {
-            const float indent = ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f;
-            const float field_width = ImGui::GetFontSize() * 5.0f;
-            ImGui::Indent(indent);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("t from");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(field_width);
-            this->resize_target = &function.t_from;
-            Highlighted_input("##from", "0", function.t_from, ImGuiInputTextFlags_None, Input_callback, this, variables, std::nullopt);
-            ImGui::SameLine();
-            ImGui::TextUnformatted("to");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(field_width);
-            this->resize_target = &function.t_to;
-            Highlighted_input("##to", "2*Pi", function.t_to, ImGuiInputTextFlags_None, Input_callback, this, variables, std::nullopt);
-            ImGui::Unindent(indent);
-        }
-
-        const std::vector<std::string>& errors = this->plotter.Get_errors();
-        if (index < errors.size() && !errors[index].empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, Colors().error);
-            ImGui::TextUnformatted(errors[index].c_str());
-            ImGui::PopStyleColor();
-        }
-        ImGui::PopID();
-    }
-
-    void Graph_tab::Draw_export_dialog() {
-        if (this->open_export_dialog) {
-            ImGui::OpenPopup(EXPORT_TITLE);
-        }
-        const bool just_opened = this->open_export_dialog;
-        this->open_export_dialog = false;
-        if (!ImGui::BeginPopupModal(EXPORT_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            return;
-        }
-        ImGui::TextUnformatted("Name of the picture:");
-        if (just_opened) {
-            ImGui::SetKeyboardFocusHere();
-        }
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 25.0f);
-        const bool enter = ImGui::InputText("##name", this->export_name.data(), this->export_name.size(),
-                                            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-        const std::filesystem::path folder = graph::Get_default_graphs_folder();
-        ImGui::TextDisabled("Saved in %s (a full path works too)", util::Path_to_text(folder).c_str());
-        ImGui::TextDisabled("The picture shows the curves as they are on the screen now.");
-        const std::string name = this->export_name.data();
-        if ((ImGui::Button("Save") || enter) && !name.empty()) {
-            this->export_path = graph::Get_png_path(folder, name);
-            this->export_step = Export_step::WAITING;
-            this->export_frame = ImGui::GetFrameCount() + 2; // The dialog is still drawn in this frame
-            this->export_message.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+        this->picture_export.Draw_dialog();
     }
 
     void Graph_tab::Draw_canvas(dGraph::Graph& graph) {
@@ -395,12 +181,7 @@ namespace ui {
 
         const graph::Sample_range range = graph::Get_sample_range(graph.view, area);
         this->plotter.Request(range, &graph.view, &area);
-        if (this->export_step == Export_step::WAITING && !this->plotter.Is_busy() && ImGui::GetFrameCount() >= this->export_frame) {
-            this->export_step = Export_step::CAPTURE; // This frame is the picture: no mouse coordinates in it
-            this->capture_min = min;
-            this->capture_max = max;
-        }
-        const bool clean = this->export_step == Export_step::CAPTURE;
+        const bool clean = this->picture_export.Is_picture_frame(!this->plotter.Is_busy(), min, max);
 
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
         draw_list->PushClipRect(min, max, true);
@@ -428,13 +209,7 @@ namespace ui {
         this->Draw_markers(graph, range, area, draw_list, hovered && !clean);
         const float pad = ImGui::GetFontSize() * 0.6f;
         if (graph.legend) {
-            std::vector<Box_line> legend;
-            for (const dGraph::Function& function : graph.functions) {
-                if (function.visible && function.text.find_first_not_of(" \t") != std::string::npos) {
-                    legend.push_back(Box_line{Function_label(function.text), Curve_color(function.color), true});
-                }
-            }
-            Draw_box_lines(draw_list, ImVec2(max.x - pad, min.y + pad), legend, true);
+            Draw_legend(draw_list, ImVec2(max.x - pad, min.y + pad), graph.functions);
         }
         if (!clean) {
             if (hovered && !dragged) {
@@ -537,7 +312,7 @@ namespace ui {
         const float bottom = static_cast<float>(area.top + area.height);
         draw_list->AddLine(ImVec2(mouse.x, top), ImVec2(mouse.x, bottom), ImGui::GetColorU32(Colors().grid), 1.0f);
 
-        std::vector<Box_line> lines{Box_line{"x = " + graph::Axis_label(x, graph.view.scale_x) + "   y = "
+        std::vector<Box_text> lines{Box_text{"x = " + graph::Axis_label(x, graph.view.scale_x) + "   y = "
                                              + graph::Axis_label(y, graph.view.scale_y)}};
         const std::vector<graph::Trace_point> points = graph::Get_trace(this->plotter, graph.functions, range, x);
         const float radius = std::max(3.0f, ImGui::GetFontSize() * 0.2f);
@@ -550,7 +325,7 @@ namespace ui {
             if (screen_y >= top && screen_y <= bottom) {
                 draw_list->AddCircleFilled(ImVec2(mouse.x, screen_y), radius, ImGui::GetColorU32(color));
             }
-            lines.push_back(Box_line{Function_label(graph.functions[point.function].text, list ? std::optional<std::size_t>(point.item) : std::nullopt)
+            lines.push_back(Box_text{Function_label(graph.functions[point.function].text, list ? std::optional<std::size_t>(point.item) : std::nullopt)
                                      + " = " + graph::Axis_label(point.y, graph.view.scale_y), color});
         }
         const float pad = ImGui::GetFontSize() * 0.6f;
@@ -558,27 +333,6 @@ namespace ui {
     }
 
     void Graph_tab::Save_picture(const engine::Window& window) {
-        if (this->export_step != Export_step::CAPTURE) {
-            return;
-        }
-        this->export_step = Export_step::NONE;
-        const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
-        int left = static_cast<int>(std::lround(this->capture_min.x * scale.x));
-        int top = static_cast<int>(std::lround(this->capture_min.y * scale.y));
-        int width = static_cast<int>(std::lround(this->capture_max.x * scale.x)) - left;
-        int height = static_cast<int>(std::lround(this->capture_max.y * scale.y)) - top;
-        try {
-            const std::vector<std::uint8_t> pixels = window.Read_pixels(left, top, width, height);
-            if (width == 0 || height == 0) {
-                throw std::runtime_error("The graph is not on the screen");
-            }
-            std::filesystem::create_directories(this->export_path.parent_path());
-            util::Write_png(this->export_path, width, height, pixels);
-            this->export_message = "Saved as " + util::Path_to_text(this->export_path);
-            this->export_failed = false;
-        } catch (const std::exception& e) {
-            this->export_message = std::string("Could not save the picture: ") + e.what();
-            this->export_failed = true;
-        }
+        this->picture_export.Save(window);
     }
 }

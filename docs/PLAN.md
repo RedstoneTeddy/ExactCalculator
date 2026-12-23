@@ -43,7 +43,7 @@ data_classes/       Plain data: enums and structs, almost no logic
 number/             Big integers, fractions, decimals, the Number type, rounding, text of numbers
 functions/          Built-in functions: Sqrt, Ln, Sin, Fac, Gcd, Nthprime, ... and the constants
 language/           Tokenizer, parser, tree, evaluator, values (number or list), sessions, /commands
-graph/              Graphs without drawing: the visible area, grid, points in a background thread, curves
+graph/              Graphs without drawing: the visible area, grid, points in a background thread, curves, 3D scenes
 engine/             Window (GLFW and OpenGL), fonts
 ui/                 ImGui: console tabs, graph tabs, menu bar, settings window
 utilities/          Log, files, JSON helpers, PNG writer
@@ -832,6 +832,7 @@ Commands (milestone 3):
 | `/exit` (`/quit`) | Closes the program |
 | `/save [name]`, `/load [name]` | Save this tab to a session file, load one into this tab (section 9). `/save` alone uses the file of the tab, `/load` alone lists the saved sessions. |
 | `/graph f(x); g(x)` | Opens a graph tab with these functions of x (section 8) |
+| `/graph3d f(x, y); ...` (`/graph3`) | Opens a 3D graph tab with surfaces z = f(x, y) and curves (x(t), y(t), z(t)) (section 8.1) |
 
 Sessions never share mutable data, so several tabs can calculate at the same time.
 
@@ -1028,6 +1029,69 @@ pixels of the graph area are read from that frame (`engine::Window::Read_pixels`
 writer (`util::Write_png`: no extra library; a few filters and deflate with fixed Huffman codes). The panel says
 where the picture was saved.
 
+### 8.1 3D graphs (milestone 14)
+
+```
+/graph3d x^2 - y^2; Sin(x)*Cos(y); (Cos(t), Sin(t), t/5)
+```
+
+`/graph3d` (also `/graph3`) opens a 3D graph tab. It works like a 2D graph: it belongs to its console, uses its
+variables live, has the same list of functions on the left (color, show, text, remove, "+ Add function"), a legend,
+"Reset view" and "Export PNG ...", and is saved with the session. Two kinds of functions:
+
+- **Surfaces** `z = f(x, y)`: written as the right side, `x^2 - y^2`. x and y are the variables of the graph (user
+  variables `x` and `y` are hidden inside it). A list gives one surface per item, like the curves of 2D.
+- **Space curves** `(x(t), y(t), z(t))`: a point with three parts, with the range of t below the row like a 2D curve.
+  A point with two parts gives the error "A curve in 3D needs three parts: (x(t), y(t), z(t))".
+
+**The view** (`dGraph::View_3d`): the middle of the x-y area and its half width (`range`, 5 at first, so x and y go
+from −5 to 5), two angles (`yaw` around the z axis, `pitch` above the x-y plane, from −90° to 90°) and a `zoom` of
+the picture. The z range follows the values (below), or the fields "z from ... to ..." under the functions (empty is
+"auto"; they can use variables and are checked like the ends of t). The box is 2 wide in x and y and 1.6 high in z
+after scaling, so a surface of any size fills it. Orthographic projection (no perspective): parallel lines stay
+parallel, and the picture is the same at every zoom.
+
+- Drag rotates (yaw and pitch), Shift + drag moves the x-y area, the mouse wheel shows more or less of the x-y area
+  (new points), Ctrl + wheel makes the picture bigger or smaller (no new points). "Reset view" goes back to the start.
+- **Automatic z range:** from all values of the visible surfaces and curves: from the 5 % to the 95 % quantile, widened
+  by the distance between them on each side, but never beyond the smallest and biggest value. A smooth surface keeps
+  all of it (`x^2 + y^2` shows its corners), a pole is cut off (`1/(x^2 + y^2)`). A flat surface `z = 3` gets 2 to 4.
+- Surfaces and curves are **clipped** at the box: the triangles are cut at its six planes (`graph::Clip_to_box`,
+  Sutherland-Hodgman; lines with `graph::Clip_line_to_box`), so a cut-off pole has a flat edge instead of lines that
+  leave the box.
+
+**Points** (`graph/plotter_3d`): like 2D, the same number system with 16 digits, in a background thread with Cancel,
+and the evaluation helpers are shared with the 2D plotter (`graph/evaluation`).
+
+- A surface is calculated on the lattice `x = i · 2^level`, `y = j · 2^level` (exact fractions, like 2D), with the level
+  that gives 48 to 96 cells across the area. Moving keeps the points that are still needed. The thread calculates
+  coarse first (every 16th point in both directions, then every 8th, 4th, 2nd, every one), so a rough surface appears
+  at once and gets finer; the tab draws the finest step whose points are all done. At most 6 levels are kept.
+- A space curve is calculated like a 2D curve along t (first 1025 points), then more in the middle of two neighbors
+  that are more than 1 % of the box apart. At most 100000 points.
+- An error (`1/0`, `Sqrt(-1)`) or a complex value leaves a hole: a cell with a missing corner is not drawn.
+
+**Drawing** (`graph/scene_3d`, `ui/graph_3d_tab`): ImGui's draw lists, no own OpenGL code, so the PNG export and
+the light theme work as in 2D. `graph::Build_scene` makes every cell two triangles and every piece of a curve a
+line, clips them, projects them and sorts them from back to front (the painter's algorithm). Each triangle is filled
+in the color of its function, lit by a light from the viewer and from above (shade 0.35 to 1, both sides lit the
+same), and the surface gets thin darker grid lines on every 4th line of the lattice (on every line while the coarse
+points are shown). The box (`graph::Get_box_picture`): its three back walls as a light grid, the numbers
+(`Nice_step`, `Axis_label` of 2D) along the lowest x and y edges and the left z edge, the names x, y, z at their ends,
+and its front edges drawn last and faint, so they do not cut through the surfaces. The scene is made again only when
+the view, the box, the points or the size of the tab changed.
+Where surfaces cross, the sorting by triangles can be wrong for a moment along the crossing; with small cells this is
+hardly visible, and it is the price of no depth buffer.
+
+**Trace:** with the mouse over the graph, the front-most surface under it gets a dot, and the box at the top left
+shows the function and `x`, `y` and `z` there (`graph::Find_hit`: the point inside the triangle, in plane units; the
+projection is straight, so the weights of the corners on the screen are the weights in the plane). A curve counts
+when it is within 6 pixels of the mouse.
+
+**Files:** a 3D graph is saved like a 2D one with `"kind": "3d"`, its view as `"view": {"center_x", "center_y",
+"range", "yaw", "pitch", "zoom"}` and `"z_from"`, `"z_to"`. A graph without `"kind"` is a 2D graph, so older files
+load as before.
+
 
 ## 9. Files
 
@@ -1038,7 +1102,8 @@ where the picture was saved.
     `/why` needs, the own settings of the tab (not the defaults, see 6.1), the console lines, the older inputs,
     the name of the tab, if it has one, and its graphs: `"graphs": [{"functions": [{"text": "x^2", "color": 0,
     "visible": true}], "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}]`.
-    A curve also has `"t_from"` and `"t_to"` (texts like `"2*Pi"`). A graph that
+    A curve also has `"t_from"` and `"t_to"` (texts like `"2*Pi"`). A 3D graph has `"kind": "3d"`, its own view and
+    `"z_from"`, `"z_to"` (section 8.1). A graph that
     can not be read is left out with an error line; a broken view shows the usual area.
     Not saved: the state of the random generator.
   - Values keep every digit and their exact flag: `{"fraction": "1/3", "exact": true}`,
@@ -1077,6 +1142,7 @@ where the picture was saved.
 | 11 | More functions (done) | Section 5.7: `Cbrt`, `Hypot`, `Atan2`, `Deg`, `Rad`, the hyperbolic functions, `Sign`, `Trunc`, `Frac`, `Num`, `Den`, `Fraction`, `Isprime`, `Factor`, `Divisors`, `Phi`, `Fib`, statistics, more list functions, `Solve`, `Derivative`, `Integral`. `i` is kept for complex numbers. |
 | 12 | Limits and curves (done) | Section 5.8: `Limit`, `Inf` as an end of `Integral`, `Sec`, `Csc`, `Cot`, powers with huge whole exponents. Section 8: curves (x(t), y(t)) with their t range, minima and maxima. |
 | 13 | Matrices and complex numbers (done) | Section 5.9: `i`, `4i`, complex math and 27 functions with complex versions (with the new `Re`, `Im`, `Conj`, `Arg`), the setting "Complex results", complex values in session files. Section 5.10: `@`, `Det`, `Inv`, `Transpose`, `Trace`, `Rank`, `Rref`, `Linsolve`, `Identity`, `Mpow`, `Shape`, exact with fractions. |
+| 14 | 3D graphs (done) | Section 8.1: `/graph3d` with surfaces z = f(x, y) and space curves (x(t), y(t), z(t)), shaded with a grid, rotate and zoom, automatic or own z range, trace, legend, PNG export, saved with the session |
 
 After milestones 2 and 3 there is a working calculator again. Everything after that adds features.
 

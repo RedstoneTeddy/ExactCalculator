@@ -2,6 +2,7 @@
 
 #include "../functions/builtins.hpp"
 #include "../functions/constants.hpp"
+#include "commands.hpp"
 #include "language_error.hpp"
 #include "tokenizer.hpp"
 
@@ -153,8 +154,8 @@ namespace lang {
             }
             Add(parts, 0, *start, Highlight_kind::PLAIN);
             Add(parts, *start, name_end - *start, Highlight_kind::COMMAND);
-            if (input.substr(*start, name_end - *start) == "/graph") {
-                // The functions of /graph are calculations, so they are colored like one
+            if (Is_graph_command(input.substr(*start, name_end - *start))) {
+                // The functions of /graph and /graph3d are calculations, so they are colored like one
                 Add_expression(parts, input.substr(name_end), name_end, variables);
             } else {
                 Add(parts, name_end, input.size() - name_end, Highlight_kind::COMMAND); // Names of files, settings, ...

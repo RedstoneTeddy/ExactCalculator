@@ -14,6 +14,7 @@
 #include "../data_classes/data_language.hpp"
 #include "../data_classes/data_number.hpp"
 #include "../language/evaluator.hpp"
+#include "evaluation.hpp"
 #include "graph_view.hpp"
 
 // Calculates the points of the curves of one graph in a background thread (docs/PLAN.md, section 8).
@@ -22,10 +23,6 @@
 // A curve with a parameter, (x(t), y(t)), has its own points: along t, more where the curve needs them.
 
 namespace graph {
-
-    // The y values of one function at one x: one for a number, more for a list ([Sin(x), Cos(x)] draws two curves).
-    // Empty where there is no value (an error, like 1/0 or Sqrt(-1)).
-    using Sample = std::vector<double>;
 
     // Fewer digits than the console: a curve needs only a few, and more digits only make it slower
     dNumber::Precision Graph_precision(std::int32_t significant_digits);

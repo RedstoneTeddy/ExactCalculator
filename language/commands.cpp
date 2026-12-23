@@ -275,18 +275,20 @@ namespace {
         result.undo = true; // The console has what /undo brings back
     }
 
-    void Run_graph(const Arguments& arguments, Command_context&, Command_result& result) {
+    // /graph and /graph3d: the functions are checked here, so a typo shows up in the console at once
+    void Open_graph(const Arguments& arguments, Command_result& result, bool three_d) {
         const std::vector<std::string> texts = lang::Split_functions(Join_words(arguments));
         if (texts.empty()) {
-            Add_error(result, "Write the functions of x, like /graph x^2; Sin(x), or curves like (Cos(t), Sin(t))");
+            Add_error(result, three_d ? "Write functions of x and y, like /graph3d x^2 - y^2; Sin(x)*Cos(y), or curves like (Cos(t), Sin(t), t/5)"
+                                      : "Write the functions of x, like /graph x^2; Sin(x), or curves like (Cos(t), Sin(t))");
             return;
         }
-        // Checked here, so a typo shows up in the console at once
         bool all_fine = true;
         for (const std::string& text : texts) {
             try {
-                if (lang::Parse_graph_function(text).Has_definition()) {
-                    Add_error(result, text + ": define functions first, then draw them: /graph f(x)");
+                if (lang::Parse_graph_function(text, three_d).Has_definition()) {
+                    Add_error(result, text + (three_d ? ": define functions first, then draw them: /graph3d f(x, y)"
+                                                      : ": define functions first, then draw them: /graph f(x)"));
                     all_fine = false;
                 }
             } catch (const lang::Language_error& e) {
@@ -305,7 +307,16 @@ namespace {
             list += (i == 0 ? "" : ", ") + texts[i];
         }
         result.new_graph = std::move(functions);
-        Add_info(result, "Opened a graph of " + list);
+        result.new_graph_3d = three_d;
+        Add_info(result, std::string(three_d ? "Opened a 3D graph of " : "Opened a graph of ") + list);
+    }
+
+    void Run_graph(const Arguments& arguments, Command_context&, Command_result& result) {
+        Open_graph(arguments, result, false);
+    }
+
+    void Run_graph_3d(const Arguments& arguments, Command_context&, Command_result& result) {
+        Open_graph(arguments, result, true);
     }
 
     void Run_exit(const Arguments&, Command_context&, Command_result& result) {
@@ -345,7 +356,7 @@ namespace {
         void (*run)(const Arguments&, Command_context&, Command_result&);
     };
 
-    const std::array<Command, 14> COMMANDS = {{
+    const std::array<Command, 15> COMMANDS = {{
         {"help", "", "", "Show this help", Run_help},
         {"syntax", "", "", "What you can type: numbers, operators, variables", Run_syntax},
         {"func", "", "[name]", "All functions by category, or the details of one: /func Round", Run_functions},
@@ -359,6 +370,7 @@ namespace {
         {"save", "", "[name]", "Save this tab: variables, functions, settings, lines", Run_save},
         {"load", "", "[name]", "Load a saved session into this tab; without a name: list them", Run_load},
         {"graph", "", "f(x); g(x)", "Draw functions of x, or curves (x(t), y(t)), in a graph tab: /graph x^2; (Cos(t), Sin(t))", Run_graph},
+        {"graph3d", "graph3", "f(x, y); ...", "Draw surfaces z = f(x, y), or curves (x(t), y(t), z(t)), in a 3D graph tab: /graph3d x^2 - y^2", Run_graph_3d},
         {"exit", "quit", "", "Close the program", Run_exit},
     }};
 
@@ -500,15 +512,15 @@ namespace lang {
         return text;
     }
 
-    std::optional<Curve_parts> Split_curve(std::string_view text) {
+    std::optional<std::vector<Point_part>> Split_point(std::string_view text) {
         const std::size_t first = text.find_first_not_of(" \t");
         const std::size_t last = text.find_last_not_of(" \t");
         if (first == std::string_view::npos || text[first] != '(' || text[last] != ')') {
             return std::nullopt;
         }
-        // The "(" at the start must close at the end, with exactly one "," directly inside
+        // The "(" at the start must close at the end, with at least one "," directly inside
         int depth = 0;
-        std::optional<std::size_t> comma;
+        std::vector<std::size_t> commas;
         for (std::size_t i = first; i <= last; i++) {
             const char c = text[i];
             if (c == '(' || c == '[') {
@@ -519,37 +531,68 @@ namespace lang {
                     return std::nullopt; // Like "(a, b) + (c, d)"
                 }
             } else if (c == ',' && depth == 1) {
-                if (comma) {
-                    return std::nullopt; // Three parts
-                }
-                comma = i;
+                commas.push_back(i);
             }
         }
-        if (!comma || depth != 0) {
+        if (commas.empty() || depth != 0) {
             return std::nullopt;
         }
-        return Curve_parts{text.substr(first + 1, *comma - first - 1), first + 1, text.substr(*comma + 1, last - *comma - 1), *comma + 1};
+        std::vector<Point_part> parts;
+        std::size_t part_start = first + 1;
+        for (const std::size_t comma : commas) {
+            parts.push_back(Point_part{text.substr(part_start, comma - part_start), part_start});
+            part_start = comma + 1;
+        }
+        parts.push_back(Point_part{text.substr(part_start, last - part_start), part_start});
+        return parts;
+    }
+
+    std::optional<Curve_parts> Split_curve(std::string_view text) {
+        const std::optional<std::vector<Point_part>> parts = Split_point(text);
+        if (!parts || parts->size() != 2) {
+            return std::nullopt;
+        }
+        return Curve_parts{(*parts)[0].text, (*parts)[0].start, (*parts)[1].text, (*parts)[1].start};
     }
 
     bool Graph_trees::Has_definition() const {
-        return (this->x && this->x->kind == dLanguage::Node_kind::DEFINE) || (this->y && this->y->kind == dLanguage::Node_kind::DEFINE);
+        return std::ranges::any_of(std::array{this->x.get(), this->y.get(), this->z.get()}, [](const dLanguage::Node* tree) {
+            return tree != nullptr && tree->kind == dLanguage::Node_kind::DEFINE;
+        });
     }
 
-    Graph_trees Parse_graph_function(std::string_view text) {
-        const std::optional<Curve_parts> curve = Split_curve(text);
-        if (!curve) {
-            return Graph_trees{nullptr, lang::Parse(text)};
+    Graph_trees Parse_graph_function(std::string_view text, bool three_d) {
+        const std::optional<std::vector<Point_part>> parts = Split_point(text);
+        if (!parts) {
+            const std::shared_ptr<const dLanguage::Node> tree = lang::Parse(text);
+            return three_d ? Graph_trees{nullptr, nullptr, tree} : Graph_trees{nullptr, tree, nullptr};
+        }
+        const std::size_t first = text.find_first_not_of(" \t");
+        const dLanguage::Span whole{first, text.find_last_not_of(" \t") + 1 - first};
+        if (three_d && parts->size() != 3) {
+            throw Language_error("A curve in 3D needs three parts: (x(t), y(t), z(t))", whole);
+        }
+        if (!three_d && parts->size() != 2) {
+            throw Language_error("A curve needs two parts: (x(t), y(t)). For a curve in 3D use /graph3d", whole);
         }
         // Each part on its own, with errors at their place in the whole text
-        const auto parse_part = [](std::string_view part, std::size_t start) -> std::shared_ptr<const dLanguage::Node> {
+        const auto parse_part = [](const Point_part& part) -> std::shared_ptr<const dLanguage::Node> {
             try {
-                return lang::Parse(part);
+                return lang::Parse(part.text);
             } catch (const Language_error& e) {
                 const dLanguage::Span span = e.Get_span();
-                throw Language_error(e.what(), dLanguage::Span{span.position + start, span.length}, e.Get_detail());
+                throw Language_error(e.what(), dLanguage::Span{span.position + part.start, span.length}, e.Get_detail());
             }
         };
-        return Graph_trees{parse_part(curve->x, curve->x_start), parse_part(curve->y, curve->y_start)};
+        Graph_trees trees{parse_part((*parts)[0]), parse_part((*parts)[1]), nullptr};
+        if (three_d) {
+            trees.z = parse_part((*parts)[2]);
+        }
+        return trees;
+    }
+
+    bool Is_graph_command(std::string_view name) {
+        return Equal_ignoring_case(name, "/graph") || Equal_ignoring_case(name, "/graph3d") || Equal_ignoring_case(name, "/graph3");
     }
 
     std::vector<std::string> Split_functions(std::string_view text) {

@@ -85,12 +85,17 @@ namespace lang {
         return found == this->graphs.end() ? nullptr : &*found;
     }
 
-    int Console::Add_graph(std::vector<dGraph::Function> functions) {
+    int Console::Add_graph(std::vector<dGraph::Function> functions, bool three_d) {
         dGraph::Graph graph;
-        graph.id = this->next_graph_id++;
         graph.functions = std::move(functions);
-        this->graphs.push_back(std::move(graph));
+        graph.three_d = three_d;
+        this->Add_loaded_graph(std::move(graph));
         return this->graphs.back().id;
+    }
+
+    void Console::Add_loaded_graph(dGraph::Graph graph) {
+        graph.id = this->next_graph_id++;
+        this->graphs.push_back(std::move(graph));
     }
 
     void Console::Remove_graph(int id) {
@@ -139,9 +144,7 @@ namespace lang {
         this->name = std::move(state.name);
         this->graphs.clear();
         for (dGraph::Graph& graph : state.graphs) {
-            const int id = this->Add_graph(std::move(graph.functions));
-            this->Find_graph(id)->view = graph.view;
-            this->Find_graph(id)->legend = graph.legend;
+            this->Add_loaded_graph(std::move(graph));
         }
         this->file = std::move(new_file);
         this->undo_step.reset();
@@ -155,6 +158,7 @@ namespace lang {
                             this->settings, {}, {}, this->name, this->graphs};
         for (dGraph::Graph& graph : state.graphs) {
             graph.view = {}; // Moving around in a graph is no work
+            graph.view_3d = {};
         }
         return Session_to_json(state);
     }
@@ -219,13 +223,11 @@ namespace lang {
             if (result.loaded_graphs) {
                 this->graphs.clear();
                 for (dGraph::Graph& graph : *result.loaded_graphs) {
-                    const int id = this->Add_graph(std::move(graph.functions));
-                    this->Find_graph(id)->view = graph.view;
-                    this->Find_graph(id)->legend = graph.legend;
+                    this->Add_loaded_graph(std::move(graph));
                 }
             }
             if (result.new_graph) {
-                this->Add_graph(std::move(*result.new_graph));
+                this->Add_graph(std::move(*result.new_graph), result.new_graph_3d);
             }
             if (result.loaded_inputs) {
                 this->inputs = std::move(*result.loaded_inputs);

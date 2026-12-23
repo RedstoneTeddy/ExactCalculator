@@ -16,7 +16,7 @@
 namespace {
     constexpr ImGuiTableFlags TABLE_FLAGS = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
 
-    const std::array<std::pair<const char*, const char*>, 21> KEYS = {{
+    const std::array<std::pair<const char*, const char*>, 23> KEYS = {{
         {"Enter", "Calculate the line"},
         {"Tab", "Complete a name or command (a list when several fit: Up, Down, Enter)"},
         {"* + ^ % first", "Typed into an empty line, they start with ans: * 2 is ans * 2"},
@@ -31,10 +31,12 @@ namespace {
         {"Drag a graph", "Move the visible area"},
         {"Wheel on a graph", "Zoom at the mouse (with Shift only x, with Ctrl only y)"},
         {"Mouse on a graph", "The y of every curve. On a mark: the exact zero or crossing."},
+        {"Drag a 3D graph", "Turn it (with Shift: move the x-y area)"},
+        {"Wheel on a 3D graph", "Show more or less of x and y (with Ctrl: a bigger picture)"},
         {"Drop a file", "Load a session file into a tab"},
         {"Ctrl+T", "New console tab"},
         {"Ctrl+,", "Settings"},
-        {"Ctrl+wheel", "Font size (over a graph: zoom only y)"},
+        {"Ctrl+wheel", "Font size (over a graph: zoom only y, or the 3D picture)"},
         {"F1", "This help"},
         {"F2", "The functions"},
         {"F3", "The variables of the console"},

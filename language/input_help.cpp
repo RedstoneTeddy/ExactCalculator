@@ -209,9 +209,9 @@ namespace lang {
             return result;
         }
         if (command_line) {
-            // Only the functions of /graph are calculations; other arguments are names of files and so on
+            // Only the functions of /graph and /graph3d are calculations; other arguments are names of files and so on
             const std::size_t name_end = input.find_first_of(" \t", first);
-            if (input.substr(first, name_end - first) != "/graph") {
+            if (!Is_graph_command(input.substr(first, name_end - first))) {
                 return std::nullopt;
             }
         }

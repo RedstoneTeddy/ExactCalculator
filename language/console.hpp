@@ -73,7 +73,7 @@ namespace lang {
         // They are saved with /save; /load replaces them (with new ids).
         const std::vector<dGraph::Graph>& Get_graphs() const { return this->graphs; }
         dGraph::Graph* Find_graph(int id); // Null if there is none (any more)
-        int Add_graph(std::vector<dGraph::Function> functions); // Returns its id
+        int Add_graph(std::vector<dGraph::Function> functions, bool three_d = false); // Returns its id
         void Remove_graph(int id);
 
         // /save and /load. The file is empty until the tab was saved or loaded once.
@@ -123,6 +123,7 @@ namespace lang {
         std::string Get_work_text() const;
 
         void Add_line(dConsole::Line_kind kind, std::string text);
+        void Add_loaded_graph(dGraph::Graph graph); // /load and the last tabs: everything of it, with a new id
         void Add_text_lines(dConsole::Line_kind kind, std::string_view text); // One line for each "\n" part; nothing for ""
         void Limit_lines();
     };

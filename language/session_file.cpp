@@ -324,22 +324,35 @@ namespace {
     //   {"functions": [{"text": "x^2", "color": 0, "visible": true},
     //                  {"text": "(Cos(t), Sin(t))", "color": 1, "visible": true, "t_from": "0", "t_to": "2*Pi"}],
     //    "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}
-    // Only a curve has "t_from" and "t_to".
+    // Only a curve has "t_from" and "t_to". A 3D graph (docs/PLAN.md, section 8.1) starts with "kind": "3d" and has
+    //    "view": {"center_x": 0, "center_y": 0, "range": 5, "yaw": -0.6, "pitch": 0.5, "zoom": 1}, "z_from": "", "z_to": ""
+    // A graph without "kind" is a 2D graph (older files too).
 
     ordered_json Graph_to_json(const dGraph::Graph& graph) {
         ordered_json functions = ordered_json::array();
         for (const dGraph::Function& function : graph.functions) {
             ordered_json object = {{"text", function.text}, {"color", function.color}, {"visible", function.visible}};
-            if (lang::Split_curve(function.text)) {
+            if (lang::Split_point(function.text)) {
                 object["t_from"] = function.t_from;
                 object["t_to"] = function.t_to;
             }
             functions.push_back(std::move(object));
         }
         ordered_json object;
+        if (graph.three_d) {
+            object["kind"] = "3d";
+        }
         object["functions"] = std::move(functions);
-        object["view"] = {{"center_x", graph.view.center_x}, {"center_y", graph.view.center_y},
-                          {"scale_x", graph.view.scale_x}, {"scale_y", graph.view.scale_y}};
+        if (graph.three_d) {
+            const dGraph::View_3d& view = graph.view_3d;
+            object["view"] = {{"center_x", view.center_x}, {"center_y", view.center_y}, {"range", view.range},
+                              {"yaw", view.yaw}, {"pitch", view.pitch}, {"zoom", view.zoom}};
+            object["z_from"] = graph.z_from;
+            object["z_to"] = graph.z_to;
+        } else {
+            object["view"] = {{"center_x", graph.view.center_x}, {"center_y", graph.view.center_y},
+                              {"scale_x", graph.view.scale_x}, {"scale_y", graph.view.scale_y}};
+        }
         object["legend"] = graph.legend;
         return object;
     }
@@ -353,6 +366,34 @@ namespace {
         return found->get<double>();
     }
 
+    // The view and z range of a 3D graph. A broken view gives the usual view, a broken z range "auto".
+    void Read_view_3d(const json& object, dGraph::Graph& graph, std::vector<std::string>& problems) {
+        const dGraph::View_3d usual;
+        bool broken = false;
+        if (const auto view = object.find("view"); view != object.end() && view->is_object()) {
+            constexpr double FAR = 1e300;
+            constexpr double TURNS = 1e6; // Any angle works, but a huge one is a broken file
+            dGraph::View_3d& read = graph.view_3d;
+            read.center_x = Read_view_value(*view, "center_x", -FAR, FAR, usual.center_x, broken);
+            read.center_y = Read_view_value(*view, "center_y", -FAR, FAR, usual.center_y, broken);
+            read.range = Read_view_value(*view, "range", dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D, usual.range, broken);
+            read.yaw = Read_view_value(*view, "yaw", -TURNS, TURNS, usual.yaw, broken);
+            read.pitch = Read_view_value(*view, "pitch", -dGraph::MAX_PITCH_3D, dGraph::MAX_PITCH_3D, usual.pitch, broken);
+            read.zoom = Read_view_value(*view, "zoom", dGraph::MIN_ZOOM_3D, dGraph::MAX_ZOOM_3D, usual.zoom, broken);
+        } else {
+            broken = true;
+        }
+        if (broken) {
+            graph.view_3d = usual;
+            problems.emplace_back("The view of a 3D graph could not be read, it shows the usual view");
+        }
+        for (const auto& [key, target] : {std::pair("z_from", &graph.z_from), std::pair("z_to", &graph.z_to)}) {
+            if (const auto end = object.find(key); end != object.end() && end->is_string()) {
+                *target = end->get<std::string>();
+            }
+        }
+    }
+
     // Throws std::runtime_error when nothing of the graph can be used. A broken view gives the usual view.
     dGraph::Graph Graph_from_json(const json& object, std::vector<std::string>& problems) {
         if (!object.is_object()) {
@@ -363,6 +404,12 @@ namespace {
             throw std::runtime_error("\"functions\" must be a list");
         }
         dGraph::Graph graph;
+        if (const auto kind = object.find("kind"); kind != object.end()) {
+            if (!kind->is_string() || (kind->get<std::string>() != "3d" && kind->get<std::string>() != "2d")) {
+                throw std::runtime_error("its \"kind\" is not \"2d\" or \"3d\"");
+            }
+            graph.three_d = kind->get<std::string>() == "3d";
+        }
         for (const json& function : *functions) {
             if (!function.is_object() || !function.contains("text") || !function["text"].is_string()) {
                 throw std::runtime_error("a function has no text");
@@ -385,6 +432,10 @@ namespace {
         }
         const auto legend = object.find("legend");
         graph.legend = legend == object.end() || !legend->is_boolean() || legend->get<bool>();
+        if (graph.three_d) {
+            Read_view_3d(object, graph, problems);
+            return graph;
+        }
         const dGraph::View usual;
         bool broken = false;
         if (const auto view = object.find("view"); view != object.end() && view->is_object()) {
