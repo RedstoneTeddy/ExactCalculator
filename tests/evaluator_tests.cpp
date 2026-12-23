@@ -172,7 +172,7 @@ namespace {
         Check_text("Modulo by zero", Marked_error("5 % 0"), "5 % 0\n^^^^^ Division by zero (in %)");
         Check_text("0^-1", Marked_error("2 * 0^-1"), "2 * 0^-1\n    ^^^^ Division by zero (0 to a negative power)");
         Check_text("Bracket marked too", Marked_error("2 * (1/0)"), "2 * (1/0)\n    ^^^^^ Division by zero");
-        Check_text("No real power", Marked_error("1 + (-2)^0.5"), "1 + (-2)^0.5\n    ^^^^^^^^ A negative number to this power has no real result");
+        Check_text("No real power", Marked_error("1 + (-2)^0.5"), "1 + (-2)^0.5\n    ^^^^^^^^ A negative number to this power has no real result" + std::string(lang::COMPLEX_RESULTS_HINT));
         Check_text("Too big", Marked_error("1 + 1e9999999999999999"),
                    "1 + 1e9999999999999999\n    ^^^^^^^^^^^^^^^^^^ The number is too big");
         Check_text("Too big power", Marked_error("10^(10^16)"), "10^(10^16)\n^^^^^^^^^^ The number is too big");

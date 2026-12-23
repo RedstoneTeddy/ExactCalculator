@@ -25,6 +25,8 @@ namespace calculation_tests {
     inline const Precision NEAR_ONE{60, 5}; // 65 working digits, so 1 + 10^-50 is not rounded to 1 already
     inline constexpr std::uint64_t SEED = 12345;
     inline const std::string APPROX = "\xE2\x89\x88 ";
+    // Behind an error that "Complex results" would turn into a result: Sqrt(-4)
+    inline const std::string COMPLEX_HINT(lang::COMPLEX_RESULTS_HINT);
 
     inline Number Value(std::string_view input, const Precision& precision = DEFAULT) {
         Session session(SEED);

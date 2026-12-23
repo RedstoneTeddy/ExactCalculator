@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -22,6 +23,10 @@ namespace lang {
     constexpr std::size_t MAX_LIST_LENGTH = 1'000'000; // Items of one list, so Range(1, 10^12) is an error, not a hang
     constexpr std::size_t MAX_LIST_DEPTH = 100;        // Lists in lists
     constexpr std::size_t MAX_SHOWN_ITEMS = 1000;      // A result text shows at most this many numbers
+
+    // Behind the error of a real number that would have a complex result: "Sqrt of a negative number has no real
+    // result. Turn on ..."
+    constexpr std::string_view COMPLEX_RESULTS_HINT = ". Turn on \"Complex results\" in the settings (Ctrl+,) for a complex result";
 
     class Value {
     public:
@@ -68,8 +73,11 @@ namespace lang {
     struct Scalar_functions {
         Number_function real;                 // When all numbers are real
         Complex_function complex = nullptr;   // When one of them is complex. Null: only real numbers work.
-        // Real numbers that need "complex" anyway: Sqrt(-4) with complex results on. Null for none.
+        // Real numbers that have no real result, but a complex one: Sqrt(-4). Null for none.
         std::function<bool(const std::vector<num::Number>& numbers)> needs_complex = nullptr;
+        // The setting "Complex results" (dNumber::Precision::complex_results). On: those numbers go to "complex".
+        // Off: "real" gives its error, with COMPLEX_RESULTS_HINT behind it.
+        bool complex_results = false;
         // The error for a complex number when "complex" is null: "Floor needs a real number, not a complex number"
         std::string complex_error = "Expected a real number here, not a complex number";
     };

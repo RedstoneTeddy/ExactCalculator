@@ -104,12 +104,12 @@ namespace {
     }
 
     void Test_errors() {
-        Check_text("Sqrt", Marked_error("Sqrt(-4)"), "Sqrt(-4)\n     ^^ Sqrt of a negative number has no real result");
-        Check_text("Root even", Marked_error("Root(2, -4)"), "Root(2, -4)\n        ^^ Root(n, x) of a negative x needs an odd n");
+        Check_text("Sqrt", Marked_error("Sqrt(-4)"), "Sqrt(-4)\n     ^^ Sqrt of a negative number has no real result" + COMPLEX_HINT);
+        Check_text("Root even", Marked_error("Root(2, -4)"), "Root(2, -4)\n        ^^ Root(n, x) of a negative x needs an odd n" + COMPLEX_HINT);
         Check_text("Root 2/3", Marked_error("Root(2/3, -4)"), "Root(2/3, -4)\n          ^^ Root(n, x) of a negative x needs an odd n");
         Check_text("Root 0", Marked_error("Root(0, 5)"), "Root(0, 5)\n     ^ Root needs an n that is not 0");
         Check_text("Ln 0", Marked_error("Ln(0)"), "Ln(0)\n   ^ Ln needs a number > 0");
-        Check_text("Ln negative", Marked_error("Ln(-1)"), "Ln(-1)\n   ^^ Ln needs a number > 0");
+        Check_text("Ln negative", Marked_error("Ln(-1)"), "Ln(-1)\n   ^^ Ln needs a number > 0" + COMPLEX_HINT);
         Check_text("Log base 1", Marked_error("Log(1, 5)"), "Log(1, 5)\n    ^ Log needs a base > 0 that is not 1");
         Check_text("Log base 0", Marked_error("Log(0, 5)"), "Log(0, 5)\n    ^ Log needs a base > 0 that is not 1");
         Check_text("Log of 0", Marked_error("Log(2, 0)"), "Log(2, 0)\n       ^ Log needs a number > 0");

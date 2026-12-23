@@ -696,8 +696,11 @@ deletes one, `/reset` deletes all of them.
 - **The setting "Complex results"** (off by default, for all tabs or one, `dNumber::Precision::complex_results`,
   because it has to reach every calculation): it decides what happens with *real* numbers that have no real result.
   Off: `Sqrt(-4)`, `Ln(-1)`, `Asin(2)`, `Acosh(0)`, `Log(-1, 2)` and `(-4)^0.5` stay errors, like on most
-  calculators. On: they give complex results (`Sqrt(-4) = 2i`, `Ln(-1) ≈ 3.14…i`). Each complex version says
-  which real arguments need it (`needs_complex`). Odd roots stay real: `Cbrt(-8)` and `Root(3, -8)` are always −2.
+  calculators, and the error names the setting: "Sqrt of a negative number has no real result. Turn on "Complex
+  results" in the settings (Ctrl+,) for a complex result". On: they give complex results (`Sqrt(-4) = 2i`,
+  `Ln(-1) ≈ 3.14…i`). Each complex version says which real arguments need it (`needs_complex`); `lang::Element_wise`
+  uses that for both, so the hint comes exactly where the setting would help, and not for `Ln(0)`, `Atanh(1)` or
+  `Log(1, 5)`, which have no complex result either. Odd roots stay real: `Cbrt(-8)` and `Root(3, -8)` are always −2.
   But `(-8)^(1/3)` is −2 with the setting off and the principal value `1 + 1.732…i` with it on, like `cmath`. With
   `i` in the input, complex numbers always work, also with the setting off.
 - **Where only real numbers make sense** a complex number is a marked error: comparisons, `%`, rounding, whole numbers,

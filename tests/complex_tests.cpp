@@ -159,8 +159,39 @@ namespace {
         Check_text("Lists", Result("Sqrt([-4, 4])", complex), "= [2i, 2]");
     }
 
+    // With "Complex results" off, a real number that would have a complex result gives an error that names the
+    // setting. Only then: Ln(0) or Atanh(1) have no complex result either, so their errors stay as they were.
+    void Test_hint_to_the_setting() {
+        const std::string hint = std::string(lang::COMPLEX_RESULTS_HINT);
+        const std::vector<std::pair<std::string, std::string>> with_hint = {
+            {"Sqrt(-4)", "Sqrt(-4)\n     ^^ Sqrt of a negative number has no real result"},
+            {"Root(4, -16)", "Root(4, -16)\n        ^^^ Root(n, x) of a negative x needs an odd n"},
+            {"(-4)^0.5", "(-4)^0.5\n^^^^^^^^ A negative number to this power has no real result"},
+            {"Ln(-1)", "Ln(-1)\n   ^^ Ln needs a number > 0"},
+            {"Log(2, -8)", "Log(2, -8)\n       ^^ Log needs a number > 0"},
+            {"Log(-2, 8)", "Log(-2, 8)\n    ^^ Log needs a base > 0 that is not 1"},
+            {"Asin(2)", "Asin(2)\n     ^ Asin needs a number from -1 to 1"},
+            {"Acos(-2)", "Acos(-2)\n     ^^ Acos needs a number from -1 to 1"},
+            {"Acosh(0)", "Acosh(0)\n      ^ Acosh needs a number >= 1"},
+            {"Atanh(2)", "Atanh(2)\n      ^ Atanh needs a number between -1 and 1 (without -1 and 1)"},
+            {"Sqrt([4, -4])", "Sqrt([4, -4])\n     ^^^^^^^ Sqrt of a negative number has no real result"},
+        };
+        for (const auto& [input, error] : with_hint) {
+            Check_text(input, Marked_error(input), error + hint);
+            Check("Works with the setting: " + input, !Result(input, Complex_mode()).starts_with("("));
+        }
+        const std::vector<std::pair<std::string, std::string>> without_hint = {
+            {"Ln(0)", "Ln(0)\n   ^ Ln needs a number > 0"},
+            {"Atanh(1)", "Atanh(1)\n      ^ Atanh needs a number between -1 and 1 (without -1 and 1)"},
+            {"Log(1, 5)", "Log(1, 5)\n    ^ Log needs a base > 0 that is not 1"},
+            {"0^-1", "0^-1\n^^^^ Division by zero (0 to a negative power)"},
+        };
+        for (const auto& [input, error] : without_hint) {
+            Check_text(input, Marked_error(input), error);
+        }
+    }
+
     void Test_errors() {
-        Check_text("Sqrt(-4) without the setting", Marked_error("Sqrt(-4)"), "Sqrt(-4)\n     ^^ Sqrt of a negative number has no real result");
         Check_text("Less", Marked_error("i < 1"), "i < 1\n^^^^^ Complex numbers can not be compared with < (only with == and !=)");
         Check_text("Greater equal", Marked_error("1 >= i"), "1 >= i\n^^^^^^ Complex numbers can not be compared with >= (only with == and !=)");
         Check_text("Floor", Marked_error("Floor(1 + i)"), "Floor(1 + i)\n      ^^^^^ Floor needs real numbers, not complex numbers");
@@ -225,6 +256,7 @@ std::vector<Test> Get_complex_tests() {
         Make_test("Complex: functions", Test_functions),
         Make_test("Complex: real numbers outside the domain", Test_branch_cuts),
         Make_test("Complex: errors", Test_errors),
+        Make_test("Complex: the hint to the setting", Test_hint_to_the_setting),
         Make_test("Complex: /why", Test_why),
         Make_random_test("Complex: random against std::complex", Test_random),
     };

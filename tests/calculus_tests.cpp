@@ -136,7 +136,7 @@ namespace {
         Check_text("No value", Marked_error("Derivative(x=0, Sqrt(x))"),
                    "Derivative(x=0, Sqrt(x))\n                ^^^^^^^ The derivative has no value here: Division by zero");
         Check_text("f has no value", Marked_error("Derivative(x=-1, Ln(x))"),
-                   "Derivative(x=-1, Ln(x))\n                    ^ Ln needs a number > 0");
+                   "Derivative(x=-1, Ln(x))\n                    ^ Ln needs a number > 0" + COMPLEX_HINT);
         Check_text("Unknown function", Marked_error("Derivative(x=1, q(x))"),
                    "Derivative(x=1, q(x))\n                ^ There is no function \"q\"");
         Check_text("No variable", Marked_error("Derivative(1, x^2)"),

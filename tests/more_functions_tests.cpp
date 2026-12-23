@@ -132,7 +132,7 @@ namespace {
         Check_text("Tanh(-1000)", Result("Tanh(-1000)"), APPROX + "-1");
         Check_same("Asinh(10^70)", "Ln(2 * 10^70)");
 
-        Check_text("Acosh below 1", Marked_error("Acosh(1/2)"), "Acosh(1/2)\n      ^^^ Acosh needs a number >= 1");
+        Check_text("Acosh below 1", Marked_error("Acosh(1/2)"), "Acosh(1/2)\n      ^^^ Acosh needs a number >= 1" + COMPLEX_HINT);
         Check_text("Atanh at 1", Marked_error("Atanh(1)"), "Atanh(1)\n      ^ Atanh needs a number between -1 and 1 (without -1 and 1)");
         Check_text("Losses", Losses("Sinh(1)"), "0+7: Sinh of a number other than 0 is not a fraction, so it was rounded to 120 (N + G) digits");
         Check_same("Sinh(1)", "(E - 1/E) / 2", 18, SMALL);

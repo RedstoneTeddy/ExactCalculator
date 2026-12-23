@@ -16,6 +16,32 @@ namespace {
         return std::to_string(count) + (count == 1 ? " item" : " items");
     }
 
+    // The real function for numbers that would have a complex result, with "Complex results" off: its error gets
+    // the hint to the setting. The kind of error stays, so it still marks the same place.
+    Value Real_with_hint(const lang::Number_function& real, const std::vector<num::Number>& numbers) {
+        const std::string hint(lang::COMPLEX_RESULTS_HINT);
+        try {
+            return real(numbers);
+        } catch (const num::Cancelled_error&) {
+            throw;
+        } catch (const fn::Argument_error& e) {
+            throw fn::Argument_error(e.Get_index(), e.what() + hint);
+        } catch (const std::runtime_error& e) {
+            throw std::runtime_error(e.what() + hint);
+        }
+    }
+
+    // The result for real numbers, or nothing when they go to the complex function (Sqrt(-4) with "Complex results" on)
+    std::optional<Value> Real_result(const lang::Scalar_functions& functions, const std::vector<num::Number>& numbers) {
+        if (!functions.needs_complex || !functions.complex || !functions.needs_complex(numbers)) {
+            return functions.real(numbers);
+        }
+        if (!functions.complex_results) {
+            return Real_with_hint(functions.real, numbers);
+        }
+        return std::nullopt;
+    }
+
     Value Element_wise_of(const std::vector<const Value*>& values, const lang::Scalar_functions& functions,
                           const std::atomic<bool>* cancel) {
         // The length of the lists at this level, from the first list
@@ -41,8 +67,8 @@ namespace {
                 for (const Value* value : values) {
                     numbers.push_back(value->Get_number());
                 }
-                if (!functions.needs_complex || !functions.complex || !functions.needs_complex(numbers)) {
-                    return functions.real(numbers);
+                if (std::optional<Value> result = Real_result(functions, numbers)) {
+                    return *std::move(result);
                 }
             } else if (!functions.complex) {
                 throw fn::Argument_error(static_cast<std::size_t>(complex - values.begin()), functions.complex_error);

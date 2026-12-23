@@ -137,8 +137,8 @@ namespace {
     }
 
     void Test_errors() {
-        Check_text("Asin", Marked_error("Asin(2)"), "Asin(2)\n     ^ Asin needs a number from -1 to 1");
-        Check_text("Acos", Marked_error("Acos(-3/2)"), "Acos(-3/2)\n     ^^^^ Acos needs a number from -1 to 1");
+        Check_text("Asin", Marked_error("Asin(2)"), "Asin(2)\n     ^ Asin needs a number from -1 to 1" + COMPLEX_HINT);
+        Check_text("Acos", Marked_error("Acos(-3/2)"), "Acos(-3/2)\n     ^^^^ Acos needs a number from -1 to 1" + COMPLEX_HINT);
         // 1 + 10^-100 still fits into 120 digits (1 + 10^-200 would already be rounded to 1)
         Check("Asin just above 1", Marked_error("Asin(1 + 10^-100)").contains("Asin needs a number from -1 to 1"));
         Check("Acos just below -1", Marked_error("Acos(-1 - 10^-100)").contains("Acos needs a number from -1 to 1"));

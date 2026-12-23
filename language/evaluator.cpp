@@ -451,9 +451,8 @@ namespace {
                 lang::Scalar_functions power{
                     [&](const std::vector<Number>& numbers) { return fn::Power(numbers[0], numbers[1], context); },
                     [&](const std::vector<num::Complex>& numbers) { return fn::Complex_power(numbers[0], numbers[1], context); }};
-                if (this->precision.complex_results) {
-                    power.needs_complex = [](const std::vector<Number>& numbers) { return fn::Power_needs_complex(numbers[0], numbers[1]); };
-                }
+                power.needs_complex = [](const std::vector<Number>& numbers) { return fn::Power_needs_complex(numbers[0], numbers[1]); };
+                power.complex_results = this->precision.complex_results;
                 Value result = element_wise(power);
                 this->Note_loss(node, inputs_exact, result, this->Reason_of(context));
                 return result;
@@ -566,9 +565,10 @@ namespace {
                         functions.complex = [&context, complex](const std::vector<num::Complex>& numbers) {
                             return complex->function(numbers, context);
                         };
-                        if (this->precision.complex_results && complex->needs_complex != nullptr) {
+                        if (complex->needs_complex != nullptr) {
                             functions.needs_complex = [complex](const std::vector<Number>& numbers) { return complex->needs_complex(numbers); };
                         }
+                        functions.complex_results = this->precision.complex_results;
                     }
                     return lang::Element_wise(arguments, functions, this->cancel);
                 }

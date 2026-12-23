@@ -181,7 +181,7 @@ namespace {
         Check_text("Nested", Full_error_after({"f(x) := 1/x", "g(x) := f(x) * 2"}, "3 + g(0)"),
                    "3 + g(0)\n    ^^^^ Division by zero, inside f:\nf(x) := 1/x\n        ^^^");
         Check_text("Built-in error inside", Full_error_after({"f(x) := Sqrt(x)"}, "f(-1)"),
-                   "f(-1)\n^^^^^ Sqrt of a negative number has no real result, inside f:\nf(x) := Sqrt(x)\n             ^");
+                   "f(-1)\n^^^^^ Sqrt of a negative number has no real result" + COMPLEX_HINT + ", inside f:\nf(x) := Sqrt(x)\n             ^");
         Check_text("Argument count", Full_error_after({"f(x) := x"}, "f(1, 2)"), "f(1, 2)\n^^^^^^^ f needs 1 argument: f(x)");
         Check_text("Argument count 0", Full_error_after({"f(a, b) := a"}, "f()"), "f()\n^^^ f needs 2 arguments: f(a, b)");
         // An error in an argument is marked in the line itself
