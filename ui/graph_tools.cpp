@@ -117,7 +117,8 @@ namespace {
         }
 
         // A function of x (2D): the area under it
-        if (area != nullptr && !parts && !lang::Split_relation(function.text) && function.text.find_first_not_of(" \t") != std::string::npos) {
+        const std::optional<lang::Relation> relation = area != nullptr ? lang::Split_relation(function.text) : std::nullopt;
+        if (area != nullptr && !parts && (!relation || relation->Is_function_of_x()) && function.text.find_first_not_of(" \t") != std::string::npos) {
             const float indent = ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f;
             const float field_width = ImGui::GetFontSize() * 4.5f;
             ImGui::Indent(indent);
@@ -181,6 +182,9 @@ namespace ui {
     void Slider_panel::Draw(dGraph::Graph& graph, lang::Console& console, const std::vector<std::string>& names, bool ready) {
         if (this->playing && std::ranges::find(names, *this->playing) == names.end()) {
             this->playing.reset(); // Not used any more
+        }
+        if (std::ranges::find(names, this->error_name) == names.end()) {
+            this->error.clear(); // Its slider is gone
         }
         if (names.empty()) {
             return;
@@ -266,6 +270,9 @@ namespace ui {
                 ImGui::SetNextItemWidth(range_width);
                 Highlighted_input(k == 0 ? "##from" : "##to", "", texts[k], ImGuiInputTextFlags_None, Resize_string_callback, &texts[k],
                                   variables, std::nullopt);
+                if (ImGui::IsItemActivated() && this->error_name == name) {
+                    this->error.clear(); // A new try
+                }
                 if (ImGui::IsItemActive()) {
                     this->editing = std::pair(name, k);
                 } else if (this->editing == std::pair(name, k)) {

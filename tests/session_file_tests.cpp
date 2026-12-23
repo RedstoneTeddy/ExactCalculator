@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <random>
 #include <string>
 #include <system_error>
@@ -10,6 +11,8 @@
 #include "../language/commands.hpp"
 #include "../language/console.hpp"
 #include "../language/session_file.hpp"
+#include "../language/settings.hpp"
+#include "json.hpp"
 #include "../utilities/file_handler.hpp"
 #include "calculation_tools.hpp"
 
@@ -313,6 +316,117 @@ namespace {
         Check("Still loaded", second.Get_session().Get_variables().values.contains("y") && second.Get_file() == file);
         Check("Help", lang::Get_help_text().contains("/save [name]") && lang::Get_help_text().contains("/load [name]"));
     }
+
+    // Calls "load" with every damaged form of "whole": each value (at every depth) replaced by values of the wrong
+    // kind, and each key of an object left out. Returns how many there were.
+    std::size_t For_each_damage(const nlohmann::json& whole, const std::function<void(const nlohmann::json&, const std::string&)>& load) {
+        const std::vector<nlohmann::json> wrong = {nullptr, 7, -1, 1e308, -1e308, 0.5, "", "x +", true, nlohmann::json::array(),
+                                                   nlohmann::json::object(), nlohmann::json::array({1, "a", nullptr})};
+        std::vector<nlohmann::json::json_pointer> places;
+        const std::function<void(const nlohmann::json&, const nlohmann::json::json_pointer&)> walk =
+            [&](const nlohmann::json& node, const nlohmann::json::json_pointer& at) {
+                if (!at.empty()) {
+                    places.push_back(at);
+                }
+                if (node.is_object()) {
+                    for (const auto& [key, child] : node.items()) {
+                        walk(child, at / key);
+                    }
+                } else if (node.is_array()) {
+                    for (std::size_t k = 0; k < node.size(); k++) {
+                        walk(node[k], at / k);
+                    }
+                }
+            };
+        walk(whole, nlohmann::json::json_pointer());
+        std::size_t count = 0;
+        for (const auto& place : places) {
+            for (const nlohmann::json& value : wrong) {
+                nlohmann::json damaged = whole;
+                damaged[place] = value;
+                load(damaged, place.to_string() + " = " + value.dump());
+                count++;
+            }
+            nlohmann::json without = whole;
+            const nlohmann::json::json_pointer parent = place.parent_pointer();
+            if (without[parent].is_object()) {
+                without[parent].erase(place.back());
+                load(without, place.to_string() + " left out");
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // A damaged session file: loading never crashes and never throws anything but the std::runtime_error of a file
+    // that is no session at all
+    void Test_damaged_files() {
+        lang::Console console;
+        Run(console, "a = 2");
+        Run(console, "z = [1, 2/3, 3 + 4i]");
+        Run(console, "f(x) := a*x^2");
+        Run(console, "/name Damaged");
+        Run(console, "/graph f(x); (Cos(t), Sin(t)); x^2 + y^2 = 4");
+        Run(console, "/graph3d x*y; (u, v, u*v); (t, t, t)");
+        dGraph::Graph& flat = *console.Find_graph(console.Get_graphs()[0].id);
+        flat.functions[0].area = true;
+        flat.sliders = {dGraph::Slider{"a", -5.0, 5.0}};
+        console.Find_graph(console.Get_graphs()[1].id)->height_colors = true;
+        const nlohmann::json whole = nlohmann::json::parse(lang::Session_to_json(console.Get_state()));
+
+        std::size_t loaded = 0;
+        std::string failure;
+        const std::size_t tried = For_each_damage(whole, [&](const nlohmann::json& damaged, const std::string& where) {
+            std::vector<std::string> problems;
+            try {
+                // What was loaded can be saved and loaded again, without problems
+                const lang::Session_state state = lang::Session_from_json(damaged.dump(), problems);
+                std::vector<std::string> again;
+                lang::Session_from_json(lang::Session_to_json(state), again);
+                if (!again.empty() && failure.empty()) {
+                    failure = where + ": saved again with problems: " + again[0];
+                }
+                loaded++;
+            } catch (const std::runtime_error&) {
+                // No session at all: fine
+            } catch (const std::exception& e) {
+                if (failure.empty()) {
+                    failure = where + ": " + e.what();
+                }
+            }
+        });
+        Check_text("Nothing but runtime errors", failure, "");
+        Check("Many tried", tried > 1000);
+        Check("Most still load", loaded * 2 > tried);
+    }
+
+    // The settings of the program: a damaged settings.json gives the defaults where it is broken, and never throws
+    void Test_damaged_settings() {
+        dSettings::App_settings settings;
+        settings.font_size = 20;
+        settings.light_theme = true;
+        settings.recent_sessions = {"a.json", "b/c.json"};
+        settings.defaults.output.notation = dNumber::Notation::SCIENTIFIC;
+        const nlohmann::json whole = nlohmann::json::parse(lang::App_settings_to_json(settings));
+        std::string failure;
+        const std::size_t tried = For_each_damage(whole, [&](const nlohmann::json& damaged, const std::string& where) {
+            std::vector<std::string> problems;
+            try {
+                const dSettings::App_settings loaded = lang::App_settings_from_json(damaged.dump(), problems);
+                std::vector<std::string> again;
+                lang::App_settings_from_json(lang::App_settings_to_json(loaded), again);
+                if (!again.empty() && failure.empty()) {
+                    failure = where + ": saved again with problems: " + again[0];
+                }
+            } catch (const std::exception& e) {
+                if (failure.empty()) {
+                    failure = where + ": " + e.what();
+                }
+            }
+        });
+        Check_text("Never throws", failure, "");
+        Check("Many tried", tried > 100);
+    }
 }
 
 std::vector<Test> Get_session_file_tests() {
@@ -320,6 +434,8 @@ std::vector<Test> Get_session_file_tests() {
         Make_test("Session files: values keep every digit", Test_values),
         Make_test("Session files: variables, functions, settings and lines", Test_whole_state),
         Make_test("Session files: broken files", Test_broken_files),
+        Make_test("Session files: damaged files", Test_damaged_files),
+        Make_test("Session files: damaged settings", Test_damaged_settings),
         Make_test("Session files: paths and the list", Test_paths),
         Make_test("Session files: /save and /load", Test_commands),
         Make_test("Session files: the name of a tab", Test_tab_name),

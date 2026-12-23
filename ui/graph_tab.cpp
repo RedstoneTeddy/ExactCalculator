@@ -89,7 +89,11 @@ namespace ui {
         : console_number(console_number), graph_id(graph_id) {}
 
     bool Graph_tab::Is_busy() const {
-        return this->Is_calculating() || this->picture_export.Is_busy() || this->keys_held || this->slider_panel.Is_playing()
+        return this->Is_calculating() || this->picture_export.Is_busy() || this->keys_held || this->slider_panel.Is_playing();
+    }
+
+    bool Graph_tab::Is_calculating() const {
+        return this->plotter.Is_busy() || this->relation_plotter.Is_busy()
             || std::ranges::any_of(this->areas, [](const auto& area) { return area && area->Is_busy(); });
     }
 
@@ -186,7 +190,9 @@ namespace ui {
         this->area_texts.assign(graph.functions.size(), Area_text{});
         for (std::size_t i = 0; i < graph.functions.size(); i++) {
             const dGraph::Function& function = graph.functions[i];
-            if (!function.visible || !function.area || lang::Split_point(function.text) || lang::Split_relation(function.text)) {
+            // A function of x, also written as y = f(x)
+            const std::optional<lang::Relation> relation = lang::Split_relation(function.text);
+            if (!function.visible || !function.area || lang::Split_point(function.text) || (relation && !relation->Is_function_of_x())) {
                 this->areas[i].reset();
                 continue;
             }
@@ -194,7 +200,7 @@ namespace ui {
                 this->areas[i] = std::make_unique<graph::Area_integral>();
             }
             graph::Area_integral& integral = *this->areas[i];
-            integral.Set_input(graph::Area_input{function.text, function.area_from, function.area_to},
+            integral.Set_input(graph::Area_input{relation ? relation->right : function.text, function.area_from, function.area_to},
                                console.Get_session().Get_variables_snapshot(), settings.precision);
             integral.Update();
             if (!integral.Get_error().empty()) {
@@ -204,7 +210,13 @@ namespace ui {
             } else if (integral.Is_busy()) {
                 this->area_texts[i].text = "Integral: calculating ...";
             }
+            // Sliders also for the ends, like "a" of "from 0 to a"
+            const std::vector<std::string>& names = integral.Get_slider_names();
+            this->slider_names.insert(this->slider_names.end(), names.begin(), names.end());
         }
+        std::ranges::sort(this->slider_names);
+        const auto [first, last] = std::ranges::unique(this->slider_names);
+        this->slider_names.erase(first, last);
     }
 
     void Graph_tab::Draw_areas(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
@@ -287,6 +299,9 @@ namespace ui {
                                       + std::to_string(this->console_number) + "_" + std::to_string(this->graph_id);
         bool canvas_drawn = false;
         if (ImGui::Begin(window_name.c_str(), &open)) {
+            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) {
+                open = false; // Ctrl+W closes the focused tab
+            }
             const float panel_width = ImGui::GetFontSize() * 20.0f;
             ImGui::BeginChild("functions", ImVec2(panel_width, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
             // A copy of the variables: a slider gives the console new ones
@@ -428,12 +443,14 @@ namespace ui {
             if (hovered && !dragged) {
                 this->Draw_trace(graph, range, area, draw_list);
             }
-            if (this->Is_calculating()) {
+            if (this->plotter.Is_busy() || this->relation_plotter.Is_busy()) {
                 const double progress = this->plotter.Is_busy() && this->relation_plotter.Is_busy()
                                       ? std::min(this->plotter.Get_progress(), this->relation_plotter.Get_progress())
                                       : (this->plotter.Is_busy() ? this->plotter.Get_progress() : this->relation_plotter.Get_progress());
                 const std::string text = std::format("Calculating ... {:.0f} %", progress * 100.0);
                 Draw_box_text(draw_list, ImVec2(min.x + pad, max.y - pad - ImGui::GetFontSize()), text);
+            } else if (this->Is_calculating()) {
+                Draw_box_text(draw_list, ImVec2(min.x + pad, max.y - pad - ImGui::GetFontSize()), "Calculating the integral ...");
             }
         }
         draw_list->PopClipRect();

@@ -20,9 +20,25 @@ namespace {
         return Point{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
     }
 
-    // Marching squares in one cell: corners in order around it, the lines where the value is 0
+    // Whether the sign change between a and b is a pole, not a zero, from the next points outside the edge ("before"
+    // a, "after" b): across a pole the values jump the other way than on the edges next to it (1/x falls on both
+    // sides and jumps up), and further than they change there. Through a zero the values keep their direction. A side
+    // without a point there does not count against it.
+    bool Is_pole(double a, double b, std::optional<double> before, std::optional<double> after) {
+        if (!before && !after) {
+            return false;
+        }
+        const double jump = b - a;
+        const auto against = [&](double change) {
+            return (change > 0.0) != (jump > 0.0) && std::fabs(jump) > std::fabs(change);
+        };
+        return (!before || against(a - *before)) && (!after || against(*after - b));
+    }
+
+    // Marching squares in one cell: corners in order around it, the lines where the value is 0. "pole": the edges
+    // (from corner e to corner e + 1) where the sign changes at a pole, which gives no line.
     void Add_cell_lines(const std::array<Point, 4>& corner, const std::array<double, 4>& value, double center,
-                        std::vector<std::pair<Point, Point>>& lines) {
+                        const std::array<bool, 4>& pole, std::vector<std::pair<Point, Point>>& lines) {
         std::array<bool, 4> positive{};
         for (std::size_t k = 0; k < 4; k++) {
             positive[k] = value[k] > 0.0;
@@ -37,15 +53,13 @@ namespace {
                 count++;
             }
         }
-        if (count == 2) {
-            std::vector<Point> ends;
-            for (const auto& point : crossing) {
-                if (point) {
-                    ends.push_back(*point);
-                }
+        std::vector<Point> ends; // Of the crossings that are zeros
+        for (std::size_t e = 0; e < 4; e++) {
+            if (crossing[e] && !pole[e]) {
+                ends.push_back(*crossing[e]);
             }
-            lines.emplace_back(ends[0], ends[1]);
-        } else if (count == 4) {
+        }
+        if (count == 4 && ends.size() == 4) {
             // A saddle: the middle of the cell decides which corners belong together
             if ((center > 0.0) == positive[0]) {
                 lines.emplace_back(*crossing[0], *crossing[1]); // Around corner 1
@@ -54,6 +68,8 @@ namespace {
                 lines.emplace_back(*crossing[3], *crossing[0]); // Around corner 0
                 lines.emplace_back(*crossing[1], *crossing[2]); // Around corner 2
             }
+        } else if (ends.size() == 2) {
+            lines.emplace_back(ends[0], ends[1]); // Also when a pole goes through the cell too
         }
     }
 
@@ -140,6 +156,17 @@ namespace graph {
         for (std::size_t b = 0; b < rows; b++) {
             screen_y[b] = To_screen_y(view, area, Sample_x(grid.level.y, first_j + static_cast<std::int64_t>(b) * step));
         }
+        // Item k of the point in column a, row b (also outside the lattice: nothing)
+        const auto value_at = [&](std::int64_t a, std::int64_t b, std::size_t k) -> std::optional<double> {
+            if (a < 0 || b < 0 || a >= static_cast<std::int64_t>(columns) || b >= static_cast<std::int64_t>(rows)) {
+                return std::nullopt;
+            }
+            const Sample* sample = lattice[static_cast<std::size_t>(a) * rows + static_cast<std::size_t>(b)];
+            if (sample == nullptr || k >= sample->size() || !std::isfinite((*sample)[k])) {
+                return std::nullopt;
+            }
+            return (*sample)[k];
+        };
         for (std::size_t a = 0; a + 1 < columns; a++) {
             for (std::size_t b = 0; b + 1 < rows; b++) {
                 // Corners around the cell: (i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)
@@ -165,7 +192,15 @@ namespace graph {
                         continue; // No value at a corner: left out
                     }
                     const double center = (value[0] + value[1] + value[2] + value[3]) / 4.0;
-                    Add_cell_lines(corner, value, center, picture.lines);
+                    // The points beyond each edge, in the direction of the edge: before its start, after its end
+                    const std::int64_t x = static_cast<std::int64_t>(a);
+                    const std::int64_t y = static_cast<std::int64_t>(b);
+                    const std::array<bool, 4> pole{
+                        Is_pole(value[0], value[1], value_at(x - 1, y, k), value_at(x + 2, y, k)),
+                        Is_pole(value[1], value[2], value_at(x + 1, y - 1, k), value_at(x + 1, y + 2, k)),
+                        Is_pole(value[2], value[3], value_at(x + 2, y + 1, k), value_at(x - 1, y + 1, k)),
+                        Is_pole(value[3], value[0], value_at(x, y + 2, k), value_at(x, y - 1, k))};
+                    Add_cell_lines(corner, value, center, pole, picture.lines);
                     if (kind != lang::Relation_kind::EQUAL) {
                         Add_cell_region(corner, value, kind, picture.region);
                     }

@@ -86,6 +86,9 @@ namespace graph {
             from_tree = Parse_range_end(new_input.from, "from");
             to_tree = Parse_range_end(new_input.to, "to");
             function_tree = lang::Parse(new_input.function);
+            if (function_tree->kind == dLanguage::Node_kind::DEFINE) {
+                parse_error = "-"; // f(x) := ...: the list of functions shows the error
+            }
         } catch (const lang::Language_error&) {
             parse_error = "-"; // The function has an error: the list of functions shows it
         } catch (const std::runtime_error& e) {
@@ -102,25 +105,35 @@ namespace graph {
             return;
         }
         this->Stop_job();
+        // Only a value changed (a slider): the old integral is shown until the new one is there
+        const bool keep_value = this->has_input && new_input == this->input && parse_error.empty()
+                             && new_precision.significant_digits == this->precision.significant_digits
+                             && new_precision.guard_digits == this->precision.guard_digits;
         this->has_input = true;
         this->input = new_input;
         this->precision = new_precision;
         this->used_values = used;
         this->ends.reset();
-        this->value.reset();
+        if (!keep_value) {
+            this->value.reset();
+        }
         this->error = parse_error == "-" ? "" : parse_error;
+        this->slider_names.clear();
         if (!parse_error.empty()) {
             return;
         }
+        this->slider_names = Number_variables({from_tree, to_tree}, *variables, {});
         const std::optional<num::Number> from = Evaluate_range_end(*from_tree, *variables, new_precision, "from", this->error);
         const std::optional<num::Number> to = from ? Evaluate_range_end(*to_tree, *variables, new_precision, "to", this->error) : std::nullopt;
         if (!from || !to) {
+            this->value.reset();
             return;
         }
         const double from_value = from->To_double();
         const double to_value = to->To_double();
         if (!std::isfinite(from_value) || !std::isfinite(to_value)) {
             this->error = "The ends of the area must be numbers, not too big";
+            this->value.reset();
             return;
         }
         this->ends = std::pair(from_value, to_value);
@@ -130,6 +143,7 @@ namespace graph {
             tree = lang::Parse("Integral(" + AREA_VARIABLE + "=(" + new_input.from + "), (" + new_input.to + "), (" + new_input.function + "))");
         } catch (const lang::Language_error& e) {
             this->error = e.what();
+            this->value.reset();
             return;
         }
         auto new_job = std::make_shared<Job>();

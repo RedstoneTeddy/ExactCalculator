@@ -67,7 +67,8 @@ namespace ui {
                         ImDrawList* draw_list, bool labels);
 
         void Set_inputs(const dGraph::Graph& graph, lang::Console& console);
-        bool Is_calculating() const { return this->plotter.Is_busy() || this->relation_plotter.Is_busy(); }
+        // Points or an integral are still coming: a picture waits for them, and so does a slider that plays
+        bool Is_calculating() const;
         // The shaded regions ("lines" false) or the lines of the relations
         void Draw_relations(const dGraph::Graph& graph, const graph::Screen_area& area, ImDrawList* draw_list, bool lines);
         void Draw_functions(dGraph::Graph& graph, const lang::Variables& variables, lang::Console& console);

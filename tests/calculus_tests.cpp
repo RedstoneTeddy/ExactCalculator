@@ -64,6 +64,12 @@ namespace {
         Check_text("Constant", Exact("Derivative(x=5, 7)"), "0");
         Check_text("Other name", Exact("Derivative(t=1/2, t^2 + t)"), "2");
         Check_text("Sin at 0", Exact("Derivative(x=0, Sin(x))"), "1");
+        // x^n at 0: the power rule n*x^(n-1) must not divide by 0 (x^0 is 1, x^1 is x)
+        Check_text("x^0 at 0", Exact("Derivative(x=0, x^0)"), "0");
+        Check_text("x^1 at 0", Exact("Derivative(x=0, x^1)"), "1");
+        Check_text("x^2 at 0", Exact("Derivative(x=0, x^2)"), "0");
+        Check_text("Polynomial with x^0 at 0", Exact("Derivative(x=0, 3*x^0 + 8*x^1 - x^2)"), "8");
+        Check_text("Second derivative of x^1 at 0", Exact("Derivative(x=0, Derivative(x=x, x^1))"), "0");
         Check_text("Cos at 0", Exact("Derivative(x=0, Cos(x))"), "0");
         Check_text("Exp at 0", Exact("Derivative(x=0, Exp(2*x))"), "2");
         Check_text("Ln", Exact("Derivative(x=4, Ln(x))"), "1/4");

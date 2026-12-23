@@ -104,6 +104,9 @@ namespace ui {
         const bool visible = ImGui::Begin(window_name.c_str(), &open);
         this->Draw_tab_menu(); // Right after Begin, so a right-click on the tab (or title bar) opens it
         this->focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        if (this->focused && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) {
+            open = false; // Ctrl+W closes the focused tab, like its x (with the question about unsaved work)
+        }
         if (visible) {
             this->Draw_lines();
             this->Draw_input(defaults);

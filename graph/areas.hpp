@@ -42,9 +42,12 @@ namespace graph {
         std::optional<std::pair<double, double>> Get_ends() const { return this->ends; }
         // An error of an end ("from: ...") or of the integral, or ""
         const std::string& Get_error() const { return this->error; }
-        // The integral, when it is done
+        // The integral, when it is done. After only a value changed (a slider), the old one until the new one is there.
         const std::optional<lang::Value>& Get_value() const { return this->value; }
         const dNumber::Precision& Get_precision() const { return this->precision; }
+        // The variables of the console the ends use that a slider can change (Number_variables). Those of the
+        // function come from the plotter that draws it.
+        const std::vector<std::string>& Get_slider_names() const { return this->slider_names; }
         // Waits until the thread is done, at most "timeout". For tests; the window never waits.
         bool Wait(std::chrono::milliseconds timeout);
 
@@ -58,6 +61,7 @@ namespace graph {
         std::optional<std::pair<double, double>> ends;
         std::string error;
         std::optional<lang::Value> value;
+        std::vector<std::string> slider_names;
         std::shared_ptr<Job> job;
         std::thread thread;
 

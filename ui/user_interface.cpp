@@ -678,6 +678,9 @@ namespace ui {
             this->show_help = false;
             return;
         }
+        if (!this->show_help) {
+            this->help.open_all = false; // There are many functions: every category starts closed
+        }
         this->show_help = true;
         this->help.select = page;
     }

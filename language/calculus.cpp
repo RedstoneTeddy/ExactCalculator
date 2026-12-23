@@ -247,6 +247,13 @@ namespace {
                     return Minus(std::move(du), Times(std::move(dv), Call("Floor", Binary(Operation::DIVIDE, Clone(u), Clone(v), span), span), span), span);
                 case Operation::POWER: {
                     if (!dv) { // v * u^(v - 1) * u'
+                        // u^0 = 1 and u^1 = u: no u^(-1) or u^0, which have no value at u = 0
+                        if (v.kind == Node_kind::NUMBER && v.text == "0") {
+                            return nullptr;
+                        }
+                        if (v.kind == Node_kind::NUMBER && v.text == "1") {
+                            return du;
+                        }
                         Tree power = Binary(Operation::POWER, Clone(u), Binary(Operation::SUBTRACT, Clone(v), Number_node("1", span), span), span);
                         return Times(Times(Clone(v), std::move(power), span), std::move(du), span);
                     }

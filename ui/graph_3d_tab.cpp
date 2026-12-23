@@ -101,6 +101,9 @@ namespace ui {
                                       + std::to_string(this->console_number) + "_" + std::to_string(this->graph_id);
         bool canvas_drawn = false;
         if (ImGui::Begin(window_name.c_str(), &open)) {
+            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) {
+                open = false; // Ctrl+W closes the focused tab
+            }
             const float panel_width = ImGui::GetFontSize() * 20.0f;
             ImGui::BeginChild("functions", ImVec2(panel_width, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
             // A copy of the variables: a slider gives the console new ones

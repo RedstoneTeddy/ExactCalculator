@@ -601,7 +601,8 @@ deletes one, `/reset` deletes all of them.
 - **`Derivative`** builds the tree of f' from the tree of f with the usual rules (sum, product, quotient, chain rule,
   every built-in function), and calculates it at x = a. So it is as exact as any calculation:
   `Derivative(x=2, 1/x) = -1/4` exactly, and rounded results have all N digits. f itself is calculated first, so an
-  error of f is shown as such. A user function f gets a derivative function `f'` (by each parameter: `g'1`, `g'2`),
+  error of f is shown as such. For a power u^c with a typed 0 or 1 as c the derivative is 0 or u', not
+  c * u^(c - 1), so `Derivative(x=0, x^0) = 0` and `Derivative(x=0, x^1) = 1` need no 0^(-1). A user function f gets a derivative function `f'` (by each parameter: `g'1`, `g'2`),
   made once per line, also for recursion. `Derivative` inside f (second derivatives), `Sum(k=a, b, f)`, `If`, `Min`
   and `Max` work; for an `Integral` whose limits depend on x the derivative uses the internal `'At(x=p, e)` (e with
   x = p). Functions that only jump (`Round`, `Floor`, `Sign`, ...) have the derivative 0; functions of whole numbers
@@ -931,7 +932,8 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
   - *Basics*: what you can type, the commands and the keys, as tables (the same as `/syntax` and `/help`).
   - *Functions*: one part per category (powers and roots, rounding, whole numbers, counting, random numbers,
     conditions and loops), each can be opened and closed, "Open all" and "Close all", and a search field that
-    opens every category with a match. A click on a function opens its details and parameters, the same text as
+    opens every category with a match. All categories are closed each time the help window opens, and again when
+    the search is cleared. A click on a function opens its details and parameters, the same text as
     `/func Name`. The search also looks in the details, and opens them when only they match. The categories come from the builtin table (`fn::Function_category`), so
     `/func` lists them the same way.
 - **Settings** are saved in `settings.json` next to the executable: default N and G, output digits D, notation and
@@ -946,7 +948,8 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 
 **Opening:** `/graph x^2; Sin(x); a*Cos(x)` opens a graph tab with these functions, split at `;` outside brackets.
 Each text is parsed first: a parse error, or a definition like `f(x) := x`, gives an error line and no graph. The
-console says "Opened a graph of x^2, Sin(x), a*Cos(x)".
+console says "Opened a graph of x^2, Sin(x), a*Cos(x)". `/graph` (or `/graph3d`) alone opens an empty graph
+("Opened an empty graph"), to write the functions in its sidebar.
 
 **Belongs to its console:** a graph is part of the console it was opened from (`lang::Console::Get_graphs`), like
 its variables. So it:
@@ -956,6 +959,8 @@ its variables. So it:
   function they call, and `ans`), so other lines in the console keep the points (`graph::Plotter::Set_input`).
 - is saved with the session (section 9) and comes back with `/load`. `/load` replaces the graphs of the tab.
 - closes when its console closes. Closing the graph tab deletes the graph.
+
+**Ctrl+W** closes the focused tab, a console or a graph, like its x (a console with unsaved work asks first).
 
 `x` is the variable of the graph. A user variable called `x` is hidden inside the graph.
 
@@ -1150,7 +1155,8 @@ two scales for both, so circles are round and nothing visible goes away).
 
 Every variable of the console that the functions of a graph use and that is one real number gets a slider in the
 sidebar (`graph::Number_variables`: also inside user functions they call, but not their parameters, not names that Sum
-binds, not the variables of the graph, not lists or complex numbers).
+binds, not the variables of the graph, not lists or complex numbers). The ends of t, of u and v and of an area count
+too (`Area_integral::Get_slider_names`).
 
 - Dragging sets the variable in the console, like typing `a = 2.37` (no line is written): other graphs and later
   calculations see it, and it is saved with the session. The value is rounded to about 1/10000 of the slider's range
@@ -1159,7 +1165,7 @@ binds, not the variables of the graph, not lists or complex numbers).
   only when the graph shows the last value completely, so a slow graph plays slower but never shows half pictures.
 - The range is -10 to 10 at first, or a power of 10 more for a bigger value (`graph::Default_slider_range`), and can
   be written in below the slider. The ranges are saved with the graph (`"sliders"`); changing one is no work, like
-  the view.
+  the view. An error of a range field stays until the next try or until its slider is gone.
 - While new points are calculated after a change, the plotters show the old points where the new ones are not there
   yet (and a whole old curve), so dragging does not flicker.
 
@@ -1177,7 +1183,8 @@ file, only when it is on):
   for a polynomial (`Integral = 4/3`), otherwise numerically (`Integral ≈ -6`). It is shown below the fields and in
   the graph, on the other side of the x axis than most of the area, and moved so two texts do not cover each other.
   An error (an end that is no number, an integral that fails) is shown below the fields. A change of a variable the
-  function or the ends use calculates it again; other changes keep it.
+  function or the ends use calculates it again; other changes keep it. After such a change (a slider) the old integral
+  is shown until the new one is there; new ends or a new function show no old value. `y = f(x)` has an area too.
 
 ### 8.5 Relations: implicit curves and regions
 
@@ -1199,8 +1206,12 @@ graph by a `Plotter_3d` of the tab, on a lattice of the visible area whose cells
 (`graph::Get_relation_grid`; indices like the 3D lattice, so moving keeps the points, coarse points first). For each
 cell (`graph::Get_relation_picture`): the curve by marching squares (the zero on an edge by linear interpolation; at a
 saddle the middle of the cell decides), the region as the part of the cell where g < 0 (or > 0, ...), cut along the
-same edges, which is always convex. A cell with a corner without a value is left out. A pole of g where it changes its
-sign (`1/x = y`) shows as a line along the pole; `y = 1/x` is drawn as a function instead.
+same edges, which is always convex. A cell with a corner without a value is left out.
+
+A pole of g where it changes its sign (`Tan(x) = y`, `1/(x - 0.1) = y`) is no part of the curve: on such an edge the
+values jump the other way than on the edges just before and after it (1/x falls on both sides and jumps up), and
+further than they change there; through a real zero they keep their direction. Such a crossing gives no line. The
+shading of a region still ends there, because the relation really changes at the pole.
 
 
 ## 9. Files
@@ -1213,9 +1224,12 @@ sign (`1/x = y`) shows as a line along the pole; `y = 1/x` is drawn as a functio
     the name of the tab, if it has one, and its graphs: `"graphs": [{"functions": [{"text": "x^2", "color": 0,
     "visible": true}], "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}]`.
     A curve also has `"t_from"` and `"t_to"` (texts like `"2*Pi"`), a parametric surface `"u_from"`, `"u_to"`,
-    `"v_from"`, `"v_to"`, a function with its area shown `"area": true`, `"area_from"`, `"area_to"` (section 8.4). A
-    3D graph has `"kind": "3d"`, its own view and `"z_from"`, `"z_to"` (section 8.1). A graph that
-    can not be read is left out with an error line; a broken view shows the usual area.
+    `"v_from"`, `"v_to"`, a function with its area shown `"area": true`, `"area_from"`, `"area_to"` (section 8.4). The
+    ranges are also saved when they were changed and the text is (for now) something else, so typing never loses them.
+    A 3D graph has `"kind": "3d"`, its own view and `"z_from"`, `"z_to"` (section 8.1). A graph that
+    can not be read is left out with an error line; a broken view shows the usual area. A damaged file (any value
+    replaced by one of the wrong type, any key left out) gives an error or loads, it never crashes; the tests try this
+    for every value of a full session.
     Not saved: the state of the random generator.
   - Values keep every digit and their exact flag: `{"fraction": "1/3", "exact": true}`,
     `{"decimal": "14142135623730950488e-19", "exact": false}`, complex numbers as
@@ -1269,7 +1283,11 @@ After milestones 2 and 3 there is a working calculator again. Everything after t
    divided, ...) with our numbers and with C++ `double`. The results must be the same within the accuracy of a
    `double` (relative error about 1e-12, `Check_near`). A random test is made with `Make_random_test` and gets a
    random generator from `tests/main.cpp`. When it fails, the seed is printed, and `./build/tests --seed 12345`
-   gives the same numbers again.
+   gives the same numbers again. `tests/random_tests.cpp` also checks random exact calculations against a reference
+   in the test itself, with a fixed seed: fractions with `+ - * / % ^` against `__int128` fractions (written with all
+   and with the fewest brackets), functions against `std::` (within one step of the nearest `double`), `Floor`, `Round`,
+   `Num`, ... and comparisons, typed decimals, `Det`/`Inv`/`Linsolve` of whole-number matrices (Bareiss), and the
+   `Integral` and `Derivative` of random polynomials.
 3. **Exact checks:** results that are known to every digit: `1/3*3 == 1`, `Fac(25)`, `2^200`, the first 1000 digits
    of Pi and E, `Sqrt(2)^2 ≈ 2` to N digits, `Sin(x)^2 + Cos(x)^2 = 1` to N digits, reading and printing a number gives
    the same text.

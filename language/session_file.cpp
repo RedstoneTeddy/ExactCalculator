@@ -325,8 +325,8 @@ namespace {
     //   {"functions": [{"text": "x^2", "color": 0, "visible": true},
     //                  {"text": "(Cos(t), Sin(t))", "color": 1, "visible": true, "t_from": "0", "t_to": "2*Pi"}],
     //    "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}
-    // Only a curve has "t_from" and "t_to", only a parametric surface of 3D "u_from", "u_to", "v_from" and "v_to"
-    // (instead of t). A function of x of 2D with its area shown has "area": true, "area_from" and "area_to" (section 8.4).
+    // A curve has "t_from" and "t_to", a parametric surface of 3D "u_from", "u_to", "v_from" and "v_to" (instead of
+    // t). Other functions have them only when they were changed (a text with an error keeps them). A function of x of 2D with its area shown has "area": true, "area_from" and "area_to" (section 8.4).
     // A 3D graph (docs/PLAN.md, section 8.1) starts with "kind": "3d" and has
     //    "view": {"center_x": 0, "center_y": 0, "range_x": 5, "range_y": 5, "yaw": -0.6, "pitch": 0.5, "zoom": 1},
     //    "z_from": "", "z_to": "", "height_colors": false, "contours": false
@@ -337,15 +337,22 @@ namespace {
         ordered_json functions = ordered_json::array();
         for (const dGraph::Function& function : graph.functions) {
             ordered_json object = {{"text", function.text}, {"color", function.color}, {"visible", function.visible}};
-            if (graph.three_d && lang::Is_parametric_surface_text(function.text)) {
+            // The ranges of its kind, and ranges that were changed (kept while the text has an error)
+            const dGraph::Function usual;
+            const bool parametric = graph.three_d && lang::Is_parametric_surface_text(function.text);
+            const bool point = lang::Split_point(function.text).has_value();
+            if ((point && !parametric) || function.t_from != usual.t_from || function.t_to != usual.t_to) {
+                object["t_from"] = function.t_from;
+                object["t_to"] = function.t_to;
+            }
+            if (parametric || function.u_from != usual.u_from || function.u_to != usual.u_to || function.v_from != usual.v_from
+                || function.v_to != usual.v_to) {
                 object["u_from"] = function.u_from;
                 object["u_to"] = function.u_to;
                 object["v_from"] = function.v_from;
                 object["v_to"] = function.v_to;
-            } else if (lang::Split_point(function.text)) {
-                object["t_from"] = function.t_from;
-                object["t_to"] = function.t_to;
-            } else if (!graph.three_d && function.area) {
+            }
+            if (!graph.three_d && function.area) {
                 object["area"] = true;
                 object["area_from"] = function.area_from;
                 object["area_to"] = function.area_to;
@@ -667,7 +674,12 @@ namespace lang {
         if (file.is_discarded()) {
             throw std::runtime_error("The file is not valid JSON");
         }
-        if (!file.is_object() || file.value("program", "") != PROGRAM || file.value("kind", "") != KIND) {
+        // A text at "key", else "" (also when it is something else: value() would throw)
+        const auto text_at = [&](const char* key) {
+            const auto found = file.find(key);
+            return found != file.end() && found->is_string() ? found->get<std::string>() : std::string();
+        };
+        if (!file.is_object() || text_at("program") != PROGRAM || text_at("kind") != KIND) {
             throw std::runtime_error("This is not a session file of ExactCalculator");
         }
         const auto version = file.find("version");

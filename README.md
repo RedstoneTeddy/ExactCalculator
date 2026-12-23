@@ -68,7 +68,7 @@ zooms y instead).
 **Results:** a double-click on a result puts it into the input line. A right-click on a result can copy all its
 digits (or its exact fraction) and show all digits on the screen.
 
-**Tabs:** every console tab has its own variables. `Ctrl+T` opens a new one, a right-click on a tab gives it a name.
+**Tabs:** every console tab has its own variables. `Ctrl+T` opens a new one, `Ctrl+W` closes the focused tab (also a graph), a right-click on a tab gives it a name.
 Tabs can be put side by side or dragged out as floating panels inside the window. A long calculation can be stopped with Cancel or Escape.
 
 **Older lines:** Up and Down go through older inputs; a double-click puts an old input into the input line again.
@@ -78,7 +78,7 @@ last `/clear`, `/reset` or `/delete` took away.
 **Variables:** `F3` opens a panel with all variables and functions of the console. It stays up to date, and a click
 puts a name into the input line.
 
-**Graphs:** `/graph x^2; Sin(x); a*Cos(x)` opens a graph tab. It uses the variables and functions of its console and
+**Graphs:** `/graph x^2; Sin(x); a*Cos(x)` opens a graph tab (`/graph` alone an empty one). It uses the variables and functions of its console and
 draws again when they change (`a = 3`). On the left you can change, add, hide and remove functions and pick their
 colors. Drag or the arrow keys to move; the mouse wheel zooms (with Shift only x, with Ctrl only y), and so do E and Q.
 With the mouse over the graph,

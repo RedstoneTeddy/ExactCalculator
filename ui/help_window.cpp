@@ -16,7 +16,7 @@
 namespace {
     constexpr ImGuiTableFlags TABLE_FLAGS = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
 
-    const std::array<std::pair<const char*, const char*>, 27> KEYS = {{
+    const std::array<std::pair<const char*, const char*>, 28> KEYS = {{
         {"Enter", "Calculate the line"},
         {"Tab", "Complete a name or command (a list when several fit: Up, Down, Enter)"},
         {"* + ^ % first", "Typed into an empty line, they start with ans: * 2 is ans * 2"},
@@ -39,6 +39,7 @@ namespace {
         {"Arrows on a 3D graph", "Move along x (Left, Right) and y (Up, Down); Shift+Up, Down: along z"},
         {"Drop a file", "Load a session file into a tab"},
         {"Ctrl+T", "New console tab"},
+        {"Ctrl+W", "Close the tab (console or graph)"},
         {"Ctrl+,", "Settings"},
         {"Ctrl+wheel", "Font size (over a graph: zoom only y, or the 3D picture)"},
         {"F1", "This help"},
@@ -118,7 +119,7 @@ namespace {
             ImGui::SetNextItemOpen(*state.open_all);
         }
         const std::string name(title);
-        if (ImGui::CollapsingHeader(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::CollapsingHeader(name.c_str())) {
             Draw_table(name.c_str(), rows, columns);
             ImGui::Spacing();
         }
@@ -202,7 +203,7 @@ namespace {
             ImGui::SetNextItemOpen(*state.open_all);
         }
         const std::string name(title);
-        if (ImGui::CollapsingHeader(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::CollapsingHeader(name.c_str())) {
             Draw_function_rows(name, rows);
             ImGui::Spacing();
         }
@@ -210,12 +211,12 @@ namespace {
     }
 
     void Draw_functions(ui::Help_state& state) {
-        state.filter.Draw("##search", ImGui::GetFontSize() * 14.0f);
-        if (!state.filter.IsActive()) { // A hint in the empty field, like InputTextWithHint
-            const ImVec2 field = ImGui::GetItemRectMin();
-            ImGui::GetWindowDrawList()->AddText(ImVec2(field.x + ImGui::GetStyle().FramePadding.x, field.y + ImGui::GetStyle().FramePadding.y),
-                                                ImGui::GetColorU32(ImGuiCol_TextDisabled), "Search");
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+        state.filter.DrawWithHint("##search", "Search");
+        if (state.was_searching && !state.filter.IsActive() && !state.open_all) {
+            state.open_all = false; // The search opened what it found; without it, all closed again
         }
+        state.was_searching = state.filter.IsActive();
         ImGui::SameLine();
         if (ImGui::Button("Open all")) {
             state.open_all = true;

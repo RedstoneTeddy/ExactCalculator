@@ -297,12 +297,14 @@ namespace {
         result.undo = true; // The console has what /undo brings back
     }
 
-    // /graph and /graph3d: the functions are checked here, so a typo shows up in the console at once
+    // /graph and /graph3d: the functions are checked here, so a typo shows up in the console at once. Without
+    // functions an empty graph opens, to write them in its sidebar.
     void Open_graph(const Arguments& arguments, Command_result& result, bool three_d) {
         const std::vector<std::string> texts = lang::Split_functions(Join_words(arguments));
         if (texts.empty()) {
-            Add_error(result, three_d ? "Write functions of x and y, like /graph3d x^2 - y^2; Sin(x)*Cos(y), or curves like (Cos(t), Sin(t), t/5)"
-                                      : "Write the functions of x, like /graph x^2; Sin(x), or curves like (Cos(t), Sin(t))");
+            result.new_graph = std::vector<dGraph::Function>{};
+            result.new_graph_3d = three_d;
+            Add_info(result, three_d ? "Opened an empty 3D graph" : "Opened an empty graph");
             return;
         }
         bool all_fine = true;

@@ -396,14 +396,18 @@ namespace {
         console.Submit("/graph x +", {});
         Check_text("Error", console.Get_lines().back().text, "   ^ The input ends too early, expected a number here");
         console.Submit("/graph", {});
-        Check_text("Nothing", console.Get_lines().back().text, "Write the functions of x, like /graph x^2; Sin(x), or curves like (Cos(t), Sin(t))");
-        Check_equal("Still one", console.Get_graphs().size(), std::size_t{1});
+        Check_text("Nothing: an empty graph", console.Get_lines().back().text, "Opened an empty graph");
+        Check("Empty", console.Get_graphs().size() == 2 && console.Get_graphs()[1].functions.empty() && !console.Get_graphs()[1].three_d);
+        console.Submit("/graph ;  ; ", {});
+        Check("Only semicolons: empty too", console.Get_graphs().size() == 3 && console.Get_graphs()[2].functions.empty());
         Check("Not empty", !console.Is_empty());
+        console.Remove_graph(2);
+        console.Remove_graph(3);
 
         const int second = console.Add_graph({dGraph::Function{"x"}});
-        Check("Ids", second == 2 && console.Find_graph(second) != nullptr && console.Find_graph(7) == nullptr);
+        Check("Ids", second == 4 && console.Find_graph(second) != nullptr && console.Find_graph(7) == nullptr);
         console.Remove_graph(1);
-        Check("Removed", console.Get_graphs().size() == 1 && console.Get_graphs()[0].id == 2);
+        Check("Removed", console.Get_graphs().size() == 1 && console.Get_graphs()[0].id == 4);
         // Relations (section 8.5): each side is checked, the error marked in the whole text
         console.Submit("/graph x^2 + y^2 = 4; y < x", {});
         Check_text("Relations", console.Get_lines().back().text, "Opened a graph of x^2 + y^2 = 4, y < x");
@@ -777,6 +781,31 @@ namespace {
         Check("Outside the disk", Near(region_area(outside), 20.0 * 15.0 - 4.0 * std::numbers::pi, 0.1));
         const graph::Relation_picture below = graph::Get_relation_picture(plotter, 1, lang::Relation_kind::LESS, grid, view, area);
         Check("y < x: half of the area", Near(region_area(below), 20.0 * 15.0 / 2.0, 1e-6));
+        // A pole where left - right changes its sign is no part of the curve: 1/(x - 0.1) = y has no line along
+        // x = 0.1 (between points of the lattice), only the two branches of the hyperbola
+        graph::Plotter_3d pole;
+        pole.Set_input({{"(1/(x - 0.1)) - (y)"}, {"(Tan(x)) - (y)"}}, "", "", session.Get_variables_snapshot(), graph::Graph_precision(16));
+        pole.Request(grid);
+        Check("Done in time", pole.Wait(TIMEOUT));
+        const graph::Relation_picture hyperbola = graph::Get_relation_picture(pole, 0, lang::Relation_kind::EQUAL, grid, view, area);
+        Check("Hyperbola", !hyperbola.lines.empty());
+        Check("No line along the pole", std::ranges::all_of(hyperbola.lines, [&](const auto& line) {
+            const double x = (plane(line.first).x + plane(line.second).x) / 2.0;
+            const double y = (plane(line.first).y + plane(line.second).y) / 2.0;
+            return std::fabs((x - 0.1) * y - 1.0) < 0.5;
+        }));
+        const graph::Relation_picture tangent = graph::Get_relation_picture(pole, 1, lang::Relation_kind::EQUAL, grid, view, area);
+        Check("No lines along the poles of Tan", !tangent.lines.empty() && std::ranges::all_of(tangent.lines, [&](const auto& line) {
+            const double x = (plane(line.first).x + plane(line.second).x) / 2.0;
+            const double y = (plane(line.first).y + plane(line.second).y) / 2.0;
+            // Where |y| < 3 the curve is at least Pi/2 - Atan(3) = 0.32 away from a pole; a line along one is not
+            const double to_pole = std::fabs(std::remainder(x - std::numbers::pi / 2.0, std::numbers::pi));
+            return std::fabs(y) >= 3.0 || to_pole > 0.25;
+        }));
+        // The region still ends at the pole: 1/(x - 0.1) < y holds left of it (and above the branch on the right)
+        const graph::Relation_picture left_of_pole = graph::Get_relation_picture(pole, 0, lang::Relation_kind::GREATER, grid, view, area);
+        Check("Region with the pole", !left_of_pole.region.empty());
+
         // The same points give the same picture
         graph::Plotter_3d coarse;
         coarse.Set_input({{"(x^2 + y^2) - (4)"}}, "", "", session.Get_variables_snapshot(), graph::Graph_precision(16));
@@ -807,12 +836,13 @@ namespace {
         line.Set_input({"a*x", "0", "b"}, session.Get_variables_snapshot(), precision);
         Check("Done in time", line.Wait(TIMEOUT));
         Check_text("With variables", text(line), "= 9");
+        Check("Sliders of the ends, not of the function", line.Get_slider_names() == std::vector<std::string>{"b"});
         session.Calculate("c = 5", dNumber::Precision{});
         line.Set_input({"a*x", "0", "b"}, session.Get_variables_snapshot(), precision);
         Check("Another variable: kept", !line.Is_busy() && text(line) == "= 9");
         session.Calculate("a = 4", dNumber::Precision{});
         line.Set_input({"a*x", "0", "b"}, session.Get_variables_snapshot(), precision);
-        Check("A used variable: again", line.Is_busy() || text(line) == "-");
+        Check("A used variable: again, the old value until the new one is there", text(line) == "= 9" && line.Get_error().empty());
         Check("Done in time", line.Wait(TIMEOUT));
         Check_text("New value", text(line), "= 18");
         line.Set_input({"a*x", "b", "0"}, session.Get_variables_snapshot(), precision);
@@ -833,6 +863,11 @@ namespace {
         Check_text("A list as an end", broken.Get_error(), "to must be a number, not a list");
         broken.Set_input({"x +", "0", "1"}, session.Get_variables_snapshot(), precision);
         Check("An error of the function is shown in the list, not here", broken.Get_error().empty() && !broken.Is_busy() && !broken.Get_value());
+        broken.Set_input({"f(x) := x", "0", "1"}, session.Get_variables_snapshot(), precision);
+        Check("A definition neither", broken.Get_error().empty() && !broken.Is_busy() && !broken.Get_value());
+        line.Set_input({"a*x", "0", "c"}, session.Get_variables_snapshot(), precision);
+        Check("Other ends: not the old value", !line.Get_value());
+        Check("Done in time", line.Wait(TIMEOUT));
         broken.Set_input({"1/x", "-1", "1"}, session.Get_variables_snapshot(), precision);
         Check("Done in time", broken.Wait(TIMEOUT));
         Check("An integral that fails", broken.Get_error().starts_with("Integral: ") && !broken.Get_value());

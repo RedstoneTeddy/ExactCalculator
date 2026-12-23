@@ -75,12 +75,13 @@ namespace {
 
         console.Submit("/graph3d (t, t)", {});
         Check_text("Two parts", console.Get_lines().back().text, "^^^^^^ A curve in 3D needs three parts: (x(t), y(t), z(t))");
-        console.Submit("/graph3d", {});
-        Check_text("Nothing", console.Get_lines().back().text,
-                   "Write functions of x and y, like /graph3d x^2 - y^2; Sin(x)*Cos(y), or curves like (Cos(t), Sin(t), t/5)");
         console.Submit("/graph3d f(x, y) := x", {});
         Check_text("Definition", console.Get_lines().back().text, "f(x, y) := x: define functions first, then draw them: /graph3d f(x, y)");
         Check_equal("No new graph", console.Get_graphs().size(), std::size_t{3});
+        console.Submit("/graph3", {});
+        Check_text("Nothing: an empty graph", console.Get_lines().back().text, "Opened an empty 3D graph");
+        Check("Empty", console.Get_graphs().size() == 4 && console.Get_graphs()[3].functions.empty() && console.Get_graphs()[3].three_d);
+        console.Remove_graph(console.Get_graphs()[3].id);
 
         // Moving around is no work, also in 3D
         lang::Console moved;
@@ -745,6 +746,14 @@ namespace {
         Check("Back", back.three_d && back.functions == graph.functions && back.view_3d == graph.view_3d && back.z_from == "-a"
                       && back.z_to == "3" && !back.legend && back.height_colors && back.contours);
         Check("2D", !loaded.graphs[1].three_d);
+        // Ranges that were changed are kept also while the text has an error (saved in the middle of typing)
+        dGraph::Graph typing;
+        typing.three_d = true;
+        typing.functions = {dGraph::Function{"(u, v, u*v +)", 0, true, "-1", "1", "-a", "a", "0", "1"}};
+        lang::Session_state typing_state;
+        typing_state.graphs = {typing};
+        const lang::Session_state typing_back = lang::Session_from_json(lang::Session_to_json(typing_state), problems);
+        Check("Ranges kept while typing", typing_back.graphs.size() == 1 && typing_back.graphs[0].functions == typing.functions);
 
         const std::string broken = R"({"program": "ExactCalculator", "kind": "session", "version": 1, "graphs": [
             {"kind": "3d", "functions": [{"text": "x"}], "view": {"center_x": 0, "center_y": 0, "range": -1, "yaw": 0, "pitch": 0, "zoom": 1}},
