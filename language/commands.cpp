@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "../functions/builtins.hpp"
@@ -16,9 +17,30 @@
 #include "parser.hpp"
 #include "session_file.hpp"
 #include "settings.hpp"
+#include "tokenizer.hpp"
 
 // "Library-private" functions
 namespace {
+    std::string_view Trimmed(std::string_view text) {
+        const std::size_t first = text.find_first_not_of(" \t");
+        if (first == std::string_view::npos) {
+            return {};
+        }
+        return text.substr(first, text.find_last_not_of(" \t") + 1 - first);
+    }
+
+    // The names a tree reads, and the names it binds (Sum(k, k=1, 5) binds k)
+    void Collect_names(const dLanguage::Node& node, std::set<std::string>& names, std::set<std::string>& bound) {
+        if (node.kind == dLanguage::Node_kind::NAME) {
+            names.insert(node.text);
+        } else if (node.kind == dLanguage::Node_kind::ASSIGN) {
+            bound.insert(node.text);
+        }
+        for (const auto& child : node.children) {
+            Collect_names(*child, names, bound);
+        }
+    }
+
     using dConsole::Line;
     using dConsole::Line_kind;
     using dSettings::Calculation_settings;
@@ -285,6 +307,15 @@ namespace {
         }
         bool all_fine = true;
         for (const std::string& text : texts) {
+            // 2D: a relation like x^2 + y^2 = 4 or y < x^2 (section 8.5), each side checked on its own
+            if (const std::optional<lang::Relation> relation = three_d ? std::nullopt : lang::Split_relation(text)) {
+                if (const std::string error = lang::Relation_error(text, *relation); !error.empty()) {
+                    Add_error(result, "In " + text + ":");
+                    Add_error(result, error);
+                    all_fine = false;
+                }
+                continue;
+            }
             try {
                 if (lang::Parse_graph_function(text, three_d).Has_definition()) {
                     Add_error(result, text + (three_d ? ": define functions first, then draw them: /graph3d f(x, y)"
@@ -369,8 +400,8 @@ namespace {
         {"settings", "", "", "Show the settings of this tab (change them with Ctrl+,)", Run_settings},
         {"save", "", "[name]", "Save this tab: variables, functions, settings, lines", Run_save},
         {"load", "", "[name]", "Load a saved session into this tab; without a name: list them", Run_load},
-        {"graph", "", "f(x); g(x)", "Draw functions of x, or curves (x(t), y(t)), in a graph tab: /graph x^2; (Cos(t), Sin(t))", Run_graph},
-        {"graph3d", "graph3", "f(x, y); ...", "Draw surfaces z = f(x, y), or curves (x(t), y(t), z(t)), in a 3D graph tab: /graph3d x^2 - y^2", Run_graph_3d},
+        {"graph", "", "f(x); g(x)", "Draw functions of x, curves (x(t), y(t)) or relations like x^2 + y^2 = 4 and y < x^2 in a graph tab: /graph x^2; (Cos(t), Sin(t))", Run_graph},
+        {"graph3d", "graph3", "f(x, y); ...", "Draw surfaces z = f(x, y), curves (x(t), y(t), z(t)) or surfaces (x(u, v), y(u, v), z(u, v)) in a 3D graph tab: /graph3d x^2 - y^2", Run_graph_3d},
         {"exit", "quit", "", "Close the program", Run_exit},
     }};
 
@@ -559,6 +590,114 @@ namespace lang {
         return std::ranges::any_of(std::array{this->x.get(), this->y.get(), this->z.get()}, [](const dLanguage::Node* tree) {
             return tree != nullptr && tree->kind == dLanguage::Node_kind::DEFINE;
         });
+    }
+
+    bool Relation::Is_function_of_x() const {
+        if (this->kind != Relation_kind::EQUAL || Trimmed(this->left) != "y") {
+            return false;
+        }
+        try {
+            for (const dLanguage::Token& token : lang::Tokenize(this->right)) {
+                if (token.kind == dLanguage::Token_kind::NAME && token.text == "y") {
+                    return false; // y = y^2 + x is a curve of x and y
+                }
+            }
+        } catch (const std::exception&) {
+            // An error: shown as the error of a function of x
+        }
+        return true;
+    }
+
+    std::string Relation::Difference() const {
+        return "(" + this->left + ") - (" + this->right + ")";
+    }
+
+    std::optional<Relation> Split_relation(std::string_view text) {
+        std::vector<dLanguage::Token> tokens;
+        try {
+            tokens = lang::Tokenize(text);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        int depth = 0;
+        std::optional<dLanguage::Token> found;
+        for (const dLanguage::Token& token : tokens) {
+            switch (token.kind) {
+                case dLanguage::Token_kind::LEFT_PAREN:
+                case dLanguage::Token_kind::LEFT_BRACKET: depth++; break;
+                case dLanguage::Token_kind::RIGHT_PAREN:
+                case dLanguage::Token_kind::RIGHT_BRACKET: depth--; break;
+                case dLanguage::Token_kind::DEFINE: return std::nullopt; // f(x) := ...
+                case dLanguage::Token_kind::ASSIGN:
+                case dLanguage::Token_kind::EQUAL:
+                case dLanguage::Token_kind::LESS:
+                case dLanguage::Token_kind::LESS_EQUAL:
+                case dLanguage::Token_kind::GREATER:
+                case dLanguage::Token_kind::GREATER_EQUAL:
+                    if (depth == 0) {
+                        if (found) {
+                            return std::nullopt; // 0 < x < 1: not one relation
+                        }
+                        found = token;
+                    }
+                    break;
+                default: break;
+            }
+        }
+        if (!found) {
+            return std::nullopt;
+        }
+        Relation relation;
+        const std::size_t end = found->span.position + found->span.length;
+        relation.left = std::string(text.substr(0, found->span.position));
+        relation.left_start = 0;
+        relation.right = std::string(text.substr(end));
+        relation.right_start = end;
+        if (Trimmed(relation.left).empty() || Trimmed(relation.right).empty()) {
+            return std::nullopt;
+        }
+        switch (found->kind) {
+            case dLanguage::Token_kind::LESS: relation.kind = Relation_kind::LESS; break;
+            case dLanguage::Token_kind::LESS_EQUAL: relation.kind = Relation_kind::LESS_EQUAL; break;
+            case dLanguage::Token_kind::GREATER: relation.kind = Relation_kind::GREATER; break;
+            case dLanguage::Token_kind::GREATER_EQUAL: relation.kind = Relation_kind::GREATER_EQUAL; break;
+            default: relation.kind = Relation_kind::EQUAL; break;
+        }
+        return relation;
+    }
+
+    std::string Relation_error(std::string_view text, const Relation& relation) {
+        for (const auto& [side, start] : {std::pair(&relation.left, relation.left_start), std::pair(&relation.right, relation.right_start)}) {
+            try {
+                lang::Parse(*side);
+            } catch (const lang::Language_error& e) {
+                const dLanguage::Span span = e.Get_span();
+                return lang::Mark_in_input(text, dLanguage::Span{span.position + start, span.length}, e.what());
+            }
+        }
+        return "";
+    }
+
+    bool Graph_trees::Is_parametric_surface() const {
+        if (this->x == nullptr || this->z == nullptr) {
+            return false;
+        }
+        std::set<std::string> names;
+        std::set<std::string> bound;
+        for (const dLanguage::Node* tree : {this->x.get(), this->y.get(), this->z.get()}) {
+            Collect_names(*tree, names, bound);
+        }
+        return std::ranges::any_of(std::array{SURFACE_U, SURFACE_V}, [&](const std::string& name) {
+            return names.contains(name) && !bound.contains(name);
+        });
+    }
+
+    bool Is_parametric_surface_text(std::string_view text) {
+        try {
+            return Parse_graph_function(text, true).Is_parametric_surface();
+        } catch (const std::exception&) {
+            return false;
+        }
     }
 
     Graph_trees Parse_graph_function(std::string_view text, bool three_d) {

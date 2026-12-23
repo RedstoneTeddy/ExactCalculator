@@ -142,6 +142,8 @@ namespace graph {
             return; // The usual case: nothing changed since the last frame
         }
         if (!same_functions) {
+            // First the thread: what it finished is filed with the old functions, before they are replaced
+            this->Stop_job();
             this->inputs = functions;
             this->precision = new_precision;
             const std::size_t count = functions.size();
@@ -192,7 +194,27 @@ namespace graph {
         const std::string used = this->variables ? Used_values(all_trees, *this->variables, {VARIABLE}) : "";
         if (!same_functions || used != this->used_values) {
             this->used_values = used;
-            this->Start_over();
+            this->Start_over(same_functions);
+            // The sliders: a function of x does not see the x of the console, a curve neither x nor t
+            this->slider_names.clear();
+            if (this->variables) {
+                std::vector<std::shared_ptr<const Node>> functions;
+                std::vector<std::shared_ptr<const Node>> curves;
+                for (std::size_t i = 0; i < this->trees.size(); i++) {
+                    (this->curve_x[i] ? curves : functions).push_back(this->trees[i]);
+                    curves.push_back(this->curve_x[i]);
+                }
+                std::vector<std::shared_ptr<const Node>> ends = this->t_from;
+                ends.insert(ends.end(), this->t_to.begin(), this->t_to.end());
+                for (const auto& names : {Number_variables(functions, *this->variables, {VARIABLE}),
+                                          Number_variables(curves, *this->variables, {VARIABLE, CURVE_VARIABLE}),
+                                          Number_variables(ends, *this->variables, {})}) {
+                    this->slider_names.insert(this->slider_names.end(), names.begin(), names.end());
+                }
+                std::ranges::sort(this->slider_names);
+                const auto [first, last] = std::ranges::unique(this->slider_names);
+                this->slider_names.erase(first, last);
+            }
         }
         this->has_input = true;
     }
@@ -202,7 +224,14 @@ namespace graph {
     }
 
     const std::map<std::int64_t, Sample>* Plotter::Find_curve(std::size_t function) const {
-        return this->Is_curve(function) && function < this->curve_samples.size() ? &this->curve_samples[function] : nullptr;
+        if (!this->Is_curve(function) || function >= this->curve_samples.size()) {
+            return nullptr;
+        }
+        // While the new points come: the whole old curve, not half of each
+        if (function < this->previous_curve_samples.size() && !this->previous_curve_samples[function].empty()) {
+            return &this->previous_curve_samples[function];
+        }
+        return &this->curve_samples[function];
     }
 
     std::optional<std::vector<num::Number>> Plotter::Evaluate_derivative_at(std::size_t function, const num::Number& x) const {
@@ -249,8 +278,32 @@ namespace graph {
         }
     }
 
-    void Plotter::Start_over() {
+    void Plotter::Drop_previous() {
+        this->previous_samples.clear();
+        this->previous_curve_samples.clear();
+    }
+
+    void Plotter::Start_over(bool keep_old) {
+        this->Update(); // A job that is done: its points are a whole picture
         this->Stop_job();
+        if (keep_old && this->previous_samples.size() == this->samples.size()) {
+            // A picture is still coming: its new points over the old ones
+            for (std::size_t function = 0; function < this->samples.size(); function++) {
+                for (auto& [level, points] : this->samples[function]) {
+                    for (auto& [index, sample] : points) {
+                        this->previous_samples[function][level].insert_or_assign(index, std::move(sample));
+                    }
+                }
+                for (auto& [index, sample] : this->curve_samples[function]) {
+                    this->previous_curve_samples[function].insert_or_assign(index, std::move(sample));
+                }
+            }
+        } else if (keep_old) {
+            this->previous_samples = std::move(this->samples);
+            this->previous_curve_samples = std::move(this->curve_samples);
+        } else {
+            this->Drop_previous();
+        }
         this->version++;
         this->samples.assign(this->trees.size(), {});
         this->curve_samples.assign(this->trees.size(), {});
@@ -377,6 +430,7 @@ namespace graph {
         this->requested = count;
         this->missing = points.size() + curve_points.size();
         if (points.empty() && curve_points.empty() && !this->job) {
+            this->Drop_previous(); // All the new points are there
             return;
         }
         this->Stop_job(); // The old job worked on another range; what it finished is kept
@@ -441,19 +495,24 @@ namespace graph {
             this->thread.join();
             this->Take_results();
             this->job.reset();
+            this->Drop_previous();
         }
     }
 
     const Sample* Plotter::Find(std::size_t function, int level, std::int64_t index) const {
-        if (function >= this->samples.size()) {
-            return nullptr;
-        }
-        const auto found_level = this->samples[function].find(level);
-        if (found_level == this->samples[function].end()) {
-            return nullptr;
-        }
-        const auto found = found_level->second.find(index);
-        return found == found_level->second.end() ? nullptr : &found->second;
+        const auto find_in = [&](const std::vector<std::map<int, std::unordered_map<std::int64_t, Sample>>>& all) -> const Sample* {
+            if (function >= all.size()) {
+                return nullptr;
+            }
+            const auto found_level = all[function].find(level);
+            if (found_level == all[function].end()) {
+                return nullptr;
+            }
+            const auto found = found_level->second.find(index);
+            return found == found_level->second.end() ? nullptr : &found->second;
+        };
+        const Sample* found = find_in(this->samples);
+        return found != nullptr ? found : find_in(this->previous_samples);
     }
 
     bool Plotter::Is_busy() const {

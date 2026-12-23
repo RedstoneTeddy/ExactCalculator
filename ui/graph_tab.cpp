@@ -9,6 +9,7 @@
 #include "../graph/markers.hpp"
 #include "../graph/graph_view.hpp"
 #include "../language/commands.hpp"
+#include "../language/settings.hpp"
 #include "colors.hpp"
 #include "graph_tools.hpp"
 
@@ -88,22 +89,193 @@ namespace ui {
         : console_number(console_number), graph_id(graph_id) {}
 
     bool Graph_tab::Is_busy() const {
-        return this->plotter.Is_busy() || this->picture_export.Is_busy();
+        return this->Is_calculating() || this->picture_export.Is_busy() || this->keys_held || this->slider_panel.Is_playing()
+            || std::ranges::any_of(this->areas, [](const auto& area) { return area && area->Is_busy(); });
+    }
+
+    void Graph_tab::Set_inputs(const dGraph::Graph& graph, lang::Console& console) {
+        // Hidden functions are left out (an empty text), so they cost no time. A relation goes to the relation
+        // plotter, "y = f(x)" to the plotter as f(x).
+        const std::size_t count = graph.functions.size();
+        std::vector<graph::Function_input> inputs(count);
+        std::vector<graph::Function_input> relation_inputs(count);
+        std::vector<std::string> relation_errors(count);
+        this->relations.assign(count, std::nullopt);
+        for (std::size_t i = 0; i < count; i++) {
+            const dGraph::Function& function = graph.functions[i];
+            std::optional<lang::Relation> relation = lang::Split_relation(function.text);
+            if (relation) {
+                relation_errors[i] = lang::Relation_error(function.text, *relation);
+            }
+            if (!function.visible) {
+                continue;
+            }
+            if (relation && relation->Is_function_of_x()) {
+                inputs[i] = graph::Function_input{relation->right, function.t_from, function.t_to};
+            } else if (relation) {
+                if (relation_errors[i].empty()) {
+                    relation_inputs[i] = graph::Function_input{relation->Difference()};
+                }
+                this->relations[i] = std::move(relation);
+            } else {
+                inputs[i] = graph::Function_input{function.text, function.t_from, function.t_to};
+            }
+        }
+        const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
+        this->plotter.Set_input(inputs, variables, graph::Graph_precision(GRAPH_DIGITS));
+        this->plotter.Update();
+        this->relation_plotter.Set_input(relation_inputs, "", "", variables, graph::Graph_precision(GRAPH_DIGITS));
+        this->relation_plotter.Update();
+        // The errors of both, an error of a side of a relation marked in the whole text
+        this->errors.assign(count, "");
+        for (std::size_t i = 0; i < count; i++) {
+            const std::vector<std::string>& found = this->relations[i] ? this->relation_plotter.Get_errors() : this->plotter.Get_errors();
+            this->errors[i] = !relation_errors[i].empty() ? relation_errors[i] : (i < found.size() ? found[i] : "");
+        }
+        this->slider_names = this->plotter.Get_slider_names();
+        const std::vector<std::string>& more = this->relation_plotter.Get_slider_names();
+        this->slider_names.insert(this->slider_names.end(), more.begin(), more.end());
+        std::ranges::sort(this->slider_names);
+        const auto [first, last] = std::ranges::unique(this->slider_names);
+        this->slider_names.erase(first, last);
+    }
+
+    void Graph_tab::Draw_relations(const dGraph::Graph& graph, const graph::Screen_area& area, ImDrawList* draw_list, bool lines) {
+        const float thickness = std::max(1.0f, ImGui::GetFontSize() / 9.0f);
+        for (std::size_t i = 0; i < this->relations.size() && i < graph.functions.size(); i++) {
+            if (!this->relations[i]) {
+                continue;
+            }
+            const lang::Relation_kind kind = this->relations[i]->kind;
+            const graph::Relation_picture picture = graph::Get_relation_picture(this->relation_plotter, i, kind, this->relation_grid,
+                                                                                graph.view, area);
+            ImVec4 color = Curve_color(graph.functions[i].color);
+            if (lines) {
+                // The border of a region: thinner where it does not belong to it (< and >)
+                const bool strict = kind == lang::Relation_kind::LESS || kind == lang::Relation_kind::GREATER;
+                const ImU32 line_color = ImGui::GetColorU32(color);
+                for (const auto& [from, to] : picture.lines) {
+                    draw_list->AddLine(ImVec2(static_cast<float>(from.x), static_cast<float>(from.y)),
+                                       ImVec2(static_cast<float>(to.x), static_cast<float>(to.y)), line_color,
+                                       strict ? std::max(1.0f, thickness * 0.5f) : thickness);
+                }
+                continue;
+            }
+            color.w = 0.28f;
+            const ImU32 fill = ImGui::GetColorU32(color);
+            // Without anti-aliasing the cells join without thin lines between them
+            const ImDrawListFlags flags = draw_list->Flags;
+            draw_list->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+            std::vector<ImVec2> corners;
+            for (const graph::Polyline& piece : picture.region) {
+                corners.clear();
+                for (const graph::Point& point : piece) {
+                    corners.emplace_back(static_cast<float>(point.x), static_cast<float>(point.y));
+                }
+                draw_list->AddConvexPolyFilled(corners.data(), static_cast<int>(corners.size()), fill);
+            }
+            draw_list->Flags = flags;
+        }
+    }
+
+    void Graph_tab::Update_areas(const dGraph::Graph& graph, lang::Console& console) {
+        // The digits and the notation of the console (its own settings, else the usual ones)
+        const dSettings::Effective_settings settings = lang::Get_effective_settings(dSettings::Calculation_settings{}, console.Get_settings());
+        this->area_output = settings.output;
+        this->areas.resize(graph.functions.size());
+        this->area_texts.assign(graph.functions.size(), Area_text{});
+        for (std::size_t i = 0; i < graph.functions.size(); i++) {
+            const dGraph::Function& function = graph.functions[i];
+            if (!function.visible || !function.area || lang::Split_point(function.text) || lang::Split_relation(function.text)) {
+                this->areas[i].reset();
+                continue;
+            }
+            if (!this->areas[i]) {
+                this->areas[i] = std::make_unique<graph::Area_integral>();
+            }
+            graph::Area_integral& integral = *this->areas[i];
+            integral.Set_input(graph::Area_input{function.text, function.area_from, function.area_to},
+                               console.Get_session().Get_variables_snapshot(), settings.precision);
+            integral.Update();
+            if (!integral.Get_error().empty()) {
+                this->area_texts[i] = Area_text{integral.Get_error(), true};
+            } else if (integral.Get_value()) {
+                this->area_texts[i].text = "Integral " + lang::Result_to_text(*integral.Get_value(), settings.output, settings.precision);
+            } else if (integral.Is_busy()) {
+                this->area_texts[i].text = "Integral: calculating ...";
+            }
+        }
+    }
+
+    void Graph_tab::Draw_areas(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
+                               ImDrawList* draw_list, bool labels) {
+        const double bottom = area.top + area.height;
+        const double zero_y = std::clamp(graph::To_screen_y(graph.view, area, 0.0), area.top - 10.0, bottom + 10.0);
+        std::vector<std::tuple<double, double, double>> placed; // Texts of integrals: left, top, width
+        for (std::size_t i = 0; i < graph.functions.size() && i < this->areas.size(); i++) {
+            if (!this->areas[i] || !this->areas[i]->Get_ends()) {
+                continue;
+            }
+            const auto [from, to] = *this->areas[i]->Get_ends();
+            const double from_x = graph::To_screen_x(graph.view, area, from);
+            const double to_x = graph::To_screen_x(graph.view, area, to);
+            ImVec4 color = Curve_color(graph.functions[i].color);
+            if (!labels) {
+                color.w = 0.28f;
+                // Without anti-aliasing the pieces join without thin lines between them
+                const ImDrawListFlags flags = draw_list->Flags;
+                draw_list->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+                std::vector<ImVec2> corners;
+                for (const graph::Polyline& piece :
+                     graph::Get_area_shape(graph::Get_curves(this->plotter, i, range, graph.view, area), from_x, to_x, zero_y)) {
+                    corners.clear();
+                    for (const graph::Point& point : piece) {
+                        corners.emplace_back(static_cast<float>(point.x), static_cast<float>(point.y));
+                    }
+                    draw_list->AddConvexPolyFilled(corners.data(), static_cast<int>(corners.size()), ImGui::GetColorU32(color));
+                }
+                draw_list->Flags = flags;
+                continue;
+            }
+            // The integral in the middle of the area, on the other side of the x axis than most of the area (so it
+            // does not cover it), and not over the text of another area
+            const std::optional<lang::Value>& value = this->areas[i]->Get_value();
+            if (!value) {
+                continue;
+            }
+            const std::string text = "Integral " + lang::Result_to_text(*value, this->area_output, this->areas[i]->Get_precision());
+            const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+            const float pad = ImGui::GetFontSize() * 0.6f;
+            const double box_height = size.y + 2.0 * pad;
+            const bool positive = !value->Is_list() && !value->Is_complex() && value->Get_number().To_double() > 0.0;
+            const double middle = std::clamp((from_x + to_x) / 2.0, area.left + size.x / 2.0 + pad, area.left + area.width - size.x / 2.0 - pad);
+            double top = positive ? zero_y + pad : zero_y - pad - box_height;
+            for (bool moved = true; moved;) {
+                moved = false;
+                for (const auto& [left, other_top, width] : placed) {
+                    const bool overlaps = middle - size.x / 2.0 - pad < left + width && left < middle + size.x / 2.0 + pad
+                                       && top < other_top + box_height && other_top < top + box_height;
+                    if (overlaps) {
+                        top = positive ? other_top + box_height : other_top - box_height;
+                        moved = true;
+                    }
+                }
+            }
+            top = std::clamp(top, area.top + pad, bottom - box_height - pad);
+            placed.emplace_back(middle - size.x / 2.0 - pad, top, size.x + 2.0 * pad);
+            Draw_box_lines(draw_list, ImVec2(static_cast<float>(middle - size.x / 2.0), static_cast<float>(top)), {Box_text{text, color}});
+        }
     }
 
     bool Graph_tab::Draw(lang::Console& console, const std::string& console_title, ImGuiID dock_id) {
         this->used_wheel = false;
+        this->keys_held = false;
         dGraph::Graph* graph = console.Find_graph(this->graph_id);
         if (graph == nullptr) {
             return false;
         }
-        // Hidden functions are left out (an empty text), so they cost no time
-        std::vector<graph::Function_input> inputs;
-        for (const dGraph::Function& function : graph->functions) {
-            inputs.push_back(function.visible ? graph::Function_input{function.text, function.t_from, function.t_to} : graph::Function_input{});
-        }
-        this->plotter.Set_input(inputs, console.Get_session().Get_variables_snapshot(), graph::Graph_precision(GRAPH_DIGITS));
-        this->plotter.Update();
+        this->Set_inputs(*graph, console);
+        this->Update_areas(*graph, console);
 
         ImGui::SetNextWindowDockID(dock_id, ImGuiCond_FirstUseEver);
         if (this->focus_window) {
@@ -117,7 +289,9 @@ namespace ui {
         if (ImGui::Begin(window_name.c_str(), &open)) {
             const float panel_width = ImGui::GetFontSize() * 20.0f;
             ImGui::BeginChild("functions", ImVec2(panel_width, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
-            this->Draw_functions(*graph, console.Get_session().Get_variables());
+            // A copy of the variables: a slider gives the console new ones
+            const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
+            this->Draw_functions(*graph, *variables, console);
             ImGui::EndChild();
             ImGui::SameLine();
             this->Draw_canvas(*graph);
@@ -130,9 +304,22 @@ namespace ui {
         return open;
     }
 
-    void Graph_tab::Draw_functions(dGraph::Graph& graph, const lang::Variables& variables) {
-        ImGui::TextUnformatted("Functions of x, or curves (x(t), y(t))");
-        Draw_function_list(graph, variables, this->plotter.Get_errors(), false, this->focus_function);
+    void Graph_tab::Draw_functions(dGraph::Graph& graph, const lang::Variables& variables, lang::Console& console) {
+        ImGui::TextWrapped("Functions of x, curves (x(t), y(t)), or relations like x^2 + y^2 = 4 and y < x^2");
+        Draw_function_list(graph, variables, this->errors, false, this->focus_function, &this->area_texts);
+        this->slider_panel.Draw(graph, console, this->slider_names, !this->Is_calculating());
+
+        // The visible area, as numbers that can be written in
+        ImGui::Spacing();
+        const graph::Screen_area& area = this->last_area;
+        const std::optional<Range_fields::Change> change = this->range_fields.Draw(
+            {graph::To_plane_x(graph.view, area, area.left), graph::To_plane_x(graph.view, area, area.left + area.width),
+             graph::To_plane_y(graph.view, area, area.top + area.height), graph::To_plane_y(graph.view, area, area.top)},
+            variables);
+        if (change) {
+            graph.view = change->y_axis ? graph::With_y_range(graph.view, area, change->from, change->to)
+                                        : graph::With_x_range(graph.view, area, change->from, change->to);
+        }
 
         ImGui::Spacing();
         ImGui::Separator();
@@ -140,6 +327,11 @@ namespace ui {
         if (ImGui::Button("Reset view")) {
             graph.view = dGraph::View();
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Equal scale")) {
+            graph.view = graph::Equal_scale(graph.view);
+        }
+        ImGui::SetItemTooltip("A unit as long in x as in y, so circles are round");
         ImGui::SameLine();
         if (ImGui::Button("Export PNG ...")) {
             this->picture_export.Open();
@@ -149,9 +341,13 @@ namespace ui {
         this->picture_export.Draw_status();
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, Colors().note);
-        ImGui::TextWrapped("Drag to move, mouse wheel to zoom (with Shift only x, with Ctrl only y). "
+        ImGui::TextWrapped("Drag or the arrow keys to move, E and Q or the mouse wheel to zoom (wheel with Shift: only x, with Ctrl: only y). "
+                           "The x and y fields show the visible area and can be written in. "
                            "Variables and functions of the console can be used; x is the variable of the graph. "
                            "A curve is written like a point, (Cos(t), Sin(t)), with the range of t below it. "
+                           "With =, the points where both sides are equal are drawn (x^2 + y^2 = 4 is a circle); with <, <=, > "
+                           "or >= the region where it holds is shaded. \"Area\" below a function shades the area under it and "
+                           "shows its integral. "
                            "Zeros, crossings, minima and maxima are marked: the mouse on a mark shows its exact place.");
         ImGui::PopStyleColor();
         this->picture_export.Draw_dialog();
@@ -163,6 +359,7 @@ namespace ui {
         const ImVec2 size(std::max(ImGui::GetContentRegionAvail().x, 1.0f), std::max(ImGui::GetContentRegionAvail().y, 1.0f));
         const ImVec2 max(min.x + size.x, min.y + size.y);
         const graph::Screen_area area{min.x, min.y, size.x, size.y};
+        this->last_area = area;
 
         // Moving and zooming
         ImGui::InvisibleButton("area", size);
@@ -178,16 +375,26 @@ namespace ui {
             const double factor_y = io.KeyShift ? 1.0 : factor;
             graph.view = graph::Zoom_at(graph.view, area, io.MousePos.x, io.MousePos.y, factor_x, factor_y);
         }
+        const graph::Key_motion keys = Read_graph_keys(false);
+        this->keys_held = keys.Any();
+        if (this->keys_held) {
+            graph.view = graph::Apply_keys(graph.view, area, keys, io.DeltaTime);
+        }
 
         const graph::Sample_range range = graph::Get_sample_range(graph.view, area);
         this->plotter.Request(range, &graph.view, &area);
-        const bool clean = this->picture_export.Is_picture_frame(!this->plotter.Is_busy(), min, max);
+        const graph::Grid_3d relation_grid = graph::Get_relation_grid(graph.view, area);
+        this->relation_plotter.Request(relation_grid);
+        this->relation_grid = relation_grid;
+        const bool clean = this->picture_export.Is_picture_frame(!this->Is_calculating(), min, max);
 
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
         draw_list->PushClipRect(min, max, true);
         draw_list->AddRectFilled(min, max, ImGui::GetColorU32(Colors().graph_background));
         Draw_grid(draw_list, graph.view, area);
 
+        this->Draw_relations(graph, area, draw_list, false);
+        this->Draw_areas(graph, range, area, draw_list, false);
         const float thickness = std::max(1.0f, ImGui::GetFontSize() / 9.0f);
         std::vector<ImVec2> points;
         for (std::size_t i = 0; i < graph.functions.size(); i++) {
@@ -200,10 +407,16 @@ namespace ui {
                 for (const graph::Point& point : line) {
                     points.emplace_back(static_cast<float>(point.x), static_cast<float>(point.y));
                 }
+                if (points.size() == 1) { // A curve that stays at one place, like (1, 2)
+                    draw_list->AddCircleFilled(points[0], 2.0f * thickness, color);
+                    continue;
+                }
                 draw_list->AddPolyline(points.data(), static_cast<int>(points.size()), color, ImDrawFlags_None, thickness);
             }
         }
 
+        this->Draw_relations(graph, area, draw_list, true);
+        this->Draw_areas(graph, range, area, draw_list, true);
         const bool hovered = ImGui::IsItemHovered();
         const bool dragged = ImGui::IsItemActive(); // Read before the tooltip of a marker, which is another window
         this->Draw_markers(graph, range, area, draw_list, hovered && !clean);
@@ -215,8 +428,11 @@ namespace ui {
             if (hovered && !dragged) {
                 this->Draw_trace(graph, range, area, draw_list);
             }
-            if (this->plotter.Is_busy()) {
-                const std::string text = std::format("Calculating ... {:.0f} %", this->plotter.Get_progress() * 100.0);
+            if (this->Is_calculating()) {
+                const double progress = this->plotter.Is_busy() && this->relation_plotter.Is_busy()
+                                      ? std::min(this->plotter.Get_progress(), this->relation_plotter.Get_progress())
+                                      : (this->plotter.Is_busy() ? this->plotter.Get_progress() : this->relation_plotter.Get_progress());
+                const std::string text = std::format("Calculating ... {:.0f} %", progress * 100.0);
                 Draw_box_text(draw_list, ImVec2(min.x + pad, max.y - pad - ImGui::GetFontSize()), text);
             }
         }

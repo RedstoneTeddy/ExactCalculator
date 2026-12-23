@@ -5,6 +5,7 @@
 #include <format>
 
 #include "../graph/curves.hpp"
+#include "../graph/scene_mesh.hpp"
 #include "../graph/view_3d.hpp"
 #include "colors.hpp"
 #include "highlighted_text.hpp"
@@ -16,11 +17,8 @@ namespace {
     constexpr double AREA_PER_WHEEL_STEP = 0.85; // One step of the wheel shows 85 % of the x-y area
     constexpr double PICTURE_PER_WHEEL_STEP = 1.15; // Ctrl + wheel: the picture gets 15 % bigger
     constexpr double TRACE_DISTANCE = 6.0;          // Pixels from a curve to the mouse that still count
-
-    ImU32 Shaded(const ImVec4& color, double shade) {
-        const float factor = static_cast<float>(shade);
-        return ImGui::GetColorU32(ImVec4(color.x * factor, color.y * factor, color.z * factor, 1.0f));
-    }
+    constexpr double CONTOUR_COUNT = 10.0;          // About this many contour lines from the bottom to the top of the box
+    constexpr float DOT_RADIUS = 2.0f;              // A curve at one place, like (1, 2, 3): a dot, in line widths
 
     ImVec2 To_imgui(const graph::Point& point) {
         return ImVec2(static_cast<float>(point.x), static_cast<float>(point.y));
@@ -63,18 +61,20 @@ namespace ui {
                 && a.z_max == b.z_max;
         };
         return this->view == other.view && same_area(this->area, other.area) && same_box(this->box, other.box) && this->grid == other.grid
-            && this->version == other.version && this->function_count == other.function_count && this->busy == other.busy;
+            && this->version == other.version && this->function_count == other.function_count && this->busy == other.busy
+            && this->min_step == other.min_step;
     }
 
     Graph_3d_tab::Graph_3d_tab(int console_number, int graph_id)
         : console_number(console_number), graph_id(graph_id) {}
 
     bool Graph_3d_tab::Is_busy() const {
-        return this->plotter.Is_busy() || this->picture_export.Is_busy();
+        return this->plotter.Is_busy() || this->picture_export.Is_busy() || this->keys_held || this->slider_panel.Is_playing();
     }
 
     bool Graph_3d_tab::Draw(lang::Console& console, const std::string& console_title, ImGuiID dock_id) {
         this->used_wheel = false;
+        this->keys_held = false;
         dGraph::Graph* graph = console.Find_graph(this->graph_id);
         if (graph == nullptr) {
             return false;
@@ -82,7 +82,9 @@ namespace ui {
         // Hidden functions are left out (an empty text), so they cost no time
         std::vector<graph::Function_input> inputs;
         for (const dGraph::Function& function : graph->functions) {
-            inputs.push_back(function.visible ? graph::Function_input{function.text, function.t_from, function.t_to} : graph::Function_input{});
+            inputs.push_back(function.visible ? graph::Function_input{function.text, function.t_from, function.t_to, function.u_from,
+                                                                     function.u_to, function.v_from, function.v_to}
+                                              : graph::Function_input{});
         }
         this->plotter.Set_input(inputs, graph->z_from, graph->z_to, console.Get_session().Get_variables_snapshot(),
                                 graph::Graph_precision(GRAPH_DIGITS));
@@ -101,7 +103,9 @@ namespace ui {
         if (ImGui::Begin(window_name.c_str(), &open)) {
             const float panel_width = ImGui::GetFontSize() * 20.0f;
             ImGui::BeginChild("functions", ImVec2(panel_width, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
-            this->Draw_functions(*graph, console.Get_session().Get_variables());
+            // A copy of the variables: a slider gives the console new ones
+            const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
+            this->Draw_functions(*graph, *variables, console);
             ImGui::EndChild();
             ImGui::SameLine();
             this->Draw_canvas(*graph);
@@ -114,12 +118,22 @@ namespace ui {
         return open;
     }
 
-    void Graph_3d_tab::Draw_functions(dGraph::Graph& graph, const lang::Variables& variables) {
-        ImGui::TextWrapped("Surfaces z = f(x, y), or curves (x(t), y(t), z(t))");
+    void Graph_3d_tab::Draw_functions(dGraph::Graph& graph, const lang::Variables& variables, lang::Console& console) {
+        ImGui::TextWrapped("Surfaces z = f(x, y), curves (x(t), y(t), z(t)), or surfaces (x(u, v), y(u, v), z(u, v))");
         Draw_function_list(graph, variables, this->plotter.Get_errors(), true, this->focus_function);
+        this->slider_panel.Draw(graph, console, this->plotter.Get_slider_names(), !this->plotter.Is_busy());
 
-        // The z range: empty fields are chosen from the values
+        // The x and y range, from the view
         ImGui::Spacing();
+        const dGraph::View_3d& view = graph.view_3d;
+        const std::optional<Range_fields::Change> change = this->range_fields.Draw(
+            {view.center_x - view.range_x, view.center_x + view.range_x, view.center_y - view.range_y, view.center_y + view.range_y},
+            variables);
+        if (change) {
+            graph.view_3d = change->y_axis ? graph::With_y_range(view, change->from, change->to)
+                                           : graph::With_x_range(view, change->from, change->to);
+        }
+        // The z range: empty fields are chosen from the values
         const float field_width = ImGui::GetFontSize() * 5.0f;
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("z from");
@@ -151,13 +165,21 @@ namespace ui {
         }
         ImGui::Checkbox("Legend", &graph.legend);
         ImGui::SetItemTooltip("The functions and their colors at the top right of the graph, also in the PNG");
+        ImGui::Checkbox("Color by height", &graph.height_colors);
+        ImGui::SetItemTooltip("Surfaces from blue at the bottom of the box to red at the top");
+        ImGui::SameLine();
+        ImGui::Checkbox("Contours", &graph.contours);
+        ImGui::SetItemTooltip("Lines on the surfaces where z is a round number, like on a map");
         this->picture_export.Draw_status();
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, Colors().note);
-        ImGui::TextWrapped("Drag to turn, Shift + drag to move, mouse wheel to show more or less of x and y, Ctrl + wheel to make "
-                           "the picture bigger. Variables and functions of the console can be used; x and y are the variables of "
+        ImGui::TextWrapped("Drag or W A S D to turn, Shift + drag to move. The arrow keys move along x (Left, Right) and y (Up, "
+                           "Down), with Shift Up and Down along z. Mouse wheel or E and Q show more or less of x and y, Ctrl + "
+                           "wheel or Shift + E and Q make the picture bigger. The x and y fields show the view and can be "
+                           "written in. Variables and functions of the console can be used; x and y are the variables of "
                            "the graph. A curve is written like a point with three parts, (Cos(t), Sin(t), t/5), with the range of t "
-                           "below it. An empty z field is chosen from the values.");
+                           "below it. A point that uses u or v is a surface, with the ranges of u and v below it: "
+                           "(Cos(u)*Sin(v), Sin(u)*Sin(v), Cos(v)) is a ball. An empty z field is chosen from the values.");
         ImGui::PopStyleColor();
         this->picture_export.Draw_dialog();
     }
@@ -172,55 +194,84 @@ namespace ui {
         // Turning, moving and zooming
         ImGui::InvisibleButton("area", size);
         const ImGuiIO& io = ImGui::GetIO();
+        bool moving = false; // The view changes in this frame: a big scene is made coarser, so it follows the mouse
         if (ImGui::IsItemActive() && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+            moving = true;
             graph.view_3d = io.KeyShift ? graph::Move_3d(graph.view_3d, area, io.MouseDelta.x, io.MouseDelta.y)
                                         : graph::Turn_3d(graph.view_3d, io.MouseDelta.x, io.MouseDelta.y);
         }
         const float wheel = io.MouseWheel != 0.0f ? io.MouseWheel : io.MouseWheelH;
         if (ImGui::IsItemHovered() && wheel != 0.0f) {
             this->used_wheel = true; // So Ctrl + wheel zooms here, and does not change the font size
+            moving = true;
             graph.view_3d = io.KeyCtrl ? graph::Zoom_picture_3d(graph.view_3d, std::pow(PICTURE_PER_WHEEL_STEP, wheel))
                                        : graph::Zoom_area_3d(graph.view_3d, std::pow(AREA_PER_WHEEL_STEP, wheel));
+        }
+        const graph::Key_motion keys = Read_graph_keys(true);
+        this->keys_held = keys.Any();
+        if (this->keys_held) {
+            moving = true;
+            graph.view_3d = graph::Apply_keys_3d(graph.view_3d, keys, io.DeltaTime);
         }
 
         const std::size_t function_count = graph.functions.size();
         const graph::Grid_3d grid = graph::Get_grid_3d(graph.view_3d);
         const graph::Box_3d box = graph::Get_scene_box(this->plotter, function_count, grid, graph.view_3d);
+        if (keys.lift != 0) {
+            // Shift + Up / Down: the z range of this picture moves, written into the fields (empty ones too), so it stays
+            const auto [z_from, z_to] = graph::Lift_z_range(box.z_min, box.z_max, keys.lift, io.DeltaTime);
+            graph.z_from = graph::Range_end_text(z_from, box.z_max - box.z_min);
+            graph.z_to = graph::Range_end_text(z_to, box.z_max - box.z_min);
+        }
         this->plotter.Request(grid, &box);
-        const Scene_key key{graph.view_3d, area, box, grid, this->plotter.Get_version(), function_count, this->plotter.Is_busy()};
+        const int min_step = moving ? graph::Step_while_moving(this->full_pieces) : 1;
+        const Scene_key key{graph.view_3d, area, box, grid, this->plotter.Get_version(), function_count, this->plotter.Is_busy(), min_step};
+        bool scene_changed = false;
         if (!this->scene_key || !(*this->scene_key == key) || key.busy) {
-            this->scene = graph::Build_scene(this->plotter, function_count, grid, graph.view_3d, area, box);
+            scene_changed = true;
+            this->scene = graph::Build_scene(this->plotter, function_count, grid, graph.view_3d, area, box, min_step);
             this->scene_key = key;
+            if (min_step == 1) {
+                this->full_pieces = this->scene.size();
+            }
         }
         const bool clean = this->picture_export.Is_picture_frame(!this->plotter.Is_busy(), min, max);
 
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
         draw_list->PushClipRect(min, max, true);
-        draw_list->AddRectFilled(min, max, ImGui::GetColorU32(Colors().graph_background));
         const graph::Box_picture box_picture = graph::Get_box_picture(graph.view_3d, area, box, 5.0);
-        Draw_box_lines_3d(draw_list, box_picture.back, false);
 
-        // Without smoothed edges the triangles of a surface meet without thin gaps between them
-        const ImDrawListFlags flags = draw_list->Flags;
-        draw_list->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+        // The back walls, surfaces and curves: drawn by the graphics card with a depth buffer, so surfaces that cross
+        // each other are right pixel by pixel. Again only when something changed.
         const float thickness = std::max(1.0f, ImGui::GetFontSize() / 7.0f);
-        std::vector<ImVec2> points;
-        for (const graph::Scene_item& item : this->scene) {
-            const ImVec4 color = Curve_color(graph.functions[item.function].color);
-            if (item.kind == graph::Scene_kind::LINE) {
-                draw_list->AddLine(To_imgui(item.points[0]), To_imgui(item.points[1]), ImGui::GetColorU32(color), thickness);
-                continue;
-            }
-            points.clear();
-            for (const graph::Point& point : item.points) {
-                points.push_back(To_imgui(point));
-            }
-            draw_list->AddConvexPolyFilled(points.data(), static_cast<int>(points.size()), Shaded(color, item.shade));
-            for (const auto& [from, to] : item.grid_lines) {
-                draw_list->AddLine(To_imgui(from), To_imgui(to), Shaded(color, item.shade * 0.6), 1.0f);
-            }
+        const ImVec4 background = Colors().graph_background;
+        const float scale = io.DisplayFramebufferScale.x > 0.0f ? io.DisplayFramebufferScale.x : 1.0f;
+        std::vector<float> picture_key = {background.x, background.y, background.z, thickness, scale, size.x, size.y,
+                                          graph.height_colors ? 1.0f : 0.0f, graph.contours ? 1.0f : 0.0f};
+        graph::Mesh_style style;
+        style.line_width = thickness;
+        style.dot_radius = DOT_RADIUS * thickness;
+        style.height_colors = graph.height_colors;
+        style.z_min = box.z_min;
+        style.z_max = box.z_max;
+        style.contour_step = graph.contours ? graph::Nice_step(box.z_max - box.z_min, CONTOUR_COUNT) : 0.0;
+        for (const dGraph::Function& function : graph.functions) {
+            const ImVec4 color = Curve_color(function.color);
+            style.colors.push_back({color.x, color.y, color.z});
+            picture_key.insert(picture_key.end(), {color.x, color.y, color.z});
         }
-        draw_list->Flags = flags;
+        if (scene_changed || picture_key != this->picture_key || this->scene_texture == 0) {
+            graph::Scene_mesh mesh;
+            const ImVec4 edge = Colors().axis;
+            const ImVec4 grid_color = Colors().grid;
+            graph::Add_back_lines(mesh, box_picture.back, area, graph::Pack_color(edge.x, edge.y, edge.z, edge.w),
+                                  graph::Pack_color(grid_color.x, grid_color.y, grid_color.z, grid_color.w));
+            graph::Add_scene(mesh, this->scene, area, style);
+            this->scene_texture = this->scene_canvas.Render(mesh.fill, mesh.lines, size.x, size.y, scale,
+                                                            {background.x, background.y, background.z, 1.0f});
+            this->picture_key = std::move(picture_key);
+        }
+        draw_list->AddImage(ImTextureRef(static_cast<ImTextureID>(this->scene_texture)), min, max, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
 
         Draw_box_lines_3d(draw_list, box_picture.front, true);
         Draw_labels(draw_list, box_picture.labels);

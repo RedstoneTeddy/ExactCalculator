@@ -61,6 +61,9 @@ namespace lang {
         dSettings::Session_settings& Get_settings() { return this->settings; }
         const dSettings::Session_settings& Get_settings() const { return this->settings; }
         const Session& Get_session() const { return this->session; }
+        // A slider of a graph: like typing "a = 2.5", without a line. False while a calculation runs (it would not see
+        // the change), and for a name that is not a variable.
+        bool Set_variable(std::string_view name, const Value& value);
 
         bool Wants_to_exit() const { return this->exit_requested; } // After /exit
 

@@ -65,7 +65,8 @@ namespace lang {
     std::optional<std::vector<Point_part>> Split_point(std::string_view text);
 
     // The trees of a function in a graph. 2D: "y" for a function of x, "x" and "y" for a curve (x(t), y(t)).
-    // 3D ("three_d"): "z" for a surface z = f(x, y), "x", "y" and "z" for a curve (x(t), y(t), z(t)). Throws a
+    // 3D ("three_d"): "z" for a surface z = f(x, y), "x", "y" and "z" for a curve (x(t), y(t), z(t)) or a parametric
+    // surface (x(u, v), y(u, v), z(u, v)): a point of three parts that uses u or v. Throws a
     // Language_error with its place in the whole text, also for a point with the wrong number of parts. A definition
     // (f(x) := ...) is parsed, the caller rejects it.
     struct Graph_trees {
@@ -73,10 +74,37 @@ namespace lang {
         std::shared_ptr<const dLanguage::Node> y; // 2D, and the y of a curve in 3D
         std::shared_ptr<const dLanguage::Node> z; // Only in 3D
         bool Is_curve() const { return this->x != nullptr; }
-        bool Is_space_curve() const { return this->x != nullptr && this->z != nullptr; }
+        bool Is_space_curve() const { return this->x != nullptr && this->z != nullptr && !this->Is_parametric_surface(); }
+        // Three parts that read u or v (not as the variable of a Sum or Integral)
+        bool Is_parametric_surface() const;
         bool Has_definition() const;
     };
     Graph_trees Parse_graph_function(std::string_view text, bool three_d = false);
+    // Whether the text of a 3D function is a parametric surface. False for a text with an error.
+    bool Is_parametric_surface_text(std::string_view text);
+    inline const std::string SURFACE_U = "u";
+    inline const std::string SURFACE_V = "v";
+
+    enum class Relation_kind { EQUAL, LESS, LESS_EQUAL, GREATER, GREATER_EQUAL };
+
+    struct Relation {
+        std::string left;
+        std::size_t left_start = 0;  // Where it starts in the text
+        std::string right;
+        std::size_t right_start = 0;
+        Relation_kind kind = Relation_kind::EQUAL;
+
+        // "y = f(x)": an ordinary function of x after all (its right side)
+        bool Is_function_of_x() const;
+        // The text of the surface whose zeros are the curve: "(left) - (right)"
+        std::string Difference() const;
+    };
+
+    // A function of a 2D graph that is a relation (docs/PLAN.md, section 8.5): exactly one =, ==, <, <=, > or >= outside of all brackets, with
+    // something on both sides. Nothing for other texts, and for a text the tokenizer refuses.
+    std::optional<Relation> Split_relation(std::string_view text);
+    // The error of each side, marked in the whole text, or ""
+    std::string Relation_error(std::string_view text, const Relation& relation);
 
     // "/graph", "/graph3d" or "/graph3" (any case): the commands whose arguments are functions to calculate
     bool Is_graph_command(std::string_view name);

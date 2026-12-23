@@ -57,8 +57,8 @@ namespace {
 namespace graph {
 
     Box_3d Get_box(const dGraph::View_3d& view, double z_min, double z_max) {
-        return Box_3d{view.center_x - view.range, view.center_x + view.range, view.center_y - view.range,
-                      view.center_y + view.range, z_min, z_max};
+        return Box_3d{view.center_x - view.range_x, view.center_x + view.range_x, view.center_y - view.range_y,
+                      view.center_y + view.range_y, z_min, z_max};
     }
 
     Vec3 To_scaled(const Box_3d& box, const Vec3& point) {
@@ -106,14 +106,29 @@ namespace graph {
         const double scaled_x = across * std::cos(view.yaw) + back * std::sin(view.yaw);
         const double scaled_y = -across * std::sin(view.yaw) + back * std::cos(view.yaw);
         dGraph::View_3d moved = view;
-        moved.center_x -= scaled_x * view.range;
-        moved.center_y -= scaled_y * view.range;
+        moved.center_x -= scaled_x * view.range_x;
+        moved.center_y -= scaled_y * view.range_y;
         return moved;
+    }
+
+    dGraph::View_3d With_x_range(const dGraph::View_3d& view, double from, double to) {
+        dGraph::View_3d changed = view;
+        changed.center_x = from / 2.0 + to / 2.0; // Halves first: no overflow near the biggest doubles
+        changed.range_x = std::clamp(to / 2.0 - from / 2.0, dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D);
+        return changed;
+    }
+
+    dGraph::View_3d With_y_range(const dGraph::View_3d& view, double from, double to) {
+        dGraph::View_3d changed = view;
+        changed.center_y = from / 2.0 + to / 2.0;
+        changed.range_y = std::clamp(to / 2.0 - from / 2.0, dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D);
+        return changed;
     }
 
     dGraph::View_3d Zoom_area_3d(const dGraph::View_3d& view, double factor) {
         dGraph::View_3d zoomed = view;
-        zoomed.range = std::clamp(view.range * factor, dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D);
+        zoomed.range_x = std::clamp(view.range_x * factor, dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D);
+        zoomed.range_y = std::clamp(view.range_y * factor, dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D);
         return zoomed;
     }
 
@@ -123,22 +138,54 @@ namespace graph {
         return zoomed;
     }
 
-    Grid_3d Get_grid_3d(const dGraph::View_3d& view) {
-        if (!(view.range > 0.0) || !std::isfinite(view.range)) {
-            return Grid_3d{};
+    dGraph::View_3d Apply_keys_3d(const dGraph::View_3d& view, const Key_motion& keys, double seconds) {
+        const double time = std::clamp(seconds, 0.0, MAX_KEY_SECONDS);
+        dGraph::View_3d moved = view;
+        if (keys.turn != 0 || keys.tilt != 0) {
+            moved.yaw = std::remainder(view.yaw - keys.turn * KEY_TURN_PER_SECOND * time, 2.0 * std::numbers::pi);
+            moved.pitch = std::clamp(view.pitch + keys.tilt * KEY_TILT_PER_SECOND * time, -dGraph::MAX_PITCH_3D, dGraph::MAX_PITCH_3D);
         }
-        const int level = static_cast<int>(std::floor(std::log2(2.0 * view.range / static_cast<double>(MIN_CELLS_3D))));
-        const double step = std::ldexp(1.0, level);
-        const auto first = [&](double center) { return std::floor((center - view.range) / step); };
-        const auto last = [&](double center) { return std::ceil((center + view.range) / step); };
+        // Along the axes, by half the area (2 * range wide) per second
+        moved.center_x += keys.right * KEY_MOVE_PER_SECOND * time * 2.0 * view.range_x;
+        moved.center_y += keys.forward * KEY_MOVE_PER_SECOND * time * 2.0 * view.range_y;
+        if (keys.zoom != 0) {
+            moved = Zoom_area_3d(moved, std::pow(KEY_ZOOM_PER_SECOND, keys.zoom * time));
+        }
+        if (keys.picture != 0) {
+            moved = Zoom_picture_3d(moved, std::pow(1.0 / KEY_ZOOM_PER_SECOND, keys.picture * time));
+        }
+        return moved;
+    }
+
+    std::pair<double, double> Lift_z_range(double z_min, double z_max, int lift, double seconds) {
+        const double shift = lift * KEY_MOVE_PER_SECOND * std::clamp(seconds, 0.0, MAX_KEY_SECONDS) * (z_max - z_min);
+        return {z_min + shift, z_max + shift};
+    }
+
+    Grid_3d Get_grid_3d(const dGraph::View_3d& view) {
+        for (const double range : {view.range_x, view.range_y}) {
+            if (!(range > 0.0) || !std::isfinite(range)) {
+                return Grid_3d{};
+            }
+        }
+        const auto level = [](double range) {
+            return static_cast<int>(std::floor(std::log2(2.0 * range / static_cast<double>(MIN_CELLS_3D))));
+        };
+        const Levels levels{level(view.range_x), level(view.range_y)};
+        const double step_x = std::ldexp(1.0, levels.x);
+        const double step_y = std::ldexp(1.0, levels.y);
+        const double first_x = std::floor((view.center_x - view.range_x) / step_x);
+        const double last_x = std::ceil((view.center_x + view.range_x) / step_x);
+        const double first_y = std::floor((view.center_y - view.range_y) / step_y);
+        const double last_y = std::ceil((view.center_y + view.range_y) / step_y);
         constexpr double MAX_INDEX = 1e15; // Far beyond, the indices would not fit (and doubles could not tell the points apart)
-        for (const double value : {first(view.center_x), last(view.center_x), first(view.center_y), last(view.center_y)}) {
+        for (const double value : {first_x, last_x, first_y, last_y}) {
             if (!(std::fabs(value) < MAX_INDEX)) {
                 return Grid_3d{};
             }
         }
-        return Grid_3d{level, static_cast<std::int64_t>(first(view.center_x)), static_cast<std::int64_t>(last(view.center_x)),
-                       static_cast<std::int64_t>(first(view.center_y)), static_cast<std::int64_t>(last(view.center_y))};
+        return Grid_3d{levels, static_cast<std::int64_t>(first_x), static_cast<std::int64_t>(last_x), static_cast<std::int64_t>(first_y),
+                       static_cast<std::int64_t>(last_y)};
     }
 
     int Coarseness(std::int64_t i, std::int64_t j) {

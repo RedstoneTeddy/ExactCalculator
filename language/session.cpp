@@ -46,6 +46,16 @@ namespace lang {
         this->random = evaluation.random;
     }
 
+    bool Session::Set_variable(std::string_view name, const Value& value) {
+        if (!this->variables->values.contains(name)) {
+            return false;
+        }
+        auto next = std::make_shared<Variables>(*this->variables);
+        next->values.insert_or_assign(std::string(name), value);
+        this->variables = std::move(next);
+        return true;
+    }
+
     bool Session::Delete_name(std::string_view name) {
         const bool is_variable = this->variables->values.contains(name);
         if (!is_variable && !this->variables->functions.contains(name)) {

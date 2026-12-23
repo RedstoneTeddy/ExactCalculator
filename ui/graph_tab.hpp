@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -9,8 +10,11 @@
 #include "imgui/imgui.h"
 
 #include "../engine/window.hpp"
+#include "../graph/areas.hpp"
 #include "../graph/markers.hpp"
 #include "../graph/plotter.hpp"
+#include "../graph/plotter_3d.hpp"
+#include "../graph/relations.hpp"
 #include "../language/console.hpp"
 #include "graph_tools.hpp"
 
@@ -37,12 +41,36 @@ namespace ui {
         int console_number;
         int graph_id;
         graph::Plotter plotter;
+        // Relations like x^2 + y^2 = 4 or y < x^2 (docs/PLAN.md, section 8.5): left - right as a surface on the
+        // lattice of the visible area. "relations": of each function, nothing for a function of x.
+        graph::Plotter_3d relation_plotter;
+        std::vector<std::optional<lang::Relation>> relations;
+        std::vector<std::string> errors;       // Of both plotters, for the list of functions
+        std::vector<std::string> slider_names; // Of both plotters
+        graph::Grid_3d relation_grid;          // Of the last request
         bool focus_window = true;
         bool used_wheel = false;
+        Slider_panel slider_panel;
+        bool keys_held = false; // A key moves the view (Read_graph_keys): the frames must keep coming
         std::optional<std::size_t> focus_function; // A new function gets the keyboard
         Picture_export picture_export;
+        Range_fields range_fields;            // x from / to, y from / to
+        graph::Screen_area last_area;         // Of the last frame: the fields are drawn before the graph
+        // The integral of each function with "Area" on (null for the others), and its text in the sidebar
+        std::vector<std::unique_ptr<graph::Area_integral>> areas;
+        std::vector<Area_text> area_texts;
+        dNumber::Output_settings area_output{};
 
-        void Draw_functions(dGraph::Graph& graph, const lang::Variables& variables);
+        void Update_areas(const dGraph::Graph& graph, lang::Console& console);
+        // The shaded areas under the curves, and their integrals ("labels": the texts in the graph, after the curves)
+        void Draw_areas(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
+                        ImDrawList* draw_list, bool labels);
+
+        void Set_inputs(const dGraph::Graph& graph, lang::Console& console);
+        bool Is_calculating() const { return this->plotter.Is_busy() || this->relation_plotter.Is_busy(); }
+        // The shaded regions ("lines" false) or the lines of the relations
+        void Draw_relations(const dGraph::Graph& graph, const graph::Screen_area& area, ImDrawList* draw_list, bool lines);
+        void Draw_functions(dGraph::Graph& graph, const lang::Variables& variables, lang::Console& console);
         void Draw_canvas(dGraph::Graph& graph);
         // The zeros, crossings, minima and maxima, and the exact value of the one under the mouse
         void Draw_markers(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,

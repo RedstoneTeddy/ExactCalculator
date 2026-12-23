@@ -16,16 +16,17 @@ namespace graph {
     struct Plotter_3d::Job {
         struct Point {
             std::size_t function = 0;
-            std::int64_t i = 0; // The index of x, or of t for a curve
-            std::int64_t j = 0; // The index of y (not for a curve)
+            std::int64_t i = 0; // The index of x, of t for a curve, or of u for a parametric surface
+            std::int64_t j = 0; // The index of y, or of v (not for a curve)
         };
         std::vector<std::shared_ptr<const dLanguage::Node>> trees_x;
         std::vector<std::shared_ptr<const dLanguage::Node>> trees_y;
         std::vector<std::shared_ptr<const dLanguage::Node>> trees_z;
         std::vector<std::optional<std::pair<num::Number, num::Number>>> t_ranges;
+        std::vector<std::optional<std::array<std::pair<num::Number, num::Number>, 2>>> uv_ranges; // Parametric surfaces
         std::shared_ptr<const lang::Variables> variables;
         dNumber::Precision precision;
-        int level = 0;
+        Levels level;
         std::vector<Point> points;
         std::atomic<bool> cancel = false;
 
@@ -47,13 +48,13 @@ namespace {
     constexpr std::size_t MAX_SAMPLES_PER_LEVEL = 400'000;  // More (after moving far) and the level starts empty
     constexpr std::size_t HAND_OVER_EVERY = 64;             // The thread hands over points in pieces of this size
 
-    Sample Calculate_surface_point(const Node& tree, lang::Variables& variables, const dNumber::Precision& precision, int level,
+    Sample Calculate_surface_point(const Node& tree, lang::Variables& variables, const dNumber::Precision& precision, graph::Levels level,
                                    std::int64_t i, std::int64_t j, const std::atomic<bool>* cancel) {
-        variables.values.insert_or_assign(graph::SURFACE_X, lang::Value(graph::Sample_x_number(level, i)));
-        variables.values.insert_or_assign(graph::SURFACE_Y, lang::Value(graph::Sample_x_number(level, j)));
+        variables.values.insert_or_assign(graph::SURFACE_X, lang::Value(graph::Sample_x_number(level.x, i)));
+        variables.values.insert_or_assign(graph::SURFACE_Y, lang::Value(graph::Sample_x_number(level.y, j)));
         // The same random numbers at the same point, so Random() does not change on every redraw
         const std::mt19937_64 random(static_cast<std::uint64_t>(i) * 2654435761u + static_cast<std::uint64_t>(j) * 40503u
-                                     + static_cast<std::uint64_t>(level));
+                                     + static_cast<std::uint64_t>(level.x) * 97u + static_cast<std::uint64_t>(level.y));
         Sample sample;
         try {
             graph::Add_sample_values(lang::Evaluate(tree, variables, precision, random, cancel).value, sample);
@@ -86,6 +87,28 @@ namespace {
         }
     }
 
+    // {x, y, z} of a parametric surface at u index i, v index j, or empty where it has no value
+    Sample Calculate_param_point(const Node& x_tree, const Node& y_tree, const Node& z_tree, lang::Variables& variables,
+                                 const dNumber::Precision& precision, const std::array<std::pair<num::Number, num::Number>, 2>& ranges,
+                                 std::int64_t i, std::int64_t j, const std::atomic<bool>* cancel) {
+        variables.values.insert_or_assign(lang::SURFACE_U, lang::Value(graph::Curve_t(ranges[0], i, graph::PARAM_CELLS, precision)));
+        variables.values.insert_or_assign(lang::SURFACE_V, lang::Value(graph::Curve_t(ranges[1], j, graph::PARAM_CELLS, precision)));
+        const std::mt19937_64 random(static_cast<std::uint64_t>(i) * 2654435761u + static_cast<std::uint64_t>(j) * 40503u);
+        try {
+            const auto coordinate = [&](const Node& tree) {
+                return graph::Single_coordinate(lang::Evaluate(tree, variables, precision, random, cancel).value);
+            };
+            const std::optional<double> x = coordinate(x_tree);
+            const std::optional<double> y = coordinate(y_tree);
+            const std::optional<double> z = coordinate(z_tree);
+            return x && y && z ? Sample{*x, *y, *z} : Sample{};
+        } catch (const num::Cancelled_error&) {
+            throw;
+        } catch (const std::exception&) {
+            return Sample{};
+        }
+    }
+
     void Run_job(const std::shared_ptr<graph::Plotter_3d::Job>& job) {
         lang::Variables variables = *job->variables; // Own copy: x, y and t change for every point
         std::vector<Point> points;
@@ -102,7 +125,13 @@ namespace {
         };
         try {
             for (const Point& point : job->points) {
-                if (job->trees_x[point.function]) {
+                if (job->uv_ranges[point.function]) {
+                    samples.push_back(Calculate_param_point(*job->trees_x[point.function], *job->trees_y[point.function],
+                                                            *job->trees_z[point.function], variables, job->precision,
+                                                            *job->uv_ranges[point.function], point.i, point.j, &job->cancel));
+                    graph::Restore_variable(variables, *job->variables, lang::SURFACE_U);
+                    graph::Restore_variable(variables, *job->variables, lang::SURFACE_V);
+                } else if (job->trees_x[point.function]) {
                     samples.push_back(Calculate_curve_point(*job->trees_x[point.function], *job->trees_y[point.function],
                                                             *job->trees_z[point.function], variables, job->precision,
                                                             *job->t_ranges[point.function], point.i, &job->cancel));
@@ -146,6 +175,8 @@ namespace graph {
         this->trees_z.assign(count, nullptr);
         this->t_from.assign(count, nullptr);
         this->t_to.assign(count, nullptr);
+        this->parametric.assign(count, false);
+        this->uv_ends.assign(count, {});
         this->parse_errors.assign(count, "");
         for (std::size_t k = 0; k < count; k++) {
             const std::string& text = functions[k].text;
@@ -163,7 +194,13 @@ namespace graph {
                     }
                     throw lang::Language_error("Define functions in the console, then draw them here: f(x, y)", definition->operator_span);
                 }
-                if (parsed.Is_space_curve()) {
+                if (parsed.Is_parametric_surface()) {
+                    this->uv_ends[k] = {Parse_range_end(functions[k].u_from, "u from"), Parse_range_end(functions[k].u_to, "u to"),
+                                        Parse_range_end(functions[k].v_from, "v from"), Parse_range_end(functions[k].v_to, "v to")};
+                    this->parametric[k] = true;
+                    this->trees_x[k] = parsed.x;
+                    this->trees_y[k] = parsed.y;
+                } else if (parsed.Is_space_curve()) {
                     this->t_from[k] = Parse_range_end(functions[k].t_from, "t from");
                     this->t_to[k] = Parse_range_end(functions[k].t_to, "t to");
                     this->trees_x[k] = parsed.x;
@@ -173,9 +210,10 @@ namespace graph {
             } catch (const lang::Language_error& e) {
                 this->parse_errors[k] = lang::Mark_in_input(text, e.Get_span(), e.what());
             } catch (const std::runtime_error& e) {
-                this->parse_errors[k] = e.what(); // An end of t
+                this->parse_errors[k] = e.what(); // An end of t, u or v
             }
             if (!this->parse_errors[k].empty()) {
+                this->parametric[k] = false;
                 this->trees_x[k] = nullptr;
                 this->trees_y[k] = nullptr;
                 this->trees_z[k] = nullptr;
@@ -195,6 +233,8 @@ namespace graph {
             return; // The usual case: nothing changed since the last frame
         }
         if (!same_functions) {
+            // First the thread: what it finished is filed with the old functions, before they are replaced
+            this->Stop_job();
             this->inputs = functions;
             this->precision = new_precision;
             this->Parse_inputs(functions);
@@ -221,23 +261,48 @@ namespace graph {
         if (!same_z || !same_variables || !same_functions) {
             this->Evaluate_z_range();
         }
-        // What the functions use: a surface does not see the x and y of the console, a curve not its t
+        // What the functions use: a surface does not see the x and y of the console, a curve not its t, a
+        // parametric surface not its u and v
         std::vector<std::shared_ptr<const Node>> surface_trees;
         std::vector<std::shared_ptr<const Node>> curve_trees;
+        std::vector<std::shared_ptr<const Node>> param_trees;
+        std::vector<std::shared_ptr<const Node>> end_trees; // Ends of t, u and v see everything
         for (std::size_t k = 0; k < this->trees_z.size(); k++) {
-            if (this->trees_x[k]) {
+            if (this->parametric[k]) {
+                param_trees.insert(param_trees.end(), {this->trees_x[k], this->trees_y[k], this->trees_z[k]});
+                end_trees.insert(end_trees.end(), this->uv_ends[k].begin(), this->uv_ends[k].end());
+            } else if (this->trees_x[k]) {
                 curve_trees.insert(curve_trees.end(), {this->trees_x[k], this->trees_y[k], this->trees_z[k]});
             } else {
                 surface_trees.push_back(this->trees_z[k]);
             }
-            surface_trees.insert(surface_trees.end(), {this->t_from[k], this->t_to[k]}); // Ends of t see everything
+            end_trees.insert(end_trees.end(), {this->t_from[k], this->t_to[k]});
         }
-        const std::string used = this->variables ? Used_values(surface_trees, *this->variables, {SURFACE_X, SURFACE_Y}) + "|"
-                                                       + Used_values(curve_trees, *this->variables, {CURVE_VARIABLE})
-                                                 : "";
+        const std::vector<std::string> surface_names{SURFACE_X, SURFACE_Y};
+        const std::vector<std::string> curve_names{CURVE_VARIABLE};
+        const std::vector<std::string> param_names{lang::SURFACE_U, lang::SURFACE_V};
+        const std::vector<std::string> no_names;
+        const std::array groups{std::pair(&surface_trees, &surface_names), std::pair(&curve_trees, &curve_names),
+                                std::pair(&param_trees, &param_names), std::pair(&end_trees, &no_names)};
+        std::string used;
+        if (this->variables) {
+            for (const auto& [trees, names] : groups) {
+                used += Used_values(*trees, *this->variables, *names) + "|";
+            }
+        }
         if (!same_functions || used != this->used_values) {
             this->used_values = used;
-            this->Start_over();
+            this->Start_over(same_functions);
+            this->slider_names.clear();
+            if (this->variables) {
+                for (const auto& [trees, names] : groups) {
+                    const std::vector<std::string> found = Number_variables(*trees, *this->variables, *names);
+                    this->slider_names.insert(this->slider_names.end(), found.begin(), found.end());
+                }
+                std::ranges::sort(this->slider_names);
+                const auto [first, last] = std::ranges::unique(this->slider_names);
+                this->slider_names.erase(first, last);
+            }
         }
         this->has_input = true;
     }
@@ -282,18 +347,66 @@ namespace graph {
     }
 
     bool Plotter_3d::Is_curve(std::size_t function) const {
-        return function < this->trees_x.size() && this->trees_x[function] != nullptr;
+        return function < this->trees_x.size() && this->trees_x[function] != nullptr && !this->parametric[function];
     }
 
-    void Plotter_3d::Start_over() {
+    bool Plotter_3d::Is_parametric(std::size_t function) const {
+        return function < this->parametric.size() && this->parametric[function];
+    }
+
+    void Plotter_3d::Drop_previous() {
+        this->previous_samples.clear();
+        this->previous_curve_samples.clear();
+        this->previous_param_samples.clear();
+    }
+
+    void Plotter_3d::Start_over(bool keep_old) {
+        this->Update(); // A job that is done: its points are a whole picture
         this->Stop_job();
+        if (keep_old && this->previous_samples.size() == this->samples.size()) {
+            // A picture is still coming: its new points over the old ones
+            for (std::size_t function = 0; function < this->samples.size(); function++) {
+                for (auto& [level, points] : this->samples[function]) {
+                    for (auto& [index, sample] : points) {
+                        this->previous_samples[function][level].insert_or_assign(index, std::move(sample));
+                    }
+                }
+                for (auto& [index, sample] : this->curve_samples[function]) {
+                    this->previous_curve_samples[function].insert_or_assign(index, std::move(sample));
+                }
+                for (auto& [index, sample] : this->param_samples[function]) {
+                    this->previous_param_samples[function].insert_or_assign(index, std::move(sample));
+                }
+            }
+        } else if (keep_old) {
+            this->previous_samples = std::move(this->samples);
+            this->previous_curve_samples = std::move(this->curve_samples);
+            this->previous_param_samples = std::move(this->param_samples);
+        } else {
+            this->Drop_previous();
+        }
         this->version++;
         this->samples.assign(this->trees_z.size(), {});
         this->curve_samples.assign(this->trees_z.size(), {});
+        this->param_samples.assign(this->trees_z.size(), {});
         this->errors = this->parse_errors;
         this->t_ranges.assign(this->trees_z.size(), std::nullopt);
+        this->uv_ranges.assign(this->trees_z.size(), std::nullopt);
         for (std::size_t k = 0; k < this->trees_z.size(); k++) {
             if (!this->trees_x[k] || !this->variables) {
+                continue;
+            }
+            if (this->parametric[k]) {
+                const std::array<const char*, 4> names{"u from", "u to", "v from", "v to"};
+                std::vector<num::Number> ends;
+                for (std::size_t e = 0; e < 4 && ends.size() == e; e++) {
+                    if (const auto end = Evaluate_range_end(*this->uv_ends[k][e], *this->variables, this->precision, names[e], this->errors[k])) {
+                        ends.push_back(*end);
+                    }
+                }
+                if (ends.size() == 4) {
+                    this->uv_ranges[k] = std::array{std::pair(ends[0], ends[1]), std::pair(ends[2], ends[3])};
+                }
                 continue;
             }
             const std::optional<num::Number> from = Evaluate_range_end(*this->t_from[k], *this->variables, this->precision, "t from", this->errors[k]);
@@ -318,11 +431,11 @@ namespace graph {
         this->job.reset();
     }
 
-    void Plotter_3d::Use_level(int level) {
+    void Plotter_3d::Use_level(Levels level) {
         std::erase(this->level_order, level);
         this->level_order.push_back(level);
         while (this->level_order.size() > MAX_LEVELS) {
-            const int oldest = this->level_order.front();
+            const Levels oldest = this->level_order.front();
             this->level_order.erase(this->level_order.begin());
             for (auto& levels : this->samples) {
                 levels.erase(oldest);
@@ -406,6 +519,24 @@ namespace graph {
             return std::max(std::llabs(a.i - middle_x), std::llabs(a.j - middle_y))
                  < std::max(std::llabs(b.i - middle_x), std::llabs(b.j - middle_y));
         });
+        // Parametric surfaces: their whole lattice, coarse points first (they do not depend on the view)
+        std::vector<Point> param_points;
+        for (std::size_t function = 0; function < this->trees_z.size(); function++) {
+            if (!this->Is_parametric(function) || !this->uv_ranges[function]) {
+                continue;
+            }
+            const Level_samples& done = this->param_samples[function];
+            for (std::int64_t i = 0; i <= PARAM_CELLS; i++) {
+                for (std::int64_t j = 0; j <= PARAM_CELLS; j++) {
+                    if (!done.contains({i, j})) {
+                        param_points.push_back(Point{function, i, j});
+                    }
+                }
+            }
+        }
+        std::ranges::stable_sort(param_points, [](const Point& a, const Point& b) {
+            return Coarseness(a.i, a.j) > Coarseness(b.i, b.j);
+        });
         // Curves: their first points before the surfaces (they are few), more points after them
         std::vector<Point> curve_start;
         std::vector<Point> curve_more;
@@ -419,10 +550,12 @@ namespace graph {
             }
         }
         std::vector<Point> points = std::move(curve_start);
+        points.insert(points.end(), param_points.begin(), param_points.end());
         points.insert(points.end(), surface_points.begin(), surface_points.end());
         points.insert(points.end(), curve_more.begin(), curve_more.end());
         if (points.empty() && !this->job) {
             this->missing = 0;
+            this->Drop_previous(); // All the new points are there
             return;
         }
         this->Stop_job(); // The old job worked on another grid; what it finished is kept
@@ -435,6 +568,7 @@ namespace graph {
         new_job->trees_y = this->trees_y;
         new_job->trees_z = this->trees_z;
         new_job->t_ranges = this->t_ranges;
+        new_job->uv_ranges = this->uv_ranges;
         new_job->variables = this->variables;
         new_job->precision = this->precision;
         new_job->level = grid.level;
@@ -460,7 +594,9 @@ namespace graph {
             if (point.function >= this->samples.size()) {
                 continue;
             }
-            if (this->trees_x[point.function]) {
+            if (this->parametric[point.function]) {
+                this->param_samples[point.function][{point.i, point.j}] = std::move(finished[k]);
+            } else if (this->trees_x[point.function]) {
                 this->curve_samples[point.function][point.i] = std::move(finished[k]);
             } else {
                 this->samples[point.function][this->job->level][{point.i, point.j}] = std::move(finished[k]);
@@ -482,19 +618,24 @@ namespace graph {
             this->thread.join();
             this->Take_results();
             this->job.reset();
+            this->Drop_previous();
         }
     }
 
-    const Sample* Plotter_3d::Find(std::size_t function, int level, std::int64_t i, std::int64_t j) const {
-        if (function >= this->samples.size()) {
-            return nullptr;
-        }
-        const auto found_level = this->samples[function].find(level);
-        if (found_level == this->samples[function].end()) {
-            return nullptr;
-        }
-        const auto found = found_level->second.find({i, j});
-        return found == found_level->second.end() ? nullptr : &found->second;
+    const Sample* Plotter_3d::Find(std::size_t function, Levels level, std::int64_t i, std::int64_t j) const {
+        const auto find_in = [&](const std::vector<std::map<Levels, Level_samples>>& all) -> const Sample* {
+            if (function >= all.size()) {
+                return nullptr;
+            }
+            const auto found_level = all[function].find(level);
+            if (found_level == all[function].end()) {
+                return nullptr;
+            }
+            const auto found = found_level->second.find({i, j});
+            return found == found_level->second.end() ? nullptr : &found->second;
+        };
+        const Sample* found = find_in(this->samples);
+        return found != nullptr ? found : find_in(this->previous_samples);
     }
 
     std::optional<int> Plotter_3d::Get_done_step(std::size_t function, const Grid_3d& grid) const {
@@ -521,7 +662,47 @@ namespace graph {
     }
 
     const std::map<std::int64_t, Sample>* Plotter_3d::Find_curve(std::size_t function) const {
-        return this->Is_curve(function) && function < this->curve_samples.size() ? &this->curve_samples[function] : nullptr;
+        if (!this->Is_curve(function) || function >= this->curve_samples.size()) {
+            return nullptr;
+        }
+        // While the new points come: the whole old curve, not half of each
+        if (function < this->previous_curve_samples.size() && !this->previous_curve_samples[function].empty()) {
+            return &this->previous_curve_samples[function];
+        }
+        return &this->curve_samples[function];
+    }
+
+    const Sample* Plotter_3d::Find_param(std::size_t function, std::int64_t i, std::int64_t j) const {
+        if (!this->Is_parametric(function)) {
+            return nullptr;
+        }
+        for (const auto* all : {&this->param_samples, &this->previous_param_samples}) {
+            if (function < all->size()) {
+                const auto found = (*all)[function].find({i, j});
+                if (found != (*all)[function].end()) {
+                    return &found->second;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    std::optional<int> Plotter_3d::Get_param_done_step(std::size_t function) const {
+        if (!this->Is_parametric(function)) {
+            return std::nullopt;
+        }
+        for (int step = 1; step <= COARSEST_STEP_3D; step *= 2) {
+            bool complete = true;
+            for (std::int64_t i = 0; i <= PARAM_CELLS && complete; i += step) {
+                for (std::int64_t j = 0; j <= PARAM_CELLS && complete; j += step) {
+                    complete = this->Find_param(function, i, j) != nullptr;
+                }
+            }
+            if (complete) {
+                return step;
+            }
+        }
+        return std::nullopt;
     }
 
     double Plotter_3d::Get_progress() const {

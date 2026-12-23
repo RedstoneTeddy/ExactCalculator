@@ -131,6 +131,10 @@ namespace lang {
         this->undo_step.reset();
     }
 
+    bool Console::Set_variable(std::string_view name, const Value& value) {
+        return !this->worker.Is_busy() && this->session.Set_variable(name, value);
+    }
+
     Session_state Console::Get_state() const {
         return Session_state{this->session.Get_variables(), this->session.Get_last_input(), this->session.Get_last_losses(),
                              this->settings, this->lines, this->inputs, this->name, this->graphs};
@@ -159,6 +163,7 @@ namespace lang {
         for (dGraph::Graph& graph : state.graphs) {
             graph.view = {}; // Moving around in a graph is no work
             graph.view_3d = {};
+            graph.sliders = {}; // The range of a slider is like the view (its value is a variable, and that is work)
         }
         return Session_to_json(state);
     }

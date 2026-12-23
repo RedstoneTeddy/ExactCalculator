@@ -39,6 +39,12 @@ namespace graph {
     std::string Used_values(const std::vector<std::shared_ptr<const dLanguage::Node>>& trees, const lang::Variables& variables,
                             const std::vector<std::string>& graph_variables);
 
+    // The variables of the console that the trees use and that are one real number, so a slider can change them
+    // (docs/PLAN.md, section 8.3). Also inside user functions they call, but not their parameters, not names that
+    // Sum or Integral bind ("k=1"), not "graph_variables" (x, y, t), not ans. Sorted.
+    std::vector<std::string> Number_variables(const std::vector<std::shared_ptr<const dLanguage::Node>>& trees,
+                                              const lang::Variables& variables, const std::vector<std::string>& graph_variables);
+
     // The tree of an end of a range, like "2*Pi" of "t from". Throws std::runtime_error "t from: <the marked error>".
     std::shared_ptr<const dLanguage::Node> Parse_range_end(const std::string& text, const std::string& name);
     // Its value with the variables of the console. Nothing, and "error" set ("t from: ..."), when it has no single

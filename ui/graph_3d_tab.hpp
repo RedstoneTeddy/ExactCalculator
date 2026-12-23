@@ -7,6 +7,7 @@
 
 #include "imgui/imgui.h"
 
+#include "../engine/scene_canvas.hpp"
 #include "../engine/window.hpp"
 #include "../graph/plotter_3d.hpp"
 #include "../graph/scene_3d.hpp"
@@ -34,6 +35,8 @@ namespace ui {
         graph::Plotter_3d plotter;
         bool focus_window = true;
         bool used_wheel = false;
+        Slider_panel slider_panel;
+        bool keys_held = false; // A key moves the view (Read_graph_keys): the frames must keep coming
         std::optional<std::size_t> focus_function; // A new function gets the keyboard
         Picture_export picture_export;
 
@@ -46,12 +49,21 @@ namespace ui {
             std::uint64_t version = 0;
             std::size_t function_count = 0;
             bool busy = false; // Made while points came in: made again in the next frame
+            int min_step = 1;  // Coarser while the view moves
             bool operator==(const Scene_key& other) const;
         };
         std::optional<Scene_key> scene_key;
         std::vector<graph::Scene_item> scene;
+        std::size_t full_pieces = 0; // Of the last scene with every line, to choose the step while the view moves
+        // The picture of the scene, drawn by the graphics card with a depth buffer: made again when the scene or
+        // the colors change
+        engine::Scene_canvas scene_canvas;
+        GLuint scene_texture = 0;
+        std::vector<float> picture_key;
 
-        void Draw_functions(dGraph::Graph& graph, const lang::Variables& variables);
+        Range_fields range_fields; // x from / to, y from / to
+
+        void Draw_functions(dGraph::Graph& graph, const lang::Variables& variables, lang::Console& console);
         void Draw_canvas(dGraph::Graph& graph);
         // The point under the mouse, with its x, y and z at the top left
         void Draw_trace(const dGraph::Graph& graph, const graph::Box_3d& box, const graph::Screen_area& area, ImDrawList* draw_list);

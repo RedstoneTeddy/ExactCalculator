@@ -16,7 +16,7 @@
 namespace {
     constexpr ImGuiTableFlags TABLE_FLAGS = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
 
-    const std::array<std::pair<const char*, const char*>, 23> KEYS = {{
+    const std::array<std::pair<const char*, const char*>, 27> KEYS = {{
         {"Enter", "Calculate the line"},
         {"Tab", "Complete a name or command (a list when several fit: Up, Down, Enter)"},
         {"* + ^ % first", "Typed into an empty line, they start with ans: * 2 is ans * 2"},
@@ -30,9 +30,13 @@ namespace {
         {"Right-click a tab", "Give the console a name"},
         {"Drag a graph", "Move the visible area"},
         {"Wheel on a graph", "Zoom at the mouse (with Shift only x, with Ctrl only y)"},
+        {"Arrows, E, Q", "On a graph: move, zoom (the graph tab must have the keyboard: click it)"},
         {"Mouse on a graph", "The y of every curve. On a mark: the exact zero or crossing."},
         {"Drag a 3D graph", "Turn it (with Shift: move the x-y area)"},
         {"Wheel on a 3D graph", "Show more or less of x and y (with Ctrl: a bigger picture)"},
+        {"W A S D", "Turn a 3D graph"},
+        {"E, Q on a 3D graph", "Show less or more of x and y (with Shift: a bigger or smaller picture)"},
+        {"Arrows on a 3D graph", "Move along x (Left, Right) and y (Up, Down); Shift+Up, Down: along z"},
         {"Drop a file", "Load a session file into a tab"},
         {"Ctrl+T", "New console tab"},
         {"Ctrl+,", "Settings"},

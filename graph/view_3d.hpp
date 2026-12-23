@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -57,18 +58,35 @@ namespace graph {
     dGraph::View_3d Turn_3d(const dGraph::View_3d& view, double dx, double dy);
     // Shift + drag: the x-y plane under the mouse moves with it
     dGraph::View_3d Move_3d(const dGraph::View_3d& view, const Screen_area& area, double dx, double dy);
+    // The fields "x from" / "to" and "y from" / "to": that axis shows from "from" to "to" (from < to)
+    dGraph::View_3d With_x_range(const dGraph::View_3d& view, double from, double to);
+    dGraph::View_3d With_y_range(const dGraph::View_3d& view, double from, double to);
     // The mouse wheel: factor > 1 shows more of the x-y area (new points are needed)
     dGraph::View_3d Zoom_area_3d(const dGraph::View_3d& view, double factor);
     // Ctrl + wheel: factor > 1 makes the picture bigger (no new points)
     dGraph::View_3d Zoom_picture_3d(const dGraph::View_3d& view, double factor);
 
-    // A surface is calculated at x = i * 2^level, y = j * 2^level for whole i and j (exact fractions, like 2D), so
-    // moving keeps the points. The level gives MIN_CELLS_3D to 2 * MIN_CELLS_3D cells across the area.
+    // The keys (W A S D, Q E, the arrows, see Key_motion) held for "seconds". The arrows move along the axes, however
+    // the graph is turned: Right and Left along x, Up and Down along y. "lift" (z) is not used here (Lift_z_range).
+    constexpr double KEY_TURN_PER_SECOND = 1.5; // Radians: a full turn in about 4 seconds
+    constexpr double KEY_TILT_PER_SECOND = 1.0;
+    dGraph::View_3d Apply_keys_3d(const dGraph::View_3d& view, const Key_motion& keys, double seconds);
+    // Shift + Up / Down: the z range moved by half its height per second ("lift" 1 is up)
+    std::pair<double, double> Lift_z_range(double z_min, double z_max, int lift, double seconds);
+
+    // A surface is calculated at x = i * 2^level.x, y = j * 2^level.y for whole i and j (exact fractions, like 2D),
+    // so moving keeps the points. Each level gives MIN_CELLS_3D to 2 * MIN_CELLS_3D cells along its axis, so a long
+    // x range and a short y range both get enough points.
     constexpr std::int64_t MIN_CELLS_3D = 48;
     // The thread calculates every COARSEST_STEP_3D-th point first, then every half of that, ... down to every point
     constexpr int COARSEST_STEP_3D = 16;
+    struct Levels {
+        int x = 0;
+        int y = 0;
+        auto operator<=>(const Levels& other) const = default;
+    };
     struct Grid_3d {
-        int level = 0;
+        Levels level;
         std::int64_t first_x = 0;
         std::int64_t last_x = -1; // Empty when last < first
         std::int64_t first_y = 0;

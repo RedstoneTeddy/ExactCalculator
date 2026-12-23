@@ -45,6 +45,9 @@ namespace lang {
         const std::mt19937_64& Get_random() const { return this->random; }
 
         bool Delete_name(std::string_view name); // A variable or a function. False if there is none.
+        // A new value for a variable that is there (a slider of a graph). False for a function or a name that is not
+        // a variable.
+        bool Set_variable(std::string_view name, const Value& value);
         void Delete_all();                       // All variables, functions, ans and the /why data
 
         // For saving and loading (session_file.hpp)

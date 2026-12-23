@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@
 
 #include "../data_classes/data_graph.hpp"
 #include "../engine/window.hpp"
+#include "../graph/graph_view.hpp"
 #include "../language/console.hpp"
 #include "colors.hpp"
 
@@ -28,9 +30,15 @@ namespace ui {
         virtual void Save_picture(const engine::Window& window) = 0;
         virtual int Get_console_number() const = 0;
         virtual int Get_graph_id() const = 0;
-        virtual bool Is_busy() const = 0;     // Points are being calculated, or a picture waits to be saved
+        // Points are being calculated, a picture waits to be saved, or a key moves the view: the next frame comes at once
+        virtual bool Is_busy() const = 0;
         virtual bool Used_wheel() const = 0;  // The mouse wheel zoomed the graph in this frame
     };
+
+    // The keys held over the graph window that is drawn now (docs/PLAN.md, section 8.2). Nothing while the window does
+    // not have the keyboard, while a text field is written in, or with Ctrl or Alt (shortcuts of the program).
+    // "three_d": W A S D turn, and Shift changes E, Q, Up and Down. In 2D Shift does not matter.
+    graph::Key_motion Read_graph_keys(bool three_d);
 
     // For Highlighted_input and ImGui::InputText: "user_data" is the std::string of the field, which grows with it
     int Resize_string_callback(ImGuiInputTextCallbackData* data);
@@ -55,10 +63,57 @@ namespace ui {
     // "item": the item of a list, shown as "[1]" when the function gives more than one curve.
     std::string Function_label(const std::string& text, std::optional<std::size_t> item = std::nullopt);
 
+    // What the sidebar shows below the "Area" row of a function: its integral, or an error
+    struct Area_text {
+        std::string text;
+        bool error = false;
+    };
+
     // The list of functions in the sidebar, with "+ Add function". "errors": of each function, from the plotter.
     // "three_d": curves have three parts. "focus_function": a new function gets the keyboard.
+    // "areas" (2D): a function of x gets the row "Area from ... to ...", with this text of each function below it.
     void Draw_function_list(dGraph::Graph& graph, const lang::Variables& variables, const std::vector<std::string>& errors,
-                            bool three_d, std::optional<std::size_t>& focus_function);
+                            bool three_d, std::optional<std::size_t>& focus_function, const std::vector<Area_text>* areas = nullptr);
+
+    // The fields "x from ... to ..." and "y from ... to ..." of a graph tab. They show the visible area; a field that
+    // is written in keeps its text, and gives the new range when it is left after a change. Calculations work, like
+    // in the z fields.
+    class Range_fields {
+    public:
+        struct Change {
+            bool y_axis = false;
+            double from = 0.0;
+            double to = 1.0;
+        };
+        // "ends": x from, x to, y from, y to as they are now
+        std::optional<Change> Draw(const std::array<double, 4>& ends, const lang::Variables& variables);
+
+    private:
+        std::array<std::string, 4> texts;
+        std::optional<std::size_t> editing;
+        std::string error;
+        std::array<double, 4> error_ends{}; // The error is shown until the area changes
+    };
+
+    // The sliders of the variables the functions use (docs/PLAN.md, section 8.3). Dragging one sets the variable in
+    // the console, like typing "a = 2.5"; the play button moves it back and forth. The range of each slider can be
+    // written in below it.
+    class Slider_panel {
+    public:
+        // "names": the plotter's Get_slider_names. "ready": the graph shows the last value completely, so playing
+        // goes on (a slow graph plays slower, but every step is a whole picture).
+        void Draw(dGraph::Graph& graph, lang::Console& console, const std::vector<std::string>& names, bool ready);
+        bool Is_playing() const { return this->playing.has_value(); }
+
+    private:
+        std::optional<std::string> playing; // The name of the variable that plays
+        int direction = 1;
+        double waited = 0.0;                // Seconds since the last step of playing
+        std::map<std::string, std::array<std::string, 2>, std::less<>> range_texts; // "from" and "to" of each slider
+        std::optional<std::pair<std::string, std::size_t>> editing;               // The range field written in
+        std::string error;
+        std::string error_name;
+    };
 
     // "Export PNG": the dialog, then a frame without the mouse coordinates, then the pixels of that frame
     class Picture_export {

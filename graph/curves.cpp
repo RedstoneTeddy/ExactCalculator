@@ -26,7 +26,10 @@ namespace {
         std::vector<graph::Polyline> lines;
         graph::Polyline line;
         const auto finish = [&] {
-            if (line.size() >= 2) {
+            const auto same = [&](const graph::Point& point) { return point.x == line[0].x && point.y == line[0].y; };
+            if (line.size() >= 2 && std::ranges::all_of(line, same)) {
+                lines.push_back({line[0]}); // It stays at one place, like (1, 2): a dot
+            } else if (line.size() >= 2) {
                 lines.push_back(std::move(line));
             }
             line.clear();

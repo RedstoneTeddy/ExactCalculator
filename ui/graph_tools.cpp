@@ -5,6 +5,9 @@
 #include <cstring>
 
 #include "../graph/curves.hpp"
+#include "../graph/evaluation.hpp"
+#include "../graph/relations.hpp"
+#include "../graph/sliders.hpp"
 #include "../language/commands.hpp"
 #include "../utilities/file_handler.hpp"
 #include "../utilities/png_file.hpp"
@@ -13,11 +16,35 @@
 // "Library-private" functions
 namespace {
     const char* const EXPORT_TITLE = "Export PNG";
+    constexpr std::int32_t FIELD_DIGITS = 16; // A double has about 16
+    constexpr double MAX_PLAY_STEP = 0.1;     // Seconds: a slow graph plays slower instead of jumping
+
+    // The value of a field like "x from", or nothing with "error" set
+    std::optional<double> Field_value(const std::string& text, const std::string& name, const lang::Variables& variables,
+                                      std::string& error) {
+        try {
+            const auto tree = graph::Parse_range_end(text, name);
+            const std::optional<num::Number> number = graph::Evaluate_range_end(*tree, variables, graph::Graph_precision(FIELD_DIGITS),
+                                                                                name, error);
+            if (!number) {
+                return std::nullopt;
+            }
+            const double value = number->To_double();
+            if (!std::isfinite(value)) {
+                error = name + " is too big";
+                return std::nullopt;
+            }
+            return value;
+        } catch (const std::runtime_error& parse_error) {
+            error = parse_error.what();
+            return std::nullopt;
+        }
+    }
 
     // One function: color, shown or not, the text and a button to remove it, the range of t for a curve, the error.
     // Returns true when it is removed.
     bool Draw_function_row(dGraph::Function& function, std::size_t index, const lang::Variables& variables, const std::string& error,
-                           bool three_d, std::optional<std::size_t>& focus_function) {
+                           bool three_d, std::optional<std::size_t>& focus_function, const ui::Area_text* area) {
         ImGui::PushID(static_cast<int>(index));
 
         // The color: a click chooses another one
@@ -59,24 +86,62 @@ namespace {
         }
         ImGui::SetItemTooltip("Remove this function");
 
-        // A curve (x(t), y(t)), or (x(t), y(t), z(t)) in 3D: the range of t
+        // A curve (x(t), y(t)), or (x(t), y(t), z(t)) in 3D: the range of t. A parametric surface: the ranges of u and v.
         const auto parts = lang::Split_point(function.text);
         if (parts && parts->size() == (three_d ? 3u : 2u)) {
             const float indent = ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f;
             const float field_width = ImGui::GetFontSize() * 5.0f;
+            const auto range_row = [&](const char* name, std::string& from, const char* from_hint, std::string& to, const char* to_hint) {
+                ImGui::PushID(name);
+                ImGui::AlignTextToFramePadding();
+                ImGui::Text("%s from", name);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(field_width);
+                ui::Highlighted_input("##from", from_hint, from, ImGuiInputTextFlags_None, ui::Resize_string_callback, &from, variables,
+                                      std::nullopt);
+                ImGui::SameLine();
+                ImGui::TextUnformatted("to");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(field_width);
+                ui::Highlighted_input("##to", to_hint, to, ImGuiInputTextFlags_None, ui::Resize_string_callback, &to, variables, std::nullopt);
+                ImGui::PopID();
+            };
             ImGui::Indent(indent);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("t from");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(field_width);
-            ui::Highlighted_input("##from", "0", function.t_from, ImGuiInputTextFlags_None, ui::Resize_string_callback, &function.t_from,
-                                  variables, std::nullopt);
-            ImGui::SameLine();
-            ImGui::TextUnformatted("to");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(field_width);
-            ui::Highlighted_input("##to", "2*Pi", function.t_to, ImGuiInputTextFlags_None, ui::Resize_string_callback, &function.t_to,
-                                  variables, std::nullopt);
+            if (three_d && lang::Is_parametric_surface_text(function.text)) {
+                range_row("u", function.u_from, "0", function.u_to, "2*Pi");
+                range_row("v", function.v_from, "0", function.v_to, "Pi");
+            } else {
+                range_row("t", function.t_from, "0", function.t_to, "2*Pi");
+            }
+            ImGui::Unindent(indent);
+        }
+
+        // A function of x (2D): the area under it
+        if (area != nullptr && !parts && !lang::Split_relation(function.text) && function.text.find_first_not_of(" \t") != std::string::npos) {
+            const float indent = ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+            const float field_width = ImGui::GetFontSize() * 4.5f;
+            ImGui::Indent(indent);
+            ImGui::Checkbox("Area", &function.area);
+            ImGui::SetItemTooltip("Shade the area between the curve and the x axis, and show its integral");
+            if (function.area) {
+                ImGui::SameLine();
+                ImGui::TextUnformatted("from");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(field_width);
+                ui::Highlighted_input("##area_from", "0", function.area_from, ImGuiInputTextFlags_None, ui::Resize_string_callback,
+                                      &function.area_from, variables, std::nullopt);
+                ImGui::SameLine();
+                ImGui::TextUnformatted("to");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(field_width);
+                ui::Highlighted_input("##area_to", "1", function.area_to, ImGuiInputTextFlags_None, ui::Resize_string_callback,
+                                      &function.area_to, variables, std::nullopt);
+                if (!area->text.empty()) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, area->error ? ui::Colors().error : ui::Curve_color(function.color));
+                    ImGui::TextWrapped("%s", area->text.c_str());
+                    ImGui::PopStyleColor();
+                }
+            }
             ImGui::Unindent(indent);
         }
 
@@ -91,6 +156,209 @@ namespace {
 }
 
 namespace ui {
+
+    graph::Key_motion Read_graph_keys(bool three_d) {
+        const ImGuiIO& io = ImGui::GetIO();
+        graph::Key_motion keys;
+        if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy) || io.WantTextInput || io.KeyCtrl || io.KeyAlt) {
+            return keys;
+        }
+        const auto pair = [](ImGuiKey plus, ImGuiKey minus) {
+            return (ImGui::IsKeyDown(plus) ? 1 : 0) - (ImGui::IsKeyDown(minus) ? 1 : 0);
+        };
+        const bool shift = three_d && io.KeyShift;
+        const int zoom = pair(ImGuiKey_E, ImGuiKey_Q);
+        (shift ? keys.picture : keys.zoom) = zoom;
+        keys.right = pair(ImGuiKey_RightArrow, ImGuiKey_LeftArrow);
+        (shift ? keys.lift : keys.forward) = pair(ImGuiKey_UpArrow, ImGuiKey_DownArrow);
+        if (three_d) {
+            keys.turn = pair(ImGuiKey_D, ImGuiKey_A);
+            keys.tilt = pair(ImGuiKey_W, ImGuiKey_S);
+        }
+        return keys;
+    }
+
+    void Slider_panel::Draw(dGraph::Graph& graph, lang::Console& console, const std::vector<std::string>& names, bool ready) {
+        if (this->playing && std::ranges::find(names, *this->playing) == names.end()) {
+            this->playing.reset(); // Not used any more
+        }
+        if (names.empty()) {
+            return;
+        }
+        const ImGuiIO& io = ImGui::GetIO();
+        this->waited += io.DeltaTime;
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Sliders");
+        // Its own copy: setting a variable gives the console new ones
+        const std::shared_ptr<const lang::Variables> snapshot = console.Get_session().Get_variables_snapshot();
+        const lang::Variables& variables = *snapshot;
+        const float range_width = ImGui::GetFontSize() * 4.0f;
+        for (const std::string& name : names) {
+            const auto found = variables.values.find(name);
+            if (found == variables.values.end() || found->second.Is_list() || found->second.Is_complex()) {
+                continue;
+            }
+            const double value = found->second.Get_number().To_double();
+            if (!std::isfinite(value)) {
+                continue;
+            }
+            auto slider = std::ranges::find(graph.sliders, name, &dGraph::Slider::name);
+            if (slider == graph.sliders.end()) {
+                const auto [from, to] = graph::Default_slider_range(value);
+                graph.sliders.push_back(dGraph::Slider{name, from, to});
+                slider = std::prev(graph.sliders.end());
+            }
+            // The variable gets the value rounded to about 1/10000 of the range, exactly as that decimal ("2.37")
+            const auto set = [&](double new_value) {
+                const std::string text = graph::Range_end_text(new_value, slider->to - slider->from);
+                std::string ignored;
+                const std::optional<num::Number> number = graph::Evaluate_range_end(*graph::Parse_range_end(text, name), variables,
+                                                                                    graph::Graph_precision(FIELD_DIGITS), name, ignored);
+                if (number) {
+                    console.Set_variable(name, lang::Value(*number));
+                }
+            };
+            ImGui::PushID(name.c_str());
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(name.c_str());
+            ImGui::SameLine();
+            const bool is_playing = this->playing == name;
+            if (is_playing ? ImGui::Button("||") : ImGui::ArrowButton("##play", ImGuiDir_Right)) {
+                if (is_playing) {
+                    this->playing.reset();
+                } else {
+                    this->playing = name;
+                    this->direction = value >= slider->to ? -1 : 1;
+                    this->waited = 0.0;
+                }
+            }
+            ImGui::SetItemTooltip(is_playing ? "Stop" : "Play: move %s back and forth", name.c_str());
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            double dragged = value;
+            const std::string shown = graph::Range_end_text(value, slider->to - slider->from);
+            if (ImGui::SliderScalar("##value", ImGuiDataType_Double, &dragged, &slider->from, &slider->to, shown.c_str())
+                && dragged != value) {
+                set(dragged);
+            }
+            if (is_playing && ready) {
+                const graph::Slider_motion motion = graph::Animate_slider(value, this->direction, slider->from, slider->to,
+                                                                          std::min(this->waited, MAX_PLAY_STEP));
+                this->direction = motion.direction;
+                this->waited = 0.0;
+                set(motion.value);
+            }
+
+            // The range: "from" and "to", written in like the x and y fields
+            ImGui::Indent(ImGui::GetFontSize() * 1.5f);
+            std::array<std::string, 2>& texts = this->range_texts[name];
+            const std::array<double, 2> ends = {slider->from, slider->to};
+            for (std::size_t k = 0; k < 2; k++) {
+                if (this->editing != std::pair(name, k)) {
+                    texts[k] = graph::Range_end_text(ends[k], slider->to - slider->from);
+                }
+                if (k == 1) {
+                    ImGui::SameLine();
+                }
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled(k == 0 ? "from" : "to");
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(range_width);
+                Highlighted_input(k == 0 ? "##from" : "##to", "", texts[k], ImGuiInputTextFlags_None, Resize_string_callback, &texts[k],
+                                  variables, std::nullopt);
+                if (ImGui::IsItemActive()) {
+                    this->editing = std::pair(name, k);
+                } else if (this->editing == std::pair(name, k)) {
+                    this->editing.reset();
+                }
+                if (!ImGui::IsItemDeactivatedAfterEdit() || texts[k].find_first_not_of(' ') == std::string::npos) {
+                    continue;
+                }
+                std::string field_error;
+                const std::string field_name = name + (k == 0 ? " from" : " to");
+                const std::optional<double> end = Field_value(texts[k], field_name, variables, field_error);
+                const double from = k == 0 && end ? *end : slider->from;
+                const double to = k == 1 && end ? *end : slider->to;
+                this->error_name = name;
+                if (!end) {
+                    this->error = field_error;
+                } else if (!(from < to)) {
+                    this->error = name + " from must be smaller than " + name + " to";
+                } else {
+                    slider->from = from;
+                    slider->to = to;
+                    this->error.clear();
+                }
+            }
+            ImGui::Unindent(ImGui::GetFontSize() * 1.5f);
+            if (!this->error.empty() && this->error_name == name) {
+                ImGui::PushStyleColor(ImGuiCol_Text, Colors().error);
+                ImGui::TextWrapped("%s", this->error.c_str());
+                ImGui::PopStyleColor();
+            }
+            ImGui::PopID();
+        }
+    }
+
+    std::optional<Range_fields::Change> Range_fields::Draw(const std::array<double, 4>& ends, const lang::Variables& variables) {
+        if (ends != this->error_ends) {
+            this->error.clear();
+        }
+        const float field_width = ImGui::GetFontSize() * 5.0f;
+        constexpr std::array<const char*, 4> NAMES = {"x from", "x to", "y from", "y to"};
+        constexpr std::array<const char*, 4> IDS = {"##x_from", "##x_to", "##y_from", "##y_to"};
+        std::optional<Change> change;
+        for (std::size_t k = 0; k < 4; k++) {
+            const bool y_axis = k >= 2;
+            const bool to = k % 2 == 1;
+            const std::size_t first = y_axis ? 2 : 0;
+            if (this->editing != k) {
+                this->texts[k] = graph::Range_end_text(ends[k], ends[first + 1] - ends[first]);
+            }
+            if (to) {
+                ImGui::SameLine();
+                ImGui::TextUnformatted("to");
+            } else {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(NAMES[k]);
+            }
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(field_width);
+            std::string& text = this->texts[k];
+            Highlighted_input(IDS[k], "", text, ImGuiInputTextFlags_None, Resize_string_callback, &text, variables, std::nullopt);
+            if (ImGui::IsItemActive()) {
+                this->editing = k;
+            } else if (this->editing == k) {
+                this->editing.reset();
+            }
+            if (!ImGui::IsItemDeactivatedAfterEdit() || text.find_first_not_of(' ') == std::string::npos) {
+                continue; // An emptied field shows the area again
+            }
+            // Left after a change: the other end stays
+            std::string field_error;
+            const std::optional<double> value = Field_value(text, NAMES[k], variables, field_error);
+            if (!value) {
+                this->error = field_error;
+                continue;
+            }
+            const double from = to ? ends[k - 1] : *value;
+            const double until = to ? *value : ends[k + 1];
+            if (!(from < until)) {
+                const std::string axis = y_axis ? "y" : "x";
+                this->error = axis + " from must be smaller than " + axis + " to";
+                continue;
+            }
+            change = Change{y_axis, from, until};
+            this->error.clear();
+        }
+        this->error_ends = ends;
+        if (!this->error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, Colors().error);
+            ImGui::TextUnformatted(this->error.c_str());
+            ImGui::PopStyleColor();
+        }
+        return change;
+    }
 
     int Resize_string_callback(ImGuiInputTextCallbackData* data) {
         if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
@@ -173,11 +441,12 @@ namespace ui {
     }
 
     void Draw_function_list(dGraph::Graph& graph, const lang::Variables& variables, const std::vector<std::string>& errors,
-                            bool three_d, std::optional<std::size_t>& focus_function) {
+                            bool three_d, std::optional<std::size_t>& focus_function, const std::vector<Area_text>* areas) {
         std::optional<std::size_t> remove;
         for (std::size_t i = 0; i < graph.functions.size(); i++) {
             const std::string& error = i < errors.size() ? errors[i] : "";
-            if (Draw_function_row(graph.functions[i], i, variables, error, three_d, focus_function)) {
+            const Area_text* area = areas != nullptr && i < areas->size() ? &(*areas)[i] : nullptr;
+            if (Draw_function_row(graph.functions[i], i, variables, error, three_d, focus_function, area)) {
                 remove = i;
             }
         }

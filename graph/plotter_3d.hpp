@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -19,7 +20,8 @@
 #include "view_3d.hpp"
 
 // Calculates the points of a 3D graph in a background thread (docs/PLAN.md, section 8.1): surfaces z = f(x, y) on
-// the lattice of Grid_3d, coarse points first, and curves (x(t), y(t), z(t)) along t like the curves of 2D.
+// the lattice of Grid_3d, coarse points first, curves (x(t), y(t), z(t)) along t like the curves of 2D, and
+// parametric surfaces (x(u, v), y(u, v), z(u, v)) on a fixed lattice of u and v, coarse points first.
 // The same number system as the console, with the digits of the graph.
 
 namespace graph {
@@ -30,6 +32,8 @@ namespace graph {
     // A curve gets a point in the middle of two neighbors that are farther apart than this (in the scaled box,
     // which is 2 wide)
     constexpr double CURVE_SEGMENT_3D = 0.02;
+    // A parametric surface: u and v each go from their start to their end in this many steps
+    constexpr std::int64_t PARAM_CELLS = 64;
 
     class Plotter_3d {
     public:
@@ -43,8 +47,10 @@ namespace graph {
         // snapshot of the variables only when a value that the functions use changed. The z range never starts over.
         void Set_input(const std::vector<Function_input>& functions, const std::string& z_from, const std::string& z_to,
                        std::shared_ptr<const lang::Variables> variables, const dNumber::Precision& precision);
-        // The error of each function (also of its t range), or ""
+        // The error of each function (also of its t, u or v range), or ""
         const std::vector<std::string>& Get_errors() const { return this->errors; }
+        // The variables of the console the functions use that a slider can change (Number_variables)
+        const std::vector<std::string>& Get_slider_names() const { return this->slider_names; }
         // The error of the z range fields, or ""
         const std::string& Get_z_error() const { return this->z_error; }
         // The ends of the z range from the fields: nothing for an empty field (or one with an error)
@@ -59,13 +65,19 @@ namespace graph {
 
         bool Is_surface(std::size_t function) const;
         bool Is_curve(std::size_t function) const;
-        // The z values of a surface at x = i * 2^level, y = j * 2^level. Null while it is not calculated.
-        const Sample* Find(std::size_t function, int level, std::int64_t i, std::int64_t j) const;
+        bool Is_parametric(std::size_t function) const;
+        // The z values of a surface at x = i * 2^level.x, y = j * 2^level.y. Null while it is not calculated.
+        const Sample* Find(std::size_t function, Levels level, std::int64_t i, std::int64_t j) const;
         // The finest step (1, 2, 4, ... COARSEST_STEP_3D) at which every point of the grid that is a multiple of it is
         // done, or nothing. The tab draws the surface with this step.
         std::optional<int> Get_done_step(std::size_t function, const Grid_3d& grid) const;
         // The points of a curve that are calculated, ordered by t: {x, y, z}, or empty where it has no value
         const std::map<std::int64_t, Sample>* Find_curve(std::size_t function) const;
+        // {x, y, z} of a parametric surface at u index i, v index j (0 to PARAM_CELLS), empty where it has no value.
+        // Null while it is not calculated.
+        const Sample* Find_param(std::size_t function, std::int64_t i, std::int64_t j) const;
+        // The finest step (1, 2, 4, ... COARSEST_STEP_3D) at which every point of the u-v lattice is done, or nothing
+        std::optional<int> Get_param_done_step(std::size_t function) const;
 
         const dNumber::Precision& Get_precision() const { return this->precision; }
         std::uint64_t Get_version() const { return this->version; } // Changes whenever the points start over
@@ -91,6 +103,9 @@ namespace graph {
         std::vector<std::shared_ptr<const dLanguage::Node>> t_from;
         std::vector<std::shared_ptr<const dLanguage::Node>> t_to;
         std::vector<std::optional<std::pair<num::Number, num::Number>>> t_ranges;
+        std::vector<bool> parametric;
+        std::vector<std::array<std::shared_ptr<const dLanguage::Node>, 4>> uv_ends; // u from, u to, v from, v to
+        std::vector<std::optional<std::array<std::pair<num::Number, num::Number>, 2>>> uv_ranges;
         std::vector<std::string> parse_errors;
         std::vector<std::string> errors;
         std::string z_texts; // z_from + "\n" + z_to, to see a change
@@ -102,13 +117,20 @@ namespace graph {
         std::optional<double> z_to_value;
         std::shared_ptr<const lang::Variables> variables;
         std::string used_values;
+        std::vector<std::string> slider_names;
         dNumber::Precision precision{};
         bool has_input = false;
         std::uint64_t version = 0;
 
-        std::vector<std::map<int, Level_samples>> samples;           // function -> level -> (i, j) -> z values
+        std::vector<std::map<Levels, Level_samples>> samples;        // function -> levels -> (i, j) -> z values
         std::vector<std::map<std::int64_t, Sample>> curve_samples;   // curve -> index of t -> {x, y, z}
-        std::vector<int> level_order;                                // Old to new use, so the oldest can be dropped
+        std::vector<Level_samples> param_samples;                    // parametric surface -> (i, j) -> {x, y, z}
+        std::vector<Levels> level_order;                               // Old to new use, so the oldest can be dropped
+        // After a variable changed (a slider): the points of before, shown where the new ones are not there yet.
+        // Dropped when the new points are done.
+        std::vector<std::map<Levels, Level_samples>> previous_samples;
+        std::vector<std::map<std::int64_t, Sample>> previous_curve_samples;
+        std::vector<Level_samples> previous_param_samples;
 
         std::shared_ptr<Job> job;
         std::thread thread;
@@ -117,10 +139,11 @@ namespace graph {
 
         void Parse_inputs(const std::vector<Function_input>& functions);
         void Evaluate_z_range();
-        void Start_over();
+        void Start_over(bool keep_old);
+        void Drop_previous();
         std::vector<std::int64_t> Curve_points_needed(std::size_t function, const Box_3d* box) const;
         void Stop_job();
         void Take_results();
-        void Use_level(int level);
+        void Use_level(Levels level);
     };
 }

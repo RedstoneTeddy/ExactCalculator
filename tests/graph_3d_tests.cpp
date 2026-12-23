@@ -1,14 +1,18 @@
 #include "test_tools.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <random>
+#include <ranges>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../graph/plotter_3d.hpp"
 #include "../graph/scene_3d.hpp"
+#include "../graph/scene_mesh.hpp"
 #include "../graph/view_3d.hpp"
 #include "../language/commands.hpp"
 #include "../language/console.hpp"
@@ -85,7 +89,7 @@ namespace {
         dGraph::Graph* graph = moved.Find_graph(moved.Get_graphs().at(0).id);
         Check("Restored as 3D", graph->three_d);
         graph->view_3d.yaw += 1.0;
-        graph->view_3d.range = 50.0;
+        graph->view_3d.range_x = 50.0;
         Check("View is no work", !moved.Has_unsaved_changes());
         graph->z_to = "3";
         Check("z range is work", moved.Has_unsaved_changes());
@@ -106,6 +110,64 @@ namespace {
         return std::fabs(a - b) <= tolerance;
     }
 
+    // W A S D turn, Q E zoom, the arrows move, Shift + Up / Down moves z (docs/PLAN.md, section 8.2)
+    void Test_keys() {
+        using dGraph::View_3d;
+        const View_3d view{1.0, 2.0, 4.0, 2.0, 0.7, 0.5, 1.0};
+        graph::Key_motion keys;
+        Check("Nothing held", graph::Apply_keys_3d(view, keys, 0.1) == view);
+
+        keys.turn = 1; // D: like dragging to the right
+        const View_3d turned = graph::Apply_keys_3d(view, keys, 0.1);
+        Check("D", turned.yaw < view.yaw && turned.yaw > view.yaw - 1.0 && turned.pitch == view.pitch);
+        Check("Like dragging right", (graph::Turn_3d(view, 10.0, 0.0).yaw < view.yaw) == (turned.yaw < view.yaw));
+        keys = graph::Key_motion{};
+        keys.tilt = 1; // W: more from above, never beyond straight above
+        Check("W", graph::Apply_keys_3d(view, keys, 0.1).pitch > view.pitch);
+        View_3d top = view;
+        for (int frame = 0; frame < 100; frame++) {
+            top = graph::Apply_keys_3d(top, keys, 0.1);
+        }
+        Check("Straight above at most", top.pitch == dGraph::MAX_PITCH_3D);
+
+        keys = graph::Key_motion{};
+        keys.zoom = 1; // E: less of the x-y area
+        const View_3d closer = graph::Apply_keys_3d(view, keys, 0.1);
+        Check("E", Near(closer.range_x, 4.0 * std::pow(0.5, 0.1)) && Near(closer.range_y, 2.0 * std::pow(0.5, 0.1)));
+        keys = graph::Key_motion{};
+        keys.picture = 1; // Shift + E: a bigger picture
+        const View_3d bigger = graph::Apply_keys_3d(view, keys, 0.1);
+        Check("Shift + E", bigger.zoom > 1.0 && bigger.range_x == view.range_x && bigger.range_y == view.range_y);
+
+        // The arrows move along the axes, however the graph is turned: Right and Left along x, Up and Down along y,
+        // by half the area per second
+        keys = graph::Key_motion{};
+        keys.right = 1;
+        const View_3d right = graph::Apply_keys_3d(view, keys, 0.1);
+        Check("Right: along x", Near(right.center_x, 1.0 + 0.1 * 4.0) && right.center_y == 2.0 && right.yaw == view.yaw);
+        keys.right = -1;
+        Check("Left", Near(graph::Apply_keys_3d(view, keys, 0.1).center_x, 1.0 - 0.1 * 4.0));
+        keys = graph::Key_motion{};
+        keys.forward = 1;
+        const View_3d up = graph::Apply_keys_3d(view, keys, 0.1);
+        Check("Up: along y", up.center_x == 1.0 && Near(up.center_y, 2.0 + 0.1 * 2.0));
+        keys.forward = -1;
+        Check("Down", Near(graph::Apply_keys_3d(view, keys, 0.1).center_y, 2.0 - 0.1 * 2.0));
+        keys = graph::Key_motion{};
+        keys.right = 1;
+        Check("A long frame counts as 0.1 s", graph::Apply_keys_3d(view, keys, 3.0) == right);
+
+        // Shift + Up / Down: the z range moves by half its height per second, written into the fields
+        const auto [low, high] = graph::Lift_z_range(-1.0, 1.0, 1, 0.1);
+        Check("Lifted", Near(low, -0.9) && Near(high, 1.1));
+        const auto [long_low, long_high] = graph::Lift_z_range(-1.0, 1.0, -1, 3.0);
+        Check("Long frame", Near(long_low, -1.1) && Near(long_high, 0.9));
+        Check_text("Field text", graph::Range_end_text(3.14159265, 20.0), "3.142");
+        Check_text("Field zero", graph::Range_end_text(-0.0001, 20.0), "0");
+        Check_text("Field big", graph::Range_end_text(-123456789.0, 1e9), "-1.235e8");
+        Check_text("Field small", graph::Range_end_text(0.5, 1e-6), "0.5");
+    }
+
     void Test_view() {
         using dGraph::View_3d;
         using graph::Vec3;
@@ -117,7 +179,7 @@ namespace {
         Check("Top of the box", Near(graph::To_scaled(box, Vec3{0.0, 0.0, 6.0}).z, graph::BOX_HALF_HEIGHT));
 
         // The middle in the middle; seen from the front without turning, x goes right and z up
-        const View_3d front{0.0, 0.0, 5.0, 0.0, 0.0, 1.0};
+        const View_3d front{0.0, 0.0, 5.0, 5.0, 0.0, 0.0, 1.0};
         const graph::Projected middle = graph::Project(front, AREA, Vec3{});
         Check("Middle", middle.x == 410.0 && middle.y == 320.0);
         const double scale = graph::Pixels_per_unit(front, AREA);
@@ -129,7 +191,7 @@ namespace {
         Check("z up", Near(up.y, 320.0 - 0.5 * scale) && Near(up.x, 410.0));
         Check("y away", Near(back.x, 410.0) && Near(back.y, 320.0) && back.depth < middle.depth);
         // From above, the back is higher on the screen, and high points are nearer
-        const View_3d above{0.0, 0.0, 5.0, 0.0, 0.5, 1.0};
+        const View_3d above{0.0, 0.0, 5.0, 5.0, 0.0, 0.5, 1.0};
         Check("Seen from above", graph::Project(above, AREA, Vec3{0.0, 1.0, 0.0}).y < 320.0
                                  && graph::Project(above, AREA, Vec3{0.0, 0.0, 0.5}).depth > 0.0);
         // The viewer direction gives the depth
@@ -139,7 +201,7 @@ namespace {
 
         // Turning: the pitch stays within 90°, the yaw within ±180°
         const View_3d turned = graph::Turn_3d(view, 100.0, -50.0);
-        Check("Turned", Near(turned.yaw, view.yaw - 0.8) && Near(turned.pitch, view.pitch - 0.4) && turned.range == view.range);
+        Check("Turned", Near(turned.yaw, view.yaw - 0.8) && Near(turned.pitch, view.pitch - 0.4) && turned.range_x == view.range_x);
         Check("Pitch stops", graph::Turn_3d(view, 0.0, 10000.0).pitch == dGraph::MAX_PITCH_3D
                              && graph::Turn_3d(view, 0.0, -10000.0).pitch == -dGraph::MAX_PITCH_3D);
         Check("Yaw wraps", std::fabs(graph::Turn_3d(view, 100000.0, 0.0).yaw) <= std::numbers::pi);
@@ -151,33 +213,55 @@ namespace {
         const View_3d moved = graph::Move_3d(view, AREA, 30.0, -20.0);
         const graph::Projected after = graph::Project(moved, AREA, graph::To_scaled(graph::Get_box(moved, -1.0, 1.0), world));
         Check("Moves with the mouse", Near(after.x - before.x, 30.0, 1e-6) && Near(after.y - before.y, -20.0, 1e-6));
-        Check("Moving keeps the rest", moved.yaw == view.yaw && moved.range == view.range && moved.zoom == view.zoom);
+        Check("Moving keeps the rest", moved.yaw == view.yaw && moved.range_x == view.range_x && moved.zoom == view.zoom);
+        // Also when x and y show different lengths
+        const View_3d long_x{0.0, 0.0, 40.0, 2.0, 0.3, 0.8, 1.0};
+        const graph::Projected long_before = graph::Project(long_x, AREA, graph::To_scaled(graph::Get_box(long_x, -1.0, 1.0), world));
+        const View_3d long_moved = graph::Move_3d(long_x, AREA, 30.0, -20.0);
+        const graph::Projected long_after = graph::Project(long_moved, AREA, graph::To_scaled(graph::Get_box(long_moved, -1.0, 1.0), world));
+        Check("Moves with the mouse, long x", Near(long_after.x - long_before.x, 30.0, 1e-6) && Near(long_after.y - long_before.y, -20.0, 1e-6));
         const View_3d side = graph::Move_3d(front, AREA, 0.0, 10.0);
         Check("From the side still finite", std::isfinite(side.center_x) && std::isfinite(side.center_y));
 
         // Zooming
-        Check("More area", graph::Zoom_area_3d(view, 2.0).range == 10.0 && graph::Zoom_area_3d(view, 2.0).zoom == 1.0);
-        Check("Area limit", graph::Zoom_area_3d(view, 1e30).range == dGraph::MAX_RANGE_3D);
-        Check("Bigger picture", graph::Zoom_picture_3d(view, 2.0).zoom == 2.0 && graph::Zoom_picture_3d(view, 2.0).range == 5.0);
+        Check("More area", graph::Zoom_area_3d(long_x, 2.0).range_x == 80.0 && graph::Zoom_area_3d(long_x, 2.0).range_y == 4.0
+                           && graph::Zoom_area_3d(view, 2.0).zoom == 1.0);
+        Check("Area limit", graph::Zoom_area_3d(view, 1e30).range_x == dGraph::MAX_RANGE_3D);
+        Check("Bigger picture", graph::Zoom_picture_3d(view, 2.0).zoom == 2.0 && graph::Zoom_picture_3d(view, 2.0).range_x == 5.0);
+
+        // The fields x from / to and y from / to
+        const View_3d x_set = graph::With_x_range(view, -2.0, 10.0);
+        Check("x range", x_set.center_x == 4.0 && x_set.range_x == 6.0 && x_set.center_y == view.center_y && x_set.range_y == view.range_y);
+        const View_3d y_set = graph::With_y_range(view, 1.0, 2.0);
+        Check("y range", y_set.center_y == 1.5 && y_set.range_y == 0.5 && y_set.center_x == view.center_x && y_set.range_x == view.range_x);
+        const graph::Box_3d set_box = graph::Get_box(graph::With_y_range(x_set, 1.0, 2.0), 0.0, 1.0);
+        Check("Box of the fields", set_box.x_min == -2.0 && set_box.x_max == 10.0 && set_box.y_min == 1.0 && set_box.y_max == 2.0);
+        Check("Tiny range", graph::With_x_range(view, 1.0, 1.0 + 1e-15).range_x == dGraph::MIN_RANGE_3D);
         Check("Picture limit", graph::Zoom_picture_3d(view, 1e9).zoom == dGraph::MAX_ZOOM_3D);
     }
 
     void Test_grid() {
         using dGraph::View_3d;
         for (const double range : {5.0, 1.0, 0.001, 123.0, 1e8}) {
-            const graph::Grid_3d grid = graph::Get_grid_3d(View_3d{3.0, -2.0, range});
-            const double step = std::ldexp(1.0, grid.level);
+            const graph::Grid_3d grid = graph::Get_grid_3d(View_3d{3.0, -2.0, range, range});
+            const double step = std::ldexp(1.0, grid.level.x);
             const double cells = 2.0 * range / step;
             Check("48 to 96 cells", cells >= 48.0 && cells < 96.0);
             Check("Covers the area", static_cast<double>(grid.first_x) * step <= 3.0 - range && static_cast<double>(grid.last_x) * step >= 3.0 + range
                                      && static_cast<double>(grid.first_y) * step <= -2.0 - range
                                      && static_cast<double>(grid.last_y) * step >= -2.0 + range);
         }
+        // x and y can be of different lengths: each gets its own step
+        const graph::Grid_3d uneven = graph::Get_grid_3d(View_3d{0.0, 0.0, 100.0, 0.5});
+        const double cells_x = static_cast<double>(uneven.last_x - uneven.first_x);
+        const double cells_y = static_cast<double>(uneven.last_y - uneven.first_y);
+        Check("Steps of each axis", uneven.level.x > uneven.level.y && cells_x >= 48.0 && cells_x <= 98.0 && cells_y >= 48.0 && cells_y <= 98.0);
         // Moving keeps the points
         const graph::Grid_3d grid = graph::Get_grid_3d(View_3d{});
         const graph::Grid_3d moved = graph::Get_grid_3d(View_3d{1.0, 0.0});
         Check("Same level", moved.level == grid.level && moved.first_x > grid.first_x && moved.first_y == grid.first_y);
-        Check("Empty", graph::Get_grid_3d(View_3d{1e300, 0.0}).Is_empty() && graph::Get_grid_3d(View_3d{0.0, 0.0, 0.0}).Is_empty());
+        Check("Empty", graph::Get_grid_3d(View_3d{1e300, 0.0}).Is_empty() && graph::Get_grid_3d(View_3d{0.0, 0.0, 0.0}).Is_empty()
+                         && graph::Get_grid_3d(View_3d{0.0, 0.0, 1.0, 0.0}).Is_empty());
 
         Check("Coarseness", graph::Coarseness(0, 0) == 16 && graph::Coarseness(32, -16) == 16 && graph::Coarseness(8, 16) == 8
                             && graph::Coarseness(2, 6) == 2 && graph::Coarseness(3, 16) == 1 && graph::Coarseness(-4, 4) == 4);
@@ -252,7 +336,7 @@ namespace {
         Check("Kinds", plotter.Is_surface(0) && !plotter.Is_curve(0) && plotter.Is_curve(6) && !plotter.Is_surface(6) && !plotter.Is_surface(3));
         Check("Automatic z", !plotter.Get_z_from() && !plotter.Get_z_to() && plotter.Get_z_error().empty());
 
-        const graph::Grid_3d grid{-2, -4, 4, -4, 4}; // x and y = -1, -0.75, ..., 1
+        const graph::Grid_3d grid{{-2, -2}, -4, 4, -4, 4}; // x and y = -1, -0.75, ..., 1
         plotter.Request(grid);
         Check("Done in time", plotter.Wait(TIMEOUT));
         Check("a * x * y", Z_at(plotter, 0, grid, 4, 4) == 2.0 && Z_at(plotter, 0, grid, -4, 2) == -1.0);
@@ -262,7 +346,13 @@ namespace {
         Check("The x of the graph, not of the console", Z_at(plotter, 9, grid, 4, 0) == 1.0);
         Check("Nothing for errors", plotter.Find(4, grid.level, 0, 0) == nullptr && plotter.Find(3, grid.level, 0, 0) == nullptr);
         Check("All done", plotter.Get_done_step(0, grid) == 1 && !plotter.Get_done_step(6, grid));
-        Check("Coarse only", plotter.Get_done_step(0, graph::Grid_3d{-2, -4, 4, -4, 15}) == 16);
+        Check("Coarse only", plotter.Get_done_step(0, graph::Grid_3d{{-2, -2}, -4, 4, -4, 15}) == 16);
+        // Other steps for x and y: x = 0, 1, 2 and y = -1, -0.75, ..., 1
+        const graph::Grid_3d uneven{{0, -2}, 0, 2, -4, 4};
+        plotter.Request(uneven);
+        Check("Done in time", plotter.Wait(TIMEOUT));
+        Check("Steps of each axis", Z_at(plotter, 0, uneven, 2, 4) == 4.0 && Z_at(plotter, 0, uneven, 1, -2) == -1.0
+                                    && Z_at(plotter, 0, grid, 4, 4) == 2.0);
 
         const std::map<std::int64_t, graph::Sample>* curve = plotter.Find_curve(6);
         Check("Curve", curve != nullptr && curve->size() == static_cast<std::size_t>(graph::CURVE_END / graph::CURVE_START_STEP + 1));
@@ -288,7 +378,7 @@ namespace {
         Check("x of the console is not used", plotter.Get_version() == version);
         session.Calculate("a = 3", dNumber::Precision{});
         plotter.Set_input(inputs, "", "", session.Get_variables_snapshot(), graph::Graph_precision(10));
-        Check("Started over", plotter.Get_version() != version && plotter.Find(0, grid.level, 4, 4) == nullptr);
+        Check("Started over: the old points until the new ones are there", plotter.Get_version() != version && Z_at(plotter, 0, grid, 4, 4) == 2.0);
         plotter.Request(grid);
         Check("Done in time", plotter.Wait(TIMEOUT));
         Check("New value", Z_at(plotter, 0, grid, 4, 4) == 3.0);
@@ -322,6 +412,19 @@ namespace {
         Check("Done in time", random_plotter.Wait(TIMEOUT));
         Check("Same random point", Z_at(random_plotter, 0, grid, 1, 2) == first && Z_at(random_plotter, 0, grid, 2, 1) != first);
 
+        // Fewer functions while the thread still works on the old ones: what it finished of them is dropped, and the
+        // new list is calculated from the start (the old points must not be filed under the new functions)
+        graph::Plotter_3d shrinking;
+        shrinking.Set_input({{"Sum(k=1, 300, k) * 0 + x"}, {"(t, t, t)", "0", "1"}, {"Sum(k=1, 300, k) * 0 + y"}}, "", "",
+                            session.Get_variables_snapshot(), graph::Graph_precision(10));
+        shrinking.Request(grid);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // Some points are done, not taken yet
+        Check("Still working", shrinking.Is_busy());
+        shrinking.Set_input({{"y"}}, "", "", session.Get_variables_snapshot(), graph::Graph_precision(10));
+        shrinking.Request(grid);
+        Check("Done in time", shrinking.Wait(TIMEOUT));
+        Check("Only the new function", Z_at(shrinking, 0, grid, 2, 4) == 1.0 && !shrinking.Is_curve(0) && shrinking.Find_curve(1) == nullptr);
+
         // A slow surface can be stopped
         graph::Plotter_3d slow;
         slow.Set_input({{"Sum(k=1, 10^6, k)"}}, "", "", session.Get_variables_snapshot(), graph::Graph_precision(10));
@@ -343,7 +446,7 @@ namespace {
     void Test_scene() {
         const dGraph::View_3d view{}; // x and y from -5 to 5: the lattice fits exactly, 80 x 80 cells
         const graph::Grid_3d grid = graph::Get_grid_3d(view);
-        Check("Lattice", grid.level == -3 && grid.first_x == -40 && grid.last_x == 40 && grid.first_y == -40 && grid.last_y == 40);
+        Check("Lattice", grid.level == graph::Levels{-3, -3} && grid.first_x == -40 && grid.last_x == 40 && grid.first_y == -40 && grid.last_y == 40);
 
         // The z range: automatic, or from the fields
         graph::Plotter_3d plane;
@@ -357,15 +460,24 @@ namespace {
         Check("Below all values", box.z_min == -40.0 && box.z_max == -20.0);
         Calculate_all(plane, {{"x + y"}}, view, "", "");
 
-        // The scene: two triangles per cell, from back to front, with grid lines
+        // The scene: two triangles per cell, with grid lines
         const std::vector<graph::Scene_item> scene = graph::Build_scene(plane, 1, grid, view, AREA, graph::Get_scene_box(plane, 1, grid, view));
         Check_equal("Triangles", scene.size(), std::size_t{2 * 80 * 80});
-        Check("Back to front", std::ranges::is_sorted(scene, {}, &graph::Scene_item::depth));
         Check("Shaded", std::ranges::all_of(scene, [](const graph::Scene_item& item) { return item.shade >= 0.35 && item.shade <= 1.0; }));
         const std::size_t with_lines = static_cast<std::size_t>(std::ranges::count_if(scene, [](const graph::Scene_item& item) {
             return !item.grid_lines.empty();
         }));
         Check("Grid on every 4th line", with_lines > 0 && with_lines < scene.size() / 2);
+
+        // While the view moves, a big scene uses every 2nd or 4th line of the lattice: a quarter of the triangles or less,
+        // with the same grid lines
+        const std::vector<graph::Scene_item> moving = graph::Build_scene(plane, 1, grid, view, AREA, graph::Get_scene_box(plane, 1, grid, view), 2);
+        Check_equal("Coarse while moving", moving.size(), std::size_t{2 * 40 * 40});
+        Check("Same grid", std::ranges::count_if(moving, [](const graph::Scene_item& item) { return !item.grid_lines.empty(); }) > 0);
+        Check_equal("Small scene: every line", graph::Step_while_moving(12'800), 1);
+        Check_equal("6 surfaces: every 2nd line", graph::Step_while_moving(76'800), 2);
+        Check_equal("Very big: every 4th line", graph::Step_while_moving(400'000), 4);
+        Check_equal("Never coarser than the coarse points", graph::Step_while_moving(100'000'000), graph::COARSEST_STEP_3D);
 
         // The mouse on the surface gives the point there
         const graph::Box_3d plane_box = graph::Get_scene_box(plane, 1, grid, view);
@@ -404,6 +516,174 @@ namespace {
         const std::optional<graph::Scene_hit> near = graph::Find_hit(lines, on_curve.x + 2.0, on_curve.y, 5.0);
         Check("Near the curve", near && Near(near->point.x, near->point.z, 1e-9) && std::fabs(near->point.x - 0.5) < 0.1); // 2 pixels are about 0.06 in x
         Check("Too far", !graph::Find_hit(lines, on_curve.x + 30.0, on_curve.y, 5.0));
+
+        // Surfaces may cross, so the mouse finds the nearest piece at its place, whatever the order of the scene
+        graph::Scene_item near_piece;
+        near_piece.function = 0;
+        near_piece.points = {{0.0, 0.0, 1.0}, {10.0, 0.0, 1.0}, {0.0, 10.0, -1.0}};
+        near_piece.world = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+        graph::Scene_item far_piece = near_piece;
+        far_piece.function = 1;
+        far_piece.points = {{0.0, 0.0, -1.0}, {10.0, 0.0, -1.0}, {0.0, 10.0, 1.0}};
+        const std::vector<graph::Scene_item> crossing = {near_piece, far_piece};
+        Check("Nearest at the top", graph::Find_hit(crossing, 2.0, 1.0, 5.0)->function == 0);
+        Check("Nearest at the bottom", graph::Find_hit(crossing, 1.0, 8.0, 5.0)->function == 1);
+
+        // A curve that stays at one place: one dot, so it can be seen
+        graph::Plotter_3d dot;
+        Calculate_all(dot, {{"(1, 2, 0.5)", "0", "1"}}, view, "-1", "1");
+        const graph::Box_3d dot_box = graph::Get_scene_box(dot, 1, grid, view);
+        const std::vector<graph::Scene_item> dots = graph::Build_scene(dot, 1, grid, view, AREA, dot_box);
+        const graph::Projected dot_place = graph::Project(view, AREA, graph::To_scaled(dot_box, graph::Vec3{1.0, 2.0, 0.5}));
+        Check("One dot", dots.size() == 1 && dots[0].kind == graph::Scene_kind::DOT && dots[0].points.size() == 1
+                         && Near(dots[0].points[0].x, dot_place.x) && Near(dots[0].points[0].y, dot_place.y));
+        const std::optional<graph::Scene_hit> on_dot = graph::Find_hit(dots, dot_place.x + 3.0, dot_place.y, 5.0);
+        Check("Mouse on the dot", on_dot && on_dot->point.x == 1.0 && on_dot->point.y == 2.0 && on_dot->point.z == 0.5);
+        Check("Away from the dot", !graph::Find_hit(dots, dot_place.x + 30.0, dot_place.y, 5.0));
+        Calculate_all(dot, {{"(1, 2, 5)", "0", "1"}}, view, "-1", "1");
+        Check("Outside the box: no dot", graph::Build_scene(dot, 1, grid, view, AREA, graph::Get_scene_box(dot, 1, grid, view)).empty());
+    }
+
+    // Parametric surfaces (x(u, v), y(u, v), z(u, v)): found by their u and v, calculated on a lattice of u and v
+    void Test_parametric() {
+        const lang::Graph_trees sphere = lang::Parse_graph_function("(Cos(u)*Sin(v), Sin(u)*Sin(v), Cos(v))", true);
+        Check("Sphere", sphere.Is_parametric_surface() && !sphere.Is_space_curve());
+        Check("Only u", lang::Is_parametric_surface_text("(u, 0, 1)") && lang::Is_parametric_surface_text("(1, 2, v^2)"));
+        Check("A curve", !lang::Is_parametric_surface_text("(t, t, t)") && lang::Parse_graph_function("(t, t, t)", true).Is_space_curve());
+        Check("u of a Sum", !lang::Is_parametric_surface_text("(t, Sum(u=1, 3, u), t)"));
+        Check("Not a surface", !lang::Is_parametric_surface_text("u + v") && !lang::Is_parametric_surface_text("(u, v +, 1)")
+                                   && !lang::Parse_graph_function("(u, v)").Is_parametric_surface());
+
+        lang::Session session(1);
+        session.Calculate("a = 2", dNumber::Precision{});
+        session.Calculate("u = 100", dNumber::Precision{}); // Not the u of the surface
+        const std::vector<graph::Function_input> inputs = {{"(u, v, u + v + a)", "0", "1", "0", "1", "-1", "1"},
+                                                           {"(u, v, Sqrt(u))", "0", "1", "-1", "1", "0", "1"},
+                                                           {"(u, v, 1)", "0", "1", "0", "1 +", "0", "1"},
+                                                           {"(u, v, 1)", "0", "1", "0", "[1, 2]", "0", "1"},
+                                                           {"x*y"}};
+        graph::Plotter_3d plotter;
+        plotter.Set_input(inputs, "", "", session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check("Kinds", plotter.Is_parametric(0) && !plotter.Is_curve(0) && !plotter.Is_surface(0) && plotter.Is_surface(4)
+                       && !plotter.Is_parametric(4) && plotter.Find_curve(0) == nullptr);
+        Check_text("No error", plotter.Get_errors()[0], "");
+        Check_text("Range error", plotter.Get_errors()[2], "u to: 1 +\n   ^ The input ends too early, expected a number here");
+        Check("List as an end", plotter.Get_errors()[3].starts_with("u to"));
+        Check("Sliders: not u and v", plotter.Get_slider_names() == std::vector<std::string>{"a"});
+        const graph::Grid_3d grid{{-2, -2}, -4, 4, -4, 4};
+        plotter.Request(grid);
+        Check("Done in time", plotter.Wait(TIMEOUT));
+        Check("All done", plotter.Get_param_done_step(0) == 1 && !plotter.Get_param_done_step(2) && !plotter.Get_param_done_step(4));
+        Check("Corners", *plotter.Find_param(0, 0, 0) == (graph::Sample{0.0, -1.0, 1.0})
+                         && *plotter.Find_param(0, graph::PARAM_CELLS, graph::PARAM_CELLS) == (graph::Sample{1.0, 1.0, 4.0}));
+        Check("Middle", *plotter.Find_param(0, graph::PARAM_CELLS / 2, graph::PARAM_CELLS / 4) == (graph::Sample{0.5, -0.5, 2.0}));
+        Check("Hole", plotter.Find_param(1, 0, 3)->empty() && plotter.Find_param(1, graph::PARAM_CELLS, 0)->size() == 3);
+        Check("Nothing outside", plotter.Find_param(0, -1, 0) == nullptr && plotter.Find_param(0, 0, graph::PARAM_CELLS + 1) == nullptr);
+        // A slider: the old points until the new ones are there
+        session.Calculate("a = 3", dNumber::Precision{});
+        plotter.Set_input(inputs, "", "", session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check("Old points", *plotter.Find_param(0, 0, 0) == (graph::Sample{0.0, -1.0, 1.0}));
+        plotter.Request(grid);
+        Check("Done in time", plotter.Wait(TIMEOUT));
+        Check("New points", *plotter.Find_param(0, 0, 0) == (graph::Sample{0.0, -1.0, 2.0}));
+
+        // The scene: two triangles per cell of the lattice, fewer while the view moves
+        const dGraph::View_3d view{};
+        const graph::Grid_3d view_grid = graph::Get_grid_3d(view);
+        graph::Plotter_3d square;
+        Calculate_all(square, {{"(u, v, u)", "0", "1", "-1", "1", "-1", "1"}}, view);
+        const graph::Box_3d box = graph::Get_scene_box(square, 1, view_grid, view);
+        Check("z of the surface", Near(box.z_min, -1.0) && Near(box.z_max, 1.0));
+        const std::vector<graph::Scene_item> scene = graph::Build_scene(square, 1, view_grid, view, AREA, box);
+        Check_equal("Triangles", scene.size(), static_cast<std::size_t>(2 * graph::PARAM_CELLS * graph::PARAM_CELLS));
+        Check("Grid lines", std::ranges::count_if(scene, [](const graph::Scene_item& item) { return !item.grid_lines.empty(); }) > 0);
+        Check_equal("While moving", graph::Build_scene(square, 1, view_grid, view, AREA, box, 2).size(),
+                    static_cast<std::size_t>(2 * (graph::PARAM_CELLS / 2) * (graph::PARAM_CELLS / 2)));
+        const graph::Projected mouse = graph::Project(view, AREA, graph::To_scaled(box, graph::Vec3{0.5, 0.25, 0.5}));
+        const std::optional<graph::Scene_hit> hit = graph::Find_hit(scene, mouse.x, mouse.y, 5.0);
+        Check("Hit", hit && Near(hit->point.x, 0.5, 1e-6) && Near(hit->point.y, 0.25, 1e-6) && Near(hit->point.z, 0.5, 1e-6));
+        // A sphere, cut at a smaller box
+        graph::Plotter_3d ball;
+        Calculate_all(ball, {{"(2*Cos(u)*Sin(v), 2*Sin(u)*Sin(v), 2*Cos(v))"}}, view, "-1", "1");
+        const std::vector<graph::Scene_item> ball_scene = graph::Build_scene(ball, 1, view_grid, view, AREA, graph::Get_scene_box(ball, 1, view_grid, view));
+        Check("Sphere drawn", !ball_scene.empty() && std::ranges::all_of(ball_scene, [](const graph::Scene_item& item) {
+            return std::ranges::all_of(item.world, [](const graph::Vec3& point) { return std::fabs(point.z) <= 1.0 + 1e-12; });
+        }));
+    }
+
+    // The triangles for the graphics card (graph/scene_mesh.hpp)
+    void Test_mesh() {
+        Check("Colors", graph::Pack_color(1.0, 0.0, 0.0) == 0xFF0000FFu && graph::Pack_color(0.0, 0.0, 1.0, 0.5) == 0x80FF0000u
+                        && graph::Pack_color(2.0, -1.0, 0.0) == 0xFF0000FFu);
+        // A line is a rectangle as wide as the line, with square ends: half its width longer at both ends
+        const graph::Screen_area area{10.0, 0.0, 100.0, 100.0};
+        std::vector<dGraph::Mesh_vertex> line;
+        graph::Add_line(line, graph::Projected{10.0, 20.0, 1.0}, graph::Projected{30.0, 20.0, 0.5}, area, 2.0, 7u);
+        Check_equal("Two triangles", line.size(), std::size_t{6});
+        const auto [low_x, high_x] = std::ranges::minmax(line | std::views::transform(&dGraph::Mesh_vertex::x));
+        const auto [low_y, high_y] = std::ranges::minmax(line | std::views::transform(&dGraph::Mesh_vertex::y));
+        Check("Rectangle in the area", low_x == -1.0f && high_x == 21.0f && low_y == 19.0f && high_y == 21.0f);
+        Check("Depth and color of the ends", std::ranges::all_of(line, [](const dGraph::Mesh_vertex& vertex) {
+            return vertex.color == 7u && (vertex.x < 10.0f ? vertex.depth == 1.0f : vertex.depth == 0.5f);
+        }));
+        graph::Add_line(line, graph::Projected{5.0, 5.0, 0.0}, graph::Projected{5.0, 5.0, 0.0}, area, 2.0, 7u);
+        Check_equal("No line without length", line.size(), std::size_t{6});
+
+        // A triangle with its grid line, shaded in the color of its function; a dot of a curve
+        graph::Scene_item triangle;
+        triangle.function = 1;
+        triangle.shade = 0.5;
+        triangle.points = {{10.0, 0.0, 0.3}, {20.0, 0.0, 0.2}, {10.0, 10.0, 0.1}};
+        triangle.grid_lines = {{{10.0, 0.0, 0.3}, {20.0, 0.0, 0.2}}};
+        graph::Scene_item dot;
+        dot.kind = graph::Scene_kind::DOT;
+        dot.points = {{50.0, 50.0, 0.7}};
+        graph::Mesh_style style;
+        style.colors = {{1.0, 1.0, 1.0}, {1.0, 0.0, 0.0}};
+        graph::Scene_mesh mesh;
+        graph::Add_scene(mesh, {triangle, dot}, area, style);
+        Check("Fill", mesh.fill.size() == 3 && mesh.fill[0].color == graph::Pack_color(0.5, 0.0, 0.0) && mesh.fill[0].x == 0.0f
+                      && mesh.fill[2].depth == 0.1f);
+        Check("Grid line and dot", mesh.lines.size() == 6 + 3 * 16 && mesh.lines[0].color == graph::Pack_color(0.3, 0.0, 0.0)
+                                   && mesh.lines.back().color == graph::Pack_color(1.0, 1.0, 1.0) && mesh.lines.back().depth == 0.7f);
+        // Colors by height: blue at the bottom of the box, green in the middle, red at the top, lit like the rest
+        Check("Height colors", graph::Height_color(0.0) == graph::Height_color(-3.0) && graph::Height_color(1.0) == graph::Height_color(7.0)
+                               && graph::Height_color(0.0)[2] > 0.7 && graph::Height_color(1.0)[0] > 0.8
+                               && graph::Height_color(0.5)[1] > 0.7 && graph::Height_color(0.5)[0] < 0.5);
+        graph::Scene_item ramp; // z from 0 to 2
+        ramp.points = {{0.0, 0.0, 0.0}, {20.0, 0.0, 0.0}, {0.0, 20.0, 0.0}};
+        ramp.world = {{0, 0, 0}, {1, 0, 1}, {0, 1, 2}};
+        graph::Mesh_style heights;
+        heights.colors = {{1.0, 1.0, 1.0}};
+        heights.height_colors = true;
+        heights.z_min = 0.0;
+        heights.z_max = 2.0;
+        graph::Scene_mesh ramp_mesh;
+        graph::Add_scene(ramp_mesh, {ramp}, graph::Screen_area{0.0, 0.0, 100.0, 100.0}, heights);
+        Check("Each corner its height", ramp_mesh.fill.size() == 3 && ramp_mesh.fill[0].color == graph::Pack_color(graph::Height_color(0.0)[0], graph::Height_color(0.0)[1], graph::Height_color(0.0)[2])
+                                        && ramp_mesh.fill[2].color == graph::Pack_color(graph::Height_color(1.0)[0], graph::Height_color(1.0)[1], graph::Height_color(1.0)[2]));
+        // Contour lines: where the surface crosses z = 0.5, 1 and 1.5
+        heights.contour_step = 0.5;
+        graph::Scene_mesh contour_mesh;
+        graph::Add_scene(contour_mesh, {ramp}, graph::Screen_area{0.0, 0.0, 100.0, 100.0}, heights);
+        Check_equal("Three contour lines", contour_mesh.lines.size(), std::size_t{3 * 6});
+        // The line at z = 1 goes from the corner (20, 0) to the middle of the opposite edge (0, 10)
+        const auto touches = [&](float x, float y) {
+            return std::ranges::any_of(contour_mesh.lines, [&](const dGraph::Mesh_vertex& vertex) {
+                return std::hypot(vertex.x - x, vertex.y - y) < 1.0f;
+            });
+        };
+        Check("At z = 1", touches(20.0f, 0.0f) && touches(0.0f, 10.0f));
+        Check("Levels", graph::Contour_levels(0.0, 2.0, 0.5) == std::vector<double>{0.5, 1.0, 1.5}
+                        && graph::Contour_levels(-1.0, 1.0, 0.0).empty() && graph::Contour_levels(0.1, 0.4, 0.5).empty());
+
+        // The walls of the box are behind everything
+        graph::Scene_mesh walls;
+        graph::Add_back_lines(walls, {graph::Box_line{{10.0, 10.0}, {50.0, 10.0}, true}}, area, 1u, 2u);
+        Check("Back walls", walls.lines.size() == 6 && std::ranges::all_of(walls.lines, [](const dGraph::Mesh_vertex& vertex) {
+            return vertex.depth == static_cast<float>(graph::BACK_DEPTH) && vertex.color == 1u;
+        }));
+
     }
 
     void Test_box() {
@@ -423,27 +703,47 @@ namespace {
         for (const graph::Box_label& label : picture.labels) {
             Check("Away from the box", std::fabs(std::hypot(label.away.x, label.away.y) - 1.0) < 1e-9);
         }
+        // An axis that points at the viewer is a dot on the screen: its numbers and name would lie on top of each other
+        const auto has_label = [](const graph::Box_picture& box_picture, const std::string& text) {
+            return std::ranges::any_of(box_picture.labels, [&](const graph::Box_label& label) { return label.text == text; });
+        };
+        const graph::Box_3d tall{-5.0, 5.0, -50.0, 50.0, 0.0, 100.0};
+        dGraph::View_3d above{};
+        above.pitch = dGraph::MAX_PITCH_3D;
+        const graph::Box_picture from_above = graph::Get_box_picture(above, AREA, tall, 5.0);
+        Check("From above: no z", !has_label(from_above, "z") && !has_label(from_above, "100") && has_label(from_above, "x")
+                                  && has_label(from_above, "-40") && has_label(from_above, "4"));
+        dGraph::View_3d side{};
+        side.pitch = 0.0;
+        side.yaw = 0.0;
+        const graph::Box_picture from_side = graph::Get_box_picture(side, AREA, tall, 5.0);
+        Check("From the side: no y", !has_label(from_side, "y") && !has_label(from_side, "-40") && has_label(from_side, "z")
+                                     && has_label(from_side, "100") && has_label(from_side, "4"));
     }
 
     void Test_files() {
         dGraph::Graph graph;
         graph.three_d = true;
-        graph.functions = {dGraph::Function{"x*y", 2, true}, dGraph::Function{"(t, t^2, 1)", 4, false, "-1", "Pi"}};
-        graph.view_3d = dGraph::View_3d{1.5, -2.0, 0.25, 2.0, -0.5, 1.75};
+        graph.functions = {dGraph::Function{"x*y", 2, true}, dGraph::Function{"(t, t^2, 1)", 4, false, "-1", "Pi"},
+                           dGraph::Function{"(u, v, u*v)", 1, true, "0", "2*Pi", "-1", "a", "-Pi/2", "Pi/2"}};
+        graph.view_3d = dGraph::View_3d{1.5, -2.0, 0.25, 30.0, 2.0, -0.5, 1.75};
         graph.z_from = "-a";
         graph.z_to = "3";
         graph.legend = false;
+        graph.height_colors = true;
+        graph.contours = true;
         lang::Session_state state;
         state.graphs = {graph, dGraph::Graph{}};
         std::vector<std::string> problems;
         const std::string text = lang::Session_to_json(state);
         Check("Kind", text.contains("\"kind\": \"3d\""));
+        Check("u and v of the parametric surface", text.contains("\"u_to\": \"a\"") && text.contains("\"v_from\": \"-Pi/2\""));
         const lang::Session_state loaded = lang::Session_from_json(text, problems);
         Check_equal("No problems", problems.size(), std::size_t{0});
         Check("Two graphs", loaded.graphs.size() == 2);
         const dGraph::Graph& back = loaded.graphs[0];
         Check("Back", back.three_d && back.functions == graph.functions && back.view_3d == graph.view_3d && back.z_from == "-a"
-                      && back.z_to == "3" && !back.legend);
+                      && back.z_to == "3" && !back.legend && back.height_colors && back.contours);
         Check("2D", !loaded.graphs[1].three_d);
 
         const std::string broken = R"({"program": "ExactCalculator", "kind": "session", "version": 1, "graphs": [
@@ -453,6 +753,13 @@ namespace {
         problems.clear();
         const lang::Session_state partly = lang::Session_from_json(broken, problems);
         Check_equal("Problems: the 3D view, the 4D graph, no 2D view", problems.size(), std::size_t{3});
+        // An older file: one range for x and y
+        const std::string older = R"({"program": "ExactCalculator", "kind": "session", "version": 1, "graphs": [
+            {"kind": "3d", "functions": [{"text": "x"}], "view": {"center_x": 0, "center_y": 0, "range": 7, "yaw": 0, "pitch": 0, "zoom": 1}}]})";
+        problems.clear();
+        const lang::Session_state old_state = lang::Session_from_json(older, problems);
+        Check("Older file", problems.empty() && old_state.graphs.size() == 1 && old_state.graphs[0].view_3d.range_x == 7.0
+                            && old_state.graphs[0].view_3d.range_y == 7.0);
         Check("Usual view", partly.graphs.size() == 2 && partly.graphs[0].three_d && partly.graphs[0].view_3d == dGraph::View_3d{}
                             && !partly.graphs[1].three_d);
 
@@ -482,11 +789,14 @@ std::vector<Test> Get_graph_3d_tests() {
         Make_test("3D graphs: highlighting", Test_highlight),
         Make_test("3D graphs: saved with the session", Test_files),
         Make_test("3D graphs: view", Test_view),
+        Make_test("3D graphs: keys", Test_keys),
         Make_test("3D graphs: grid", Test_grid),
         Make_test("3D graphs: z range", Test_z_range),
         Make_test("3D graphs: clipping", Test_clipping),
         Make_test("3D graphs: points", Test_plotter),
         Make_test("3D graphs: scene", Test_scene),
+        Make_test("3D graphs: parametric surfaces", Test_parametric),
+        Make_test("3D graphs: triangles for the graphics card", Test_mesh),
         Make_test("3D graphs: box", Test_box),
     };
 }

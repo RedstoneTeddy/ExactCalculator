@@ -832,7 +832,7 @@ Commands (milestone 3):
 | `/exit` (`/quit`) | Closes the program |
 | `/save [name]`, `/load [name]` | Save this tab to a session file, load one into this tab (section 9). `/save` alone uses the file of the tab, `/load` alone lists the saved sessions. |
 | `/graph f(x); g(x)` | Opens a graph tab with these functions of x (section 8) |
-| `/graph3d f(x, y); ...` (`/graph3`) | Opens a 3D graph tab with surfaces z = f(x, y) and curves (x(t), y(t), z(t)) (section 8.1) |
+| `/graph3d f(x, y); ...` (`/graph3`) | Opens a 3D graph tab with surfaces z = f(x, y), curves (x(t), y(t), z(t)) and parametric surfaces (x(u, v), y(u, v), z(u, v)) (section 8.1) |
 
 Sessions never share mutable data, so several tabs can calculate at the same time.
 
@@ -1037,15 +1037,26 @@ where the picture was saved.
 
 `/graph3d` (also `/graph3`) opens a 3D graph tab. It works like a 2D graph: it belongs to its console, uses its
 variables live, has the same list of functions on the left (color, show, text, remove, "+ Add function"), a legend,
-"Reset view" and "Export PNG ...", and is saved with the session. Two kinds of functions:
+"Reset view" and "Export PNG ...", and is saved with the session. Three kinds of functions:
 
 - **Surfaces** `z = f(x, y)`: written as the right side, `x^2 - y^2`. x and y are the variables of the graph (user
   variables `x` and `y` are hidden inside it). A list gives one surface per item, like the curves of 2D.
 - **Space curves** `(x(t), y(t), z(t))`: a point with three parts, with the range of t below the row like a 2D curve.
-  A point with two parts gives the error "A curve in 3D needs three parts: (x(t), y(t), z(t))".
+  A point with two parts gives the error "A curve in 3D needs three parts: (x(t), y(t), z(t))". A curve that stays at
+  one place, like `(1, 2, 3)`, is drawn as a dot (`Scene_kind::DOT`, twice the line width), in 2D too (`(1, 2)`: a
+  line of one point), so a single point can be seen.
+- **Parametric surfaces** `(x(u, v), y(u, v), z(u, v))`: a point with three parts that reads u or v (not as the
+  variable of a Sum or Integral, `Graph_trees::Is_parametric_surface`), like the ball
+  `(Cos(u)*Sin(v), Sin(u)*Sin(v), Cos(v))`. Below the row: "u from 0 to 2*Pi" and "v from 0 to Pi" (saved as
+  `u_from`, `u_to`, `v_from`, `v_to` instead of the ends of t). u and v of the console are hidden inside it, like x
+  and y of a surface. It does not depend on the view: the plotter calculates `PARAM_CELLS` (64) steps of u and of v,
+  65 × 65 points, coarse first like a surface. The tab draws two triangles per cell (with the step that is done), a
+  grid line every 8th u and v, holes where a point has no value, and cuts them at the box. Its z values count for the
+  automatic z range where x and y are inside the area. Height colors and contours work on it too.
 
-**The view** (`dGraph::View_3d`): the middle of the x-y area and its half width (`range`, 5 at first, so x and y go
-from −5 to 5), two angles (`yaw` around the z axis, `pitch` above the x-y plane, from −90° to 90°) and a `zoom` of
+**The view** (`dGraph::View_3d`): the middle of the x-y area and its half widths (`range_x` and `range_y`, 5 at
+first, so x and y go from −5 to 5; the fields "x from ... to ..." and "y from ... to ..." show them and can be written
+in, with calculations like the z fields, `graph::With_x_range`), two angles (`yaw` around the z axis, `pitch` above the x-y plane, from −90° to 90°) and a `zoom` of
 the picture. The z range follows the values (below), or the fields "z from ... to ..." under the functions (empty is
 "auto"; they can use variables and are checked like the ends of t). The box is 2 wide in x and y and 1.6 high in z
 after scaling, so a surface of any size fills it. Orthographic projection (no perspective): parallel lines stay
@@ -1063,25 +1074,41 @@ parallel, and the picture is the same at every zoom.
 **Points** (`graph/plotter_3d`): like 2D, the same number system with 16 digits, in a background thread with Cancel,
 and the evaluation helpers are shared with the 2D plotter (`graph/evaluation`).
 
-- A surface is calculated on the lattice `x = i · 2^level`, `y = j · 2^level` (exact fractions, like 2D), with the level
-  that gives 48 to 96 cells across the area. Moving keeps the points that are still needed. The thread calculates
+- A surface is calculated on the lattice `x = i · 2^level.x`, `y = j · 2^level.y` (exact fractions, like 2D), with
+  for each axis the level that gives 48 to 96 cells along it (`graph::Levels`), so x from 0 to 1000 and y from 0 to 1
+  both get enough points. Moving keeps the points that are still needed. The thread calculates
   coarse first (every 16th point in both directions, then every 8th, 4th, 2nd, every one), so a rough surface appears
   at once and gets finer; the tab draws the finest step whose points are all done. At most 6 levels are kept.
 - A space curve is calculated like a 2D curve along t (first 1025 points), then more in the middle of two neighbors
   that are more than 1 % of the box apart. At most 100000 points.
 - An error (`1/0`, `Sqrt(-1)`) or a complex value leaves a hole: a cell with a missing corner is not drawn.
 
-**Drawing** (`graph/scene_3d`, `ui/graph_3d_tab`): ImGui's draw lists, no own OpenGL code, so the PNG export and
-the light theme work as in 2D. `graph::Build_scene` makes every cell two triangles and every piece of a curve a
-line, clips them, projects them and sorts them from back to front (the painter's algorithm). Each triangle is filled
+**Drawing** (`graph/scene_3d`, `graph/scene_mesh`, `engine/scene_canvas`, `ui/graph_3d_tab`): `graph::Build_scene`
+makes every cell two triangles and every piece of a curve a line, clips them and projects them, with a depth at
+every corner. `graph::Add_scene` turns them into triangles for the graphics card (lines are thin rectangles, dots
+small circles), and `engine::Scene_canvas` draws them into its own texture with a depth buffer and 4 samples per
+pixel: what is nearer covers what is behind pixel by pixel, so surfaces that cross each other meet in a clean line,
+and a curve is hidden where it goes behind a surface. The surfaces are pushed back a little, so their grid lines win
+at the same depth. The texture is shown as an image in the tab; the front edges, labels, legend and trace are drawn
+over it by ImGui, and the PNG export reads the window as in 2D. Each triangle is filled
 in the color of its function, lit by a light from the viewer and from above (shade 0.35 to 1, both sides lit the
 same), and the surface gets thin darker grid lines on every 4th line of the lattice (on every line while the coarse
 points are shown). The box (`graph::Get_box_picture`): its three back walls as a light grid, the numbers
-(`Nice_step`, `Axis_label` of 2D) along the lowest x and y edges and the left z edge, the names x, y, z at their ends,
+(`Nice_step`, `Axis_label` of 2D) along the lowest x and y edges and the left z edge (none for an axis that points
+almost at the viewer, like z seen from straight above: they would cover each other), the names x, y, z at their ends,
 and its front edges drawn last and faint, so they do not cut through the surfaces. The scene is made again only when
-the view, the box, the points or the size of the tab changed.
-Where surfaces cross, the sorting by triangles can be wrong for a moment along the crossing; with small cells this is
-hardly visible, and it is the price of no depth buffer.
+the view, the box, the points or the size of the tab changed. While the view moves (drag, wheel), it is made in
+every frame; a scene with more than 30000 triangles (`graph::MAX_MOVING_TRIANGLES`) then uses every 2nd or 4th line of
+the lattice (`graph::Step_while_moving`), so six surfaces still turn smoothly, and every line again when the mouse
+stops. Triangles inside the box are not cut, and the projection works out its sines and cosines once per scene.
+The texture is drawn again only when the scene, the colors or the size changed.
+
+**Color by height** and **Contours** (checkboxes under the legend, saved with the graph as `"height_colors"` and
+`"contours"`): a surface gets at each corner the color of its height in the box, from blue (bottom) over cyan, green
+and yellow to red (top) (`graph::Height_color`), still lit like the rest, so the shape stays visible. Contour lines
+are dark lines where z is a multiple of a round step (`Nice_step` of the z range, about 10 lines): on each piece of a
+surface, between the two places where its edges cross that z (`graph::Contour_levels`). Seen from straight above,
+this is a map with colors and contour lines.
 
 **Trace:** with the mouse over the graph, the front-most surface under it gets a dot, and the box at the top left
 shows the function and `x`, `y` and `z` there (`graph::Find_hit`: the point inside the triangle, in plane units; the
@@ -1089,8 +1116,91 @@ projection is straight, so the weights of the corners on the screen are the weig
 when it is within 6 pixels of the mouse.
 
 **Files:** a 3D graph is saved like a 2D one with `"kind": "3d"`, its view as `"view": {"center_x", "center_y",
-"range", "yaw", "pitch", "zoom"}` and `"z_from"`, `"z_to"`. A graph without `"kind"` is a 2D graph, so older files
+"range_x", "range_y", "yaw", "pitch", "zoom"}` (older files have one `"range"` for both) and `"z_from"`, `"z_to"`. A graph without `"kind"` is a 2D graph, so older files
 load as before.
+
+### 8.2 Keys on a graph
+
+A graph tab that has the keyboard (it was clicked) also moves with keys. Holding a key moves the view at a steady
+speed, the same at any number of frames per second (`graph::Apply_keys`, `graph::Apply_keys_3d`; a frame counts as at
+most 0.1 s, so a frame after a long wait does not jump). While a key is held the tab counts as busy, so the frames keep
+coming. Nothing happens while a text field is written in, or with Ctrl or Alt held (the shortcuts of the program).
+
+| Keys | 2D | 3D |
+|---|---|---|
+| Left, Right | Move by half the visible area per second | Move along x by half the x range per second, however the graph is turned |
+| Up, Down | The same, up and down | Move along y the same way |
+| E, Q | Show half (E) or twice (Q) as much per second, around the middle | The same for x and y, like the wheel |
+| W, S | – | Seen more from above (W) or from the side (S), at most straight above or below |
+| A, D | – | Turn around the z axis; D like dragging to the right |
+| Shift + E, Q | Like E, Q | A bigger or smaller picture, like Ctrl + wheel |
+| Shift + Up, Down | Like Up, Down | Move along z: the z range by half its height per second |
+
+Shift + Up and Down write the new z range into the fields "z from" and "to" (empty fields start from the range on the
+screen), rounded to about 1/10000 of the height (`graph::Range_end_text`: `3.142`, `-1.235e8`), so it stays.
+While the view moves, the 3D scene is made coarser like while dragging (section 8.1).
+
+**Range fields:** both tabs show the visible area as "x from ... to ..." and "y from ... to ..." (`ui::Range_fields`).
+A field that is written in keeps its text; when it is left after a change (Enter or a click elsewhere) its value
+(a calculation like `2*Pi` works) sets that end, the other end stays (`graph::With_x_range`, 2D and 3D). A wrong value
+shows a red line until the area changes. The 2D tab also has "Equal scale" (`graph::Equal_scale`: the bigger of the
+two scales for both, so circles are round and nothing visible goes away).
+
+### 8.3 Sliders
+
+Every variable of the console that the functions of a graph use and that is one real number gets a slider in the
+sidebar (`graph::Number_variables`: also inside user functions they call, but not their parameters, not names that Sum
+binds, not the variables of the graph, not lists or complex numbers).
+
+- Dragging sets the variable in the console, like typing `a = 2.37` (no line is written): other graphs and later
+  calculations see it, and it is saved with the session. The value is rounded to about 1/10000 of the slider's range
+  and stored exactly as that decimal. While a calculation runs in the console, the slider does nothing.
+- The play button moves it from one end to the other in 4 seconds and back (`graph::Animate_slider`). A step is taken
+  only when the graph shows the last value completely, so a slow graph plays slower but never shows half pictures.
+- The range is -10 to 10 at first, or a power of 10 more for a bigger value (`graph::Default_slider_range`), and can
+  be written in below the slider. The ranges are saved with the graph (`"sliders"`); changing one is no work, like
+  the view.
+- While new points are calculated after a change, the plotters show the old points where the new ones are not there
+  yet (and a whole old curve), so dragging does not flicker.
+
+### 8.4 Areas and integrals
+
+Every function of x in a 2D graph has the checkbox "Area" below it (not curves, not relations). On, it shows the
+fields "from" and "to" (calculations with variables, like the ends of t; `"area": true, "area_from", "area_to"` in the
+file, only when it is on):
+
+- The area between the curve and the x axis from "from" to "to" is shaded in the color of the function, from the lines
+  of the curve as they are drawn (`graph::Get_area_shape`: one piece per line segment, two triangles where it crosses
+  the x axis; filled without anti-aliasing so the pieces join without seams).
+- Its integral is calculated with the console's own `Integral(x=from, to, f)` in a background thread
+  (`graph::Area_integral`, cancelled when the input changes), with the digits and the notation of the console: exact
+  for a polynomial (`Integral = 4/3`), otherwise numerically (`Integral ≈ -6`). It is shown below the fields and in
+  the graph, on the other side of the x axis than most of the area, and moved so two texts do not cover each other.
+  An error (an end that is no number, an integral that fails) is shown below the fields. A change of a variable the
+  function or the ends use calculates it again; other changes keep it.
+
+### 8.5 Relations: implicit curves and regions
+
+```
+/graph x^2 + y^2 = 4; y < Sin(x)*2; x^2/9 + y^2/4 <= 1; x*y = 1
+```
+
+An entry of a 2D graph with exactly one `=`, `==`, `<`, `<=`, `>` or `>=` outside of all brackets
+(`lang::Split_relation`, with the tokens, so `Sum(k=1, 3, k)` is no relation and `0 < x < 1` neither) is a relation:
+
+- `y = f(x)` (left side only y, and no y on the right) is the function f(x) as usual, with its markers and area.
+- With `=` (or `==`) the points where both sides are equal are drawn as a line: an implicit curve.
+- With `<`, `<=`, `>` or `>=` the region where it holds is shaded in the color of the function, its border drawn as a
+  line (thinner for `<` and `>`, where the border does not belong to it).
+- Each side is parsed on its own; an error is marked in the whole text (`lang::Relation_error`), also by `/graph`.
+
+How: x and y are both variables of the graph. The difference g = left − right is calculated like a surface of a 3D
+graph by a `Plotter_3d` of the tab, on a lattice of the visible area whose cells are 6 to 12 pixels wide
+(`graph::Get_relation_grid`; indices like the 3D lattice, so moving keeps the points, coarse points first). For each
+cell (`graph::Get_relation_picture`): the curve by marching squares (the zero on an edge by linear interpolation; at a
+saddle the middle of the cell decides), the region as the part of the cell where g < 0 (or > 0, ...), cut along the
+same edges, which is always convex. A cell with a corner without a value is left out. A pole of g where it changes its
+sign (`1/x = y`) shows as a line along the pole; `y = 1/x` is drawn as a function instead.
 
 
 ## 9. Files
@@ -1102,8 +1212,9 @@ load as before.
     `/why` needs, the own settings of the tab (not the defaults, see 6.1), the console lines, the older inputs,
     the name of the tab, if it has one, and its graphs: `"graphs": [{"functions": [{"text": "x^2", "color": 0,
     "visible": true}], "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}]`.
-    A curve also has `"t_from"` and `"t_to"` (texts like `"2*Pi"`). A 3D graph has `"kind": "3d"`, its own view and
-    `"z_from"`, `"z_to"` (section 8.1). A graph that
+    A curve also has `"t_from"` and `"t_to"` (texts like `"2*Pi"`), a parametric surface `"u_from"`, `"u_to"`,
+    `"v_from"`, `"v_to"`, a function with its area shown `"area": true`, `"area_from"`, `"area_to"` (section 8.4). A
+    3D graph has `"kind": "3d"`, its own view and `"z_from"`, `"z_to"` (section 8.1). A graph that
     can not be read is left out with an error line; a broken view shows the usual area.
     Not saved: the state of the random generator.
   - Values keep every digit and their exact flag: `{"fraction": "1/3", "exact": true}`,
@@ -1142,7 +1253,7 @@ load as before.
 | 11 | More functions (done) | Section 5.7: `Cbrt`, `Hypot`, `Atan2`, `Deg`, `Rad`, the hyperbolic functions, `Sign`, `Trunc`, `Frac`, `Num`, `Den`, `Fraction`, `Isprime`, `Factor`, `Divisors`, `Phi`, `Fib`, statistics, more list functions, `Solve`, `Derivative`, `Integral`. `i` is kept for complex numbers. |
 | 12 | Limits and curves (done) | Section 5.8: `Limit`, `Inf` as an end of `Integral`, `Sec`, `Csc`, `Cot`, powers with huge whole exponents. Section 8: curves (x(t), y(t)) with their t range, minima and maxima. |
 | 13 | Matrices and complex numbers (done) | Section 5.9: `i`, `4i`, complex math and 27 functions with complex versions (with the new `Re`, `Im`, `Conj`, `Arg`), the setting "Complex results", complex values in session files. Section 5.10: `@`, `Det`, `Inv`, `Transpose`, `Trace`, `Rank`, `Rref`, `Linsolve`, `Identity`, `Mpow`, `Shape`, exact with fractions. |
-| 14 | 3D graphs (done) | Section 8.1: `/graph3d` with surfaces z = f(x, y) and space curves (x(t), y(t), z(t)), shaded with a grid, rotate and zoom, automatic or own z range, trace, legend, PNG export, saved with the session |
+| 14 | 3D graphs (done) | Section 8.1: `/graph3d` with surfaces z = f(x, y), space curves (x(t), y(t), z(t)) and parametric surfaces (x(u, v), y(u, v), z(u, v)), shaded with a grid, rotate and zoom, automatic or own z range, trace, legend, PNG export, saved with the session |
 
 After milestones 2 and 3 there is a working calculator again. Everything after that adds features.
 

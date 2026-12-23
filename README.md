@@ -30,8 +30,8 @@ line starts it with `ans`, so `* 2` doubles the last result.
 | Lists, math goes item by item | `x = [5, 1, 2, 8]`, `x[0]`, `x[-1]`, `x[0] = 7`, `x * 2`, `Sqrt([4, 9])`, `Range(1, 5)^2` |
 | Complex numbers | `(3 + 4i) * (1 - 2i) = 11 - 2i`, `(1 + i)^2 = 2i`, `Sqrt(3 + 4i) = 2 + i`, `Abs(3 + 4i) = 5`, `Exp(Pi*i) ≈ -1` |
 | Matrices (lists of rows) | `[[1, 2], [3, 4]] @ [[5, 6], [7, 8]]`, `Det([[1, 2], [3, 4]]) = -2`, `Inv(A)`, `Linsolve(A, b)`, `Mpow([[1, 1], [1, 0]], 10)` |
-| Graphs | `/graph x^2; Sin(x); a*Cos(x)`, curves like `/graph (Cos(t), Sin(t))` |
-| 3D graphs | `/graph3d x^2 - y^2; Sin(x)*Cos(y)`, curves like `/graph3d (Cos(t), Sin(t), t/5)` |
+| Graphs | `/graph x^2; Sin(x); a*Cos(x)`, curves like `/graph (Cos(t), Sin(t))`, relations like `/graph x^2 + y^2 = 4; y < x^2` |
+| 3D graphs | `/graph3d x^2 - y^2; Sin(x)*Cos(y)`, curves like `/graph3d (Cos(t), Sin(t), t/5)`, surfaces like `/graph3d (Cos(u)*Sin(v), Sin(u)*Sin(v), Cos(v))` |
 
 **Functions** (92 in all):
 
@@ -80,19 +80,30 @@ puts a name into the input line.
 
 **Graphs:** `/graph x^2; Sin(x); a*Cos(x)` opens a graph tab. It uses the variables and functions of its console and
 draws again when they change (`a = 3`). On the left you can change, add, hide and remove functions and pick their
-colors. Drag to move, the mouse wheel zooms (with Shift only x, with Ctrl only y). With the mouse over the graph,
-every curve shows its y at the mouse. Zeros and crossings are marked with small rings; with the mouse on one, its
+colors. Drag or the arrow keys to move; the mouse wheel zooms (with Shift only x, with Ctrl only y), and so do E and Q.
+With the mouse over the graph,
+every curve shows its y at the mouse. The fields "x from", "y from" and their "to" show the visible area and can be
+written in; "Equal scale" makes circles round. Every variable of the console that the functions use gets a
+**slider**: dragging it sets the variable (like typing `a = 2.4`), and the play button moves it back and forth. Zeros and crossings are marked with small rings; with the mouse on one, its
 place is shown more exactly, exact where possible (`x = 1/3`). Minima and maxima are marked with small triangles,
 the same way. A curve with a parameter is written like a point, `(Cos(t), Sin(t))`; its range of t (0 to 2*Pi at
-first) is set below it. A legend shows the functions and their colors.
+first) is set below it. An entry with `=`, like `x^2 + y^2 = 4`, draws the points where both sides are equal (an
+implicit curve; `y = x^2` is the same as `x^2`), and one with `<`, `<=`, `>` or `>=`, like `y < Sin(x)` or
+`x^2 + y^2 <= 4`, shades the region where it holds. The checkbox "Area" below a function of x shades the area
+between it and the x axis from one x to another, and shows the integral there and in the sidebar, exact where the
+console is exact (`Integral = 4/3`). A legend shows the functions and their colors.
 "Export PNG" saves the current view (with the legend, if it is on) as a picture in the folder `graphs` next to the
 program.
 
 **3D graphs:** `/graph3d x^2 - y^2; Sin(x)*Cos(y)` (or `/graph3`) opens a 3D graph tab with surfaces z = f(x, y),
 shaded with a grid on them, in a box with numbers along its edges. A curve in space is written like a point with
-three parts, `(Cos(t), Sin(t), t/5)`. The list on the left works like in 2D. Drag to turn, Shift + drag to move, the
-mouse wheel shows more or less of x and y, Ctrl + wheel makes the picture bigger. The z range follows the values, or
-is set in the fields "z from" and "to". With the mouse over a surface or curve, its x, y and z there are shown.
+three parts, `(Cos(t), Sin(t), t/5)`. A point that uses u or v is a parametric surface, like the ball
+`(Cos(u)*Sin(v), Sin(u)*Sin(v), Cos(v))`, with the ranges of u (0 to 2*Pi at first) and v (0 to Pi) below it. The list on the left works like in 2D. Drag or W A S D to turn, Shift + drag to move;
+the arrow keys move along x (Left, Right) and y (Up, Down), Shift + Up and Down along z. The mouse wheel or E and Q
+show more or less of x and y, Ctrl + wheel or Shift + E and Q make the picture bigger. The fields "x from", "y from"
+and their "to" show the visible area and can be written in, so x and y can also show different lengths. The z range
+follows the values, or is set in the fields "z from" and "to". Where surfaces cross, the graphics card draws them right pixel by pixel.
+"Color by height" colors surfaces from blue (low) to red (high), "Contours" adds contour lines like on a map. With the mouse over a surface or curve, its x, y and z there are shown.
 "Export PNG" and the legend work like in 2D, and 3D graphs are saved with the session too.
 
 **Saving:** `/save name` saves the tab (variables, functions, settings, lines and graphs) into the folder `sessions`

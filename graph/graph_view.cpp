@@ -40,6 +40,21 @@ namespace graph {
         return moved;
     }
 
+    dGraph::View Apply_keys(const dGraph::View& view, const Screen_area& area, const Key_motion& keys, double seconds) {
+        const double time = std::clamp(seconds, 0.0, MAX_KEY_SECONDS);
+        dGraph::View moved = view;
+        if (keys.right != 0 || keys.forward != 0) {
+            const double part = KEY_MOVE_PER_SECOND * time;
+            moved.center_x += keys.right * part * area.width * view.scale_x;
+            moved.center_y += keys.forward * part * area.height * view.scale_y;
+        }
+        if (keys.zoom != 0) { // Around the middle
+            const double factor = std::pow(KEY_ZOOM_PER_SECOND, keys.zoom * time);
+            moved = Zoom_at(moved, area, area.left + area.width / 2.0, area.top + area.height / 2.0, factor, factor);
+        }
+        return moved;
+    }
+
     dGraph::View Zoom_at(const dGraph::View& view, const Screen_area& area, double screen_x, double screen_y,
                          double factor_x, double factor_y) {
         // The point under the mouse before and after must be the same
@@ -51,6 +66,61 @@ namespace graph {
         zoomed.center_x = x - (screen_x - area.left - area.width / 2.0) * zoomed.scale_x;
         zoomed.center_y = y + (screen_y - area.top - area.height / 2.0) * zoomed.scale_y;
         return zoomed;
+    }
+
+    dGraph::View With_x_range(const dGraph::View& view, const Screen_area& area, double from, double to) {
+        dGraph::View changed = view;
+        changed.center_x = from / 2.0 + to / 2.0; // Halves first: no overflow near the biggest doubles
+        changed.scale_x = Clamp_scale((to / 2.0 - from / 2.0) * 2.0 / std::max(area.width, 1.0));
+        return changed;
+    }
+
+    dGraph::View With_y_range(const dGraph::View& view, const Screen_area& area, double from, double to) {
+        dGraph::View changed = view;
+        changed.center_y = from / 2.0 + to / 2.0;
+        changed.scale_y = Clamp_scale((to / 2.0 - from / 2.0) * 2.0 / std::max(area.height, 1.0));
+        return changed;
+    }
+
+    dGraph::View Equal_scale(const dGraph::View& view) {
+        dGraph::View equal = view;
+        equal.scale_x = std::max(view.scale_x, view.scale_y);
+        equal.scale_y = equal.scale_x;
+        return equal;
+    }
+
+    std::string Range_end_text(double value, double size) {
+        const double step = Nice_step(size, 10000.0);
+        if (!std::isfinite(value) || !(step > 0.0) || !std::isfinite(step)) {
+            return std::format("{}", value);
+        }
+        const double rounded = std::round(value / step) * step;
+        if (std::fabs(rounded) < step / 2.0) {
+            return "0";
+        }
+        const auto without_zeros = [](std::string text) { // "3.1400" -> "3.14", "2.000" -> "2"
+            if (text.contains('.')) {
+                text.erase(text.find_last_not_of('0') + 1);
+                if (text.ends_with('.')) {
+                    text.pop_back();
+                }
+            }
+            return text;
+        };
+        const int value_digit = static_cast<int>(std::floor(std::log10(std::fabs(rounded))));
+        const int step_digit = static_cast<int>(std::floor(std::log10(step) + 1e-9));
+        if (value_digit >= -4 && value_digit < 7) {
+            return without_zeros(std::format("{:.{}f}", rounded, std::max(0, -step_digit)));
+        }
+        // 1.235e8: as many digits as the step needs
+        const int digits = std::max(0, value_digit - step_digit);
+        int exponent = value_digit;
+        std::string mantissa = std::format("{:.{}f}", rounded / std::pow(10.0, exponent), digits);
+        if (mantissa.starts_with("10") || mantissa.starts_with("-10")) { // 9.99 rounded up
+            exponent++;
+            mantissa = std::format("{:.{}f}", rounded / std::pow(10.0, exponent), digits);
+        }
+        return without_zeros(mantissa) + "e" + std::to_string(exponent);
     }
 
     double Nice_step(double span, double count) {

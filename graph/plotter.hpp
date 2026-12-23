@@ -42,6 +42,10 @@ namespace graph {
         std::string text;          // "" for a hidden function: it costs no time
         std::string t_from = "0";  // Only for a curve
         std::string t_to = "2*Pi";
+        std::string u_from = "0";  // Only for a parametric surface in 3D
+        std::string u_to = "2*Pi";
+        std::string v_from = "0";
+        std::string v_to = "Pi";
         bool operator==(const Function_input& other) const = default;
     };
 
@@ -62,6 +66,8 @@ namespace graph {
                        const dNumber::Precision& precision);
         // The parse error of each function, or "" (also for an empty text). Such a function has no curve.
         const std::vector<std::string>& Get_errors() const { return this->errors; }
+        // The variables of the console the functions use that a slider can change (Number_variables)
+        const std::vector<std::string>& Get_slider_names() const { return this->slider_names; }
 
         // The points of this range that are still missing are calculated in the background. With the view and the
         // area (both or none), curves get more points where their lines are long on the screen.
@@ -105,6 +111,7 @@ namespace graph {
         std::shared_ptr<const lang::Variables> variables;
         mutable std::optional<lang::Variables> own_variables; // A copy for Evaluate_at, where x changes
         std::string used_values; // What the functions use from the variables, as text: a change starts over
+        std::vector<std::string> slider_names;
         dNumber::Precision precision{};
         bool has_input = false;
         std::uint64_t version = 0;
@@ -113,6 +120,10 @@ namespace graph {
         std::vector<std::map<int, std::unordered_map<std::int64_t, Sample>>> samples;
         // curve -> index of t -> {x, y}
         std::vector<std::map<std::int64_t, Sample>> curve_samples;
+        // After a variable changed (a slider): the points of before, shown where the new ones are not there yet, so
+        // the picture does not flicker. Dropped when the new points are done.
+        std::vector<std::map<int, std::unordered_map<std::int64_t, Sample>>> previous_samples;
+        std::vector<std::map<std::int64_t, Sample>> previous_curve_samples;
         std::vector<std::pair<std::size_t, std::int64_t>> job_curve_points; // For the progress
         std::vector<int> level_order; // The levels from old to new use, so the oldest can be dropped
 
@@ -122,7 +133,8 @@ namespace graph {
         std::size_t requested = 0; // Points of the last request, and how many of them were missing then
         std::size_t missing = 0;
 
-        void Start_over();
+        void Start_over(bool keep_old);
+        void Drop_previous();
         // The points of t that a curve still needs: first the start points, then where its lines are long
         std::vector<std::int64_t> Curve_points_needed(std::size_t function, const dGraph::View* view, const Screen_area* area) const;
         void Stop_job();

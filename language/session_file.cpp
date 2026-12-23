@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -324,17 +325,30 @@ namespace {
     //   {"functions": [{"text": "x^2", "color": 0, "visible": true},
     //                  {"text": "(Cos(t), Sin(t))", "color": 1, "visible": true, "t_from": "0", "t_to": "2*Pi"}],
     //    "view": {"center_x": 0, "center_y": 0, "scale_x": 0.025, "scale_y": 0.025}, "legend": true}
-    // Only a curve has "t_from" and "t_to". A 3D graph (docs/PLAN.md, section 8.1) starts with "kind": "3d" and has
-    //    "view": {"center_x": 0, "center_y": 0, "range": 5, "yaw": -0.6, "pitch": 0.5, "zoom": 1}, "z_from": "", "z_to": ""
-    // A graph without "kind" is a 2D graph (older files too).
+    // Only a curve has "t_from" and "t_to", only a parametric surface of 3D "u_from", "u_to", "v_from" and "v_to"
+    // (instead of t). A function of x of 2D with its area shown has "area": true, "area_from" and "area_to" (section 8.4).
+    // A 3D graph (docs/PLAN.md, section 8.1) starts with "kind": "3d" and has
+    //    "view": {"center_x": 0, "center_y": 0, "range_x": 5, "range_y": 5, "yaw": -0.6, "pitch": 0.5, "zoom": 1},
+    //    "z_from": "", "z_to": "", "height_colors": false, "contours": false
+    // A graph without "kind" is a 2D graph (older files too). Sliders (section 8.3), only when there are any:
+    //    "sliders": [{"name": "a", "from": -10, "to": 10}]
 
     ordered_json Graph_to_json(const dGraph::Graph& graph) {
         ordered_json functions = ordered_json::array();
         for (const dGraph::Function& function : graph.functions) {
             ordered_json object = {{"text", function.text}, {"color", function.color}, {"visible", function.visible}};
-            if (lang::Split_point(function.text)) {
+            if (graph.three_d && lang::Is_parametric_surface_text(function.text)) {
+                object["u_from"] = function.u_from;
+                object["u_to"] = function.u_to;
+                object["v_from"] = function.v_from;
+                object["v_to"] = function.v_to;
+            } else if (lang::Split_point(function.text)) {
                 object["t_from"] = function.t_from;
                 object["t_to"] = function.t_to;
+            } else if (!graph.three_d && function.area) {
+                object["area"] = true;
+                object["area_from"] = function.area_from;
+                object["area_to"] = function.area_to;
             }
             functions.push_back(std::move(object));
         }
@@ -345,15 +359,25 @@ namespace {
         object["functions"] = std::move(functions);
         if (graph.three_d) {
             const dGraph::View_3d& view = graph.view_3d;
-            object["view"] = {{"center_x", view.center_x}, {"center_y", view.center_y}, {"range", view.range},
+            object["view"] = {{"center_x", view.center_x}, {"center_y", view.center_y}, {"range_x", view.range_x},
+                              {"range_y", view.range_y},
                               {"yaw", view.yaw}, {"pitch", view.pitch}, {"zoom", view.zoom}};
             object["z_from"] = graph.z_from;
             object["z_to"] = graph.z_to;
+            object["height_colors"] = graph.height_colors;
+            object["contours"] = graph.contours;
         } else {
             object["view"] = {{"center_x", graph.view.center_x}, {"center_y", graph.view.center_y},
                               {"scale_x", graph.view.scale_x}, {"scale_y", graph.view.scale_y}};
         }
         object["legend"] = graph.legend;
+        if (!graph.sliders.empty()) {
+            ordered_json sliders = ordered_json::array();
+            for (const dGraph::Slider& slider : graph.sliders) {
+                sliders.push_back({{"name", slider.name}, {"from", slider.from}, {"to", slider.to}});
+            }
+            object["sliders"] = std::move(sliders);
+        }
         return object;
     }
 
@@ -376,7 +400,13 @@ namespace {
             dGraph::View_3d& read = graph.view_3d;
             read.center_x = Read_view_value(*view, "center_x", -FAR, FAR, usual.center_x, broken);
             read.center_y = Read_view_value(*view, "center_y", -FAR, FAR, usual.center_y, broken);
-            read.range = Read_view_value(*view, "range", dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D, usual.range, broken);
+            if (view->contains("range")) { // Older files: one range for x and y
+                read.range_x = Read_view_value(*view, "range", dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D, usual.range_x, broken);
+                read.range_y = read.range_x;
+            } else {
+                read.range_x = Read_view_value(*view, "range_x", dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D, usual.range_x, broken);
+                read.range_y = Read_view_value(*view, "range_y", dGraph::MIN_RANGE_3D, dGraph::MAX_RANGE_3D, usual.range_y, broken);
+            }
             read.yaw = Read_view_value(*view, "yaw", -TURNS, TURNS, usual.yaw, broken);
             read.pitch = Read_view_value(*view, "pitch", -dGraph::MAX_PITCH_3D, dGraph::MAX_PITCH_3D, usual.pitch, broken);
             read.zoom = Read_view_value(*view, "zoom", dGraph::MIN_ZOOM_3D, dGraph::MAX_ZOOM_3D, usual.zoom, broken);
@@ -390,6 +420,11 @@ namespace {
         for (const auto& [key, target] : {std::pair("z_from", &graph.z_from), std::pair("z_to", &graph.z_to)}) {
             if (const auto end = object.find(key); end != object.end() && end->is_string()) {
                 *target = end->get<std::string>();
+            }
+        }
+        for (const auto& [key, target] : {std::pair("height_colors", &graph.height_colors), std::pair("contours", &graph.contours)}) {
+            if (const auto found = object.find(key); found != object.end() && found->is_boolean()) {
+                *target = found->get<bool>();
             }
         }
     }
@@ -421,17 +456,38 @@ namespace {
                          : static_cast<int>(graph.functions.size() % dGraph::COLOR_COUNT);
             const auto visible = function.find("visible");
             loaded.visible = visible == function.end() || !visible->is_boolean() || visible->get<bool>();
-            // A missing or broken end of t keeps the usual one
-            for (const auto& [key, target] : {std::pair("t_from", &loaded.t_from), std::pair("t_to", &loaded.t_to)}) {
+            // A missing or broken end of t, u or v keeps the usual one
+            for (const auto& [key, target] : {std::pair("t_from", &loaded.t_from), std::pair("t_to", &loaded.t_to),
+                                              std::pair("u_from", &loaded.u_from), std::pair("u_to", &loaded.u_to),
+                                              std::pair("v_from", &loaded.v_from), std::pair("v_to", &loaded.v_to),
+                                              std::pair("area_from", &loaded.area_from), std::pair("area_to", &loaded.area_to)}) {
                 const auto end = function.find(key);
                 if (end != function.end() && end->is_string()) {
                     *target = end->get<std::string>();
                 }
             }
+            const auto area = function.find("area");
+            loaded.area = area != function.end() && area->is_boolean() && area->get<bool>();
             graph.functions.push_back(std::move(loaded));
         }
         const auto legend = object.find("legend");
         graph.legend = legend == object.end() || !legend->is_boolean() || legend->get<bool>();
+        // A broken slider is left out: the slider gets its usual range again
+        if (const auto sliders = object.find("sliders"); sliders != object.end() && sliders->is_array()) {
+            for (const json& slider : *sliders) {
+                const auto number = [&](const char* key) {
+                    const auto found = slider.is_object() ? slider.find(key) : slider.end();
+                    return found != slider.end() && found->is_number() && std::isfinite(found->get<double>())
+                             ? std::optional<double>(found->get<double>())
+                             : std::nullopt;
+                };
+                const std::optional<double> from = number("from");
+                const std::optional<double> to = number("to");
+                if (slider.is_object() && slider.contains("name") && slider["name"].is_string() && from && to && *from < *to) {
+                    graph.sliders.push_back(dGraph::Slider{slider["name"].get<std::string>(), *from, *to});
+                }
+            }
+        }
         if (graph.three_d) {
             Read_view_3d(object, graph, problems);
             return graph;

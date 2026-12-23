@@ -23,6 +23,19 @@ namespace {
         }
     }
 
+    // Names that are read (NAME) and functions that are called (CALL). Names that an ASSIGN binds (Sum(k=1, ...))
+    // go to "bound".
+    void Collect_read_names(const Node& node, std::set<std::string>& names, std::set<std::string>& bound) {
+        if (node.kind == Node_kind::NAME || node.kind == Node_kind::CALL) {
+            names.insert(node.text);
+        } else if (node.kind == Node_kind::ASSIGN) {
+            bound.insert(node.text);
+        }
+        for (const auto& child : node.children) {
+            Collect_read_names(*child, names, bound);
+        }
+    }
+
     void Value_text(const lang::Value& value, std::string& text) {
         if (value.Is_list()) {
             text += "[";
@@ -99,6 +112,47 @@ namespace graph {
         } else {
             variables.values.erase(name);
         }
+    }
+
+    std::vector<std::string> Number_variables(const std::vector<std::shared_ptr<const Node>>& trees, const lang::Variables& variables,
+                                              const std::vector<std::string>& graph_variables) {
+        std::set<std::string> names;
+        std::set<std::string> bound;
+        for (const auto& tree : trees) {
+            if (tree) {
+                Collect_read_names(*tree, names, bound);
+            }
+        }
+        std::set<std::string> done(graph_variables.begin(), graph_variables.end());
+        done.insert(bound.begin(), bound.end());
+        std::vector<std::string> result;
+        while (!names.empty()) {
+            const std::string name = *names.begin();
+            names.erase(names.begin());
+            if (!done.insert(name).second || lang::Is_ans(name)) {
+                continue;
+            }
+            if (const auto value = variables.values.find(name); value != variables.values.end()) {
+                if (!value->second.Is_list() && !value->second.Is_complex()) {
+                    result.push_back(name);
+                }
+            } else if (const auto function = variables.functions.find(name); function != variables.functions.end()) {
+                // The body without the parameters: f(u) := d*u reads d, its u is not the u of the console
+                std::set<std::string> body;
+                std::set<std::string> body_bound;
+                Collect_read_names(function->second.Get_body(), body, body_bound);
+                for (std::size_t k = 0; k < function->second.Get_parameter_count(); k++) {
+                    body.erase(function->second.Get_parameter(k));
+                }
+                for (const std::string& name_in_body : body) {
+                    if (!body_bound.contains(name_in_body)) {
+                        names.insert(name_in_body);
+                    }
+                }
+            }
+        }
+        std::ranges::sort(result);
+        return result;
     }
 
     std::string Used_values(const std::vector<std::shared_ptr<const Node>>& trees, const lang::Variables& variables,

@@ -5,16 +5,22 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <memory>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "../graph/areas.hpp"
 #include "../graph/curves.hpp"
 #include "../graph/graph_view.hpp"
 #include "../graph/plotter.hpp"
+#include "../graph/plotter_3d.hpp"
+#include "../graph/relations.hpp"
 #include "../graph/markers.hpp"
+#include "../graph/sliders.hpp"
 #include "../language/commands.hpp"
 #include "../language/console.hpp"
 #include "../language/session.hpp"
@@ -43,6 +49,30 @@ namespace {
         return std::fabs(a - b) <= 1e-9 * std::max({1.0, std::fabs(a), std::fabs(b)});
     }
 
+    bool Near(double a, double b, double tolerance) {
+        return std::fabs(a - b) <= tolerance;
+    }
+
+    // The arrow keys move the view, Q and E zoom (docs/PLAN.md, section 8.2)
+    void Test_keys() {
+        const View view; // 800 x 600 pixels show 20 x 15
+        graph::Key_motion keys;
+        Check("Nothing held", !keys.Any() && graph::Apply_keys(view, AREA, keys, 1.0) == view);
+        keys.right = 1;
+        keys.forward = 1;
+        Check("Held", keys.Any());
+        const View moved = graph::Apply_keys(view, AREA, keys, 0.1); // Half the area per second
+        Check("Right and up", Near(moved.center_x, 1.0) && Near(moved.center_y, 0.75) && moved.scale_x == view.scale_x);
+        Check("A long frame counts as 0.1 s", graph::Apply_keys(view, AREA, keys, 5.0) == moved);
+        keys = graph::Key_motion{};
+        keys.zoom = 1; // E: closer, at the middle
+        const View zoomed = graph::Apply_keys(View{3.0, 4.0, 0.025, 0.05}, AREA, keys, 0.1);
+        Check("Closer", Near(zoomed.scale_x, 0.025 * std::pow(0.5, 0.1)) && Near(zoomed.scale_y, 0.05 * std::pow(0.5, 0.1))
+                        && Near(zoomed.center_x, 3.0) && Near(zoomed.center_y, 4.0));
+        keys.zoom = -1; // Q: farther
+        Check("Farther", graph::Apply_keys(view, AREA, keys, 0.1).scale_x > view.scale_x);
+    }
+
     void Test_view() {
         const View view; // Center 0, 0.025 per pixel
         Check("Middle", Near(graph::To_screen_x(view, AREA, 0.0), 500.0) && Near(graph::To_screen_y(view, AREA, 0.0), 350.0));
@@ -62,6 +92,21 @@ namespace {
         Check("Only x", Near(only_x.scale_x, 0.05) && Near(only_x.scale_y, 0.025));
         Check("Limit", Near(graph::Zoom_at(view, AREA, 0, 0, 1e-20, 1e30).scale_x, graph::MIN_SCALE)
                        && Near(graph::Zoom_at(view, AREA, 0, 0, 1e-20, 1e30).scale_y, graph::MAX_SCALE));
+
+        // The fields x from / to and y from / to: that axis fills the area from "from" to "to"
+        const View x_set = graph::With_x_range(view, AREA, -2.0, 6.0);
+        Check("x range", Near(graph::To_plane_x(x_set, AREA, 100.0), -2.0) && Near(graph::To_plane_x(x_set, AREA, 900.0), 6.0)
+                         && x_set.scale_y == view.scale_y && x_set.center_y == view.center_y);
+        const View y_set = graph::With_y_range(view, AREA, 1.0, 4.0);
+        Check("y range", Near(graph::To_plane_y(y_set, AREA, 650.0), 1.0) && Near(graph::To_plane_y(y_set, AREA, 50.0), 4.0)
+                         && y_set.scale_x == view.scale_x);
+        Check("Range limit", graph::With_x_range(view, AREA, 1.0, 1.0 + 1e-300).scale_x == graph::MIN_SCALE);
+        // Equal scale: one unit as long in x as in y, the bigger scale, around the same middle
+        const View equal = graph::Equal_scale(y_set);
+        Check("Equal scale", equal.scale_x == equal.scale_y && equal.scale_x == y_set.scale_x && equal.center_x == y_set.center_x
+                             && equal.center_y == y_set.center_y);
+        const View tall{0.0, 0.0, 0.01, 0.04};
+        Check("The bigger one", graph::Equal_scale(tall).scale_x == 0.04 && graph::Equal_scale(tall).scale_y == 0.04);
     }
 
     void Test_grid() {
@@ -144,11 +189,13 @@ namespace {
         plotter.Set_input({"a * x^2", "1/x", "Sqrt(x)", "[x, -x]", "f(x)", "", "x +", "g(x) := x"}, session.Get_variables_snapshot(),
                           graph::Graph_precision(10));
         Check("Kept", plotter.Find(0, range.level, 0) != nullptr && !plotter.Is_busy());
-        // A changed value that they use starts over: live from the console
+        // A changed value that they use starts over: live from the console. The old points are shown until the new
+        // ones are there.
+        const std::uint64_t version = plotter.Get_version();
         session.Calculate("a = 3", dNumber::Precision{});
         plotter.Set_input({"a * x^2", "1/x", "Sqrt(x)", "[x, -x]", "f(x)", "", "x +", "g(x) := x"}, session.Get_variables_snapshot(),
                           graph::Graph_precision(10));
-        Check("Started over", plotter.Find(0, range.level, 0) == nullptr);
+        Check("Started over", plotter.Get_version() != version && *plotter.Find(0, range.level, -4) == graph::Sample{2.0});
         Check("New value", Calculate(plotter, 0, range)[0] == graph::Sample{3.0});
         // Also a change inside a user function
         session.Calculate("f(t) := t^2", dNumber::Precision{});
@@ -170,6 +217,19 @@ namespace {
         const auto start = std::chrono::steady_clock::now();
         slow.Set_input({"x"}, session.Get_variables_snapshot(), graph::Graph_precision(10)); // Starts over: cancels
         Check("Cancelled quickly", std::chrono::steady_clock::now() - start < std::chrono::seconds(2) && !slow.Is_busy());
+
+        // Fewer functions while the thread still works on the old ones: the old points are not filed under the new list
+        graph::Plotter shrinking;
+        shrinking.Set_input({"Sum(k=1, 300, k) * 0 + x", "(t, t)", "Sum(k=1, 300, k) * 0 - x"}, session.Get_variables_snapshot(),
+                            graph::Graph_precision(10));
+        shrinking.Request(graph::Sample_range{0, 0, 1000});
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // Some points are done, not taken yet
+        Check("Still working", shrinking.Is_busy());
+        shrinking.Set_input({"2 * x"}, session.Get_variables_snapshot(), graph::Graph_precision(10));
+        shrinking.Request(graph::Sample_range{0, 0, 1000});
+        Check("Done in time", shrinking.Wait(TIMEOUT));
+        const graph::Sample* point = shrinking.Find(0, 0, 3);
+        Check("Only the new function", point != nullptr && point->size() == 1 && (*point)[0] == 6.0);
     }
 
     void Test_curves() {
@@ -308,7 +368,16 @@ namespace {
         // The ends of t start over when changed
         inputs[2].t_to = "Pi/2";
         plotter.Set_input(inputs, session.Get_variables_snapshot(), graph::Graph_precision(10));
-        Check("Started over", plotter.Find_curve(2)->empty());
+        Check("Started over (a changed text keeps nothing)", plotter.Find_curve(2)->empty());
+
+        // A curve that stays at one place: a dot (a line of one point), so it can be seen
+        graph::Plotter dot;
+        dot.Set_input({{"(1, 0.5)", "0", "1"}, {"(t, 0)", "0", "1"}}, session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Refine(dot, 0, view, area, 5);
+        const std::vector<graph::Polyline> dots = graph::Get_curves(dot, 0, range, view, area);
+        Check("A dot", dots.size() == 1 && dots[0].size() == 1 && Near(dots[0][0].x, 250.0) && Near(dots[0][0].y, 100.0));
+        const std::vector<graph::Polyline> line = graph::Get_curves(dot, 1, range, view, area);
+        Check("A line stays a line", line.size() == 1 && line[0].size() > 1);
 
         lang::Console console;
         console.Submit("/graph x^2; (Cos(t), Sin(t))", {});
@@ -335,6 +404,13 @@ namespace {
         Check("Ids", second == 2 && console.Find_graph(second) != nullptr && console.Find_graph(7) == nullptr);
         console.Remove_graph(1);
         Check("Removed", console.Get_graphs().size() == 1 && console.Get_graphs()[0].id == 2);
+        // Relations (section 8.5): each side is checked, the error marked in the whole text
+        console.Submit("/graph x^2 + y^2 = 4; y < x", {});
+        Check_text("Relations", console.Get_lines().back().text, "Opened a graph of x^2 + y^2 = 4, y < x");
+        console.Submit("/graph x^2 + y^2 = 4 +", {});
+        Check_text("Relation error", console.Get_lines().back().text, "               ^ The input ends too early, expected a number here");
+        Check_equal("Two graphs", console.Get_graphs().size(), std::size_t{2});
+        console.Remove_graph(console.Get_graphs()[1].id);
         Check("Split", lang::Split_functions(" a; ;b ;") == std::vector<std::string>{"a", "b"});
     }
 
@@ -358,6 +434,20 @@ namespace {
         with_curve.graphs = {curve_graph};
         const lang::Session_state curve_loaded = lang::Session_from_json(lang::Session_to_json(with_curve), problems);
         Check("The t range of a curve", curve_loaded.graphs.size() == 1 && curve_loaded.graphs[0].functions == curve_graph.functions);
+        // The area under a function: saved only when it is on
+        dGraph::Graph area_graph;
+        area_graph.functions = {dGraph::Function{"x^2", 0, true}, dGraph::Function{"x", 1, true}};
+        area_graph.functions[0].area = true;
+        area_graph.functions[0].area_from = "-a";
+        area_graph.functions[0].area_to = "Pi";
+        area_graph.functions[1].area_to = "5"; // Off: not saved
+        lang::Session_state with_area;
+        with_area.graphs = {area_graph};
+        const std::string area_text = lang::Session_to_json(with_area);
+        Check("Area saved", area_text.contains("\"area_from\": \"-a\"") && !area_text.contains("\"area_to\": \"5\""));
+        const lang::Session_state area_loaded = lang::Session_from_json(area_text, problems);
+        Check("Area back", area_loaded.graphs.size() == 1 && area_loaded.graphs[0].functions[0] == area_graph.functions[0]
+                           && !area_loaded.graphs[0].functions[1].area);
 
         const std::string broken = R"({"program": "ExactCalculator", "kind": "session", "version": 1, "graphs": [
             {"functions": [{"text": "x", "color": 99}], "view": {"center_x": 0, "center_y": 0, "scale_x": -1, "scale_y": 1}},
@@ -387,6 +477,77 @@ namespace {
                         && !second.Get_graphs()[0].legend);
         std::error_code ignored;
         std::filesystem::remove_all(folder, ignored);
+    }
+
+    // Sliders for the variables of the console (docs/PLAN.md, section 8.3)
+    void Test_sliders() {
+        // The number variables a graph uses: also inside user functions, but not their parameters, not the variables
+        // of the graph, not names bound by Sum, not lists
+        lang::Session session(1);
+        for (const char* line : {"a = 2", "b = [1, 2]", "u = 7", "k = 3", "d = 4", "x = 100", "e = 1", "f(u) := d * u"}) {
+            session.Calculate(line, dNumber::Precision{});
+        }
+        graph::Plotter plotter;
+        plotter.Set_input(std::vector<std::string>{"a * x + b + f(x) + Sum(k=1, 3, k)", "x^2"}, session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check("Slider names", plotter.Get_slider_names() == std::vector<std::string>{"a", "d"});
+        graph::Plotter_3d plotter_3d;
+        plotter_3d.Set_input({{"a * x * y"}, {"(t, e, x)", "0", "1"}}, "", "", session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check("Slider names in 3D", plotter_3d.Get_slider_names() == std::vector<std::string>{"a", "e", "x"});
+
+        // Changing a variable keeps the old points until the new ones are there, so a dragged slider does not flicker
+        graph::Plotter line;
+        line.Set_input(std::vector<std::string>{"a * x"}, session.Get_variables_snapshot(), graph::Graph_precision(10));
+        const graph::Sample_range range{-2, -4, 4}; // x = -1, -0.75, ..., 1
+        line.Request(range);
+        Check("Done in time", line.Wait(TIMEOUT));
+        session.Calculate("a = 3", dNumber::Precision{});
+        line.Set_input(std::vector<std::string>{"a * x"}, session.Get_variables_snapshot(), graph::Graph_precision(10));
+        const graph::Sample* old = line.Find(0, -2, 4);
+        Check("Old point until the new one is there", old != nullptr && (*old)[0] == 2.0);
+        line.Request(graph::Sample_range{-2, 0, 4}); // Only the right half
+        Check("Done in time", line.Wait(TIMEOUT));
+        Check("New point", line.Find(0, -2, 4) != nullptr && (*line.Find(0, -2, 4))[0] == 3.0);
+        Check("Old points gone when the new ones are done", line.Find(0, -2, -4) == nullptr);
+
+        // The range of a new slider, and playing: from one end to the other in SLIDER_SECONDS, and back
+        Check("Range", graph::Default_slider_range(2.0) == std::pair(-10.0, 10.0) && graph::Default_slider_range(-0.5) == std::pair(-10.0, 10.0)
+                       && graph::Default_slider_range(100.0) == std::pair(-1000.0, 1000.0)
+                       && graph::Default_slider_range(-37.0) == std::pair(-100.0, 100.0));
+        const double second = 20.0 / graph::SLIDER_SECONDS; // Of the range -10 to 10
+        const graph::Slider_motion up = graph::Animate_slider(0.0, 1, -10.0, 10.0, 1.0);
+        Check("Up", Near(up.value, second) && up.direction == 1);
+        const graph::Slider_motion top = graph::Animate_slider(9.0, 1, -10.0, 10.0, 1.0);
+        Check("Back at the top", Near(top.value, 10.0 - (9.0 + second - 10.0)) && top.direction == -1);
+        const graph::Slider_motion bottom = graph::Animate_slider(-9.0, -1, -10.0, 10.0, 1.0);
+        Check("Back at the bottom", Near(bottom.value, -10.0 + (second - 1.0)) && bottom.direction == 1);
+        Check("Outside: from the end", graph::Animate_slider(50.0, 1, -10.0, 10.0, 0.0).value == 10.0);
+        Check("No range", graph::Animate_slider(3.0, 1, 5.0, 5.0, 1.0).value == 3.0);
+
+        // The value of a slider in the console: like typing "a = 2.5"
+        lang::Console console;
+        console.Submit("a = 2", {});
+        Check("Done in time", console.Wait(TIMEOUT));
+        console.Submit("g(x) := x", {});
+        Check("Done in time", console.Wait(TIMEOUT));
+        console.Restore_state(console.Get_state(), {}, false); // Saved just now
+        const lang::Value half = session.Calculate("5/2", dNumber::Precision{}).value;
+        Check("Set", console.Set_variable("a", half) && console.Get_session().Get_variables().values.at("a").Get_number().To_double() == 2.5);
+        Check("That is work", console.Has_unsaved_changes());
+        Check("Not a function", !console.Set_variable("g", half) && console.Get_session().Get_variables().functions.contains("g"));
+        Check("Only variables that are there", !console.Set_variable("nothing", half));
+
+        // The ranges of the sliders are saved with the graph; changing them is no work (like the view)
+        console.Submit("/graph a * x", {});
+        dGraph::Graph* graph = console.Find_graph(console.Get_graphs().at(0).id);
+        graph->sliders = {dGraph::Slider{"a", -1.0, 3.0}};
+        lang::Session_state state;
+        state.graphs = {*graph};
+        std::vector<std::string> problems;
+        const lang::Session_state loaded = lang::Session_from_json(lang::Session_to_json(state), problems);
+        Check("Saved", problems.empty() && loaded.graphs.size() == 1 && loaded.graphs[0].sliders == graph->sliders);
+        console.Restore_state(console.Get_state(), {}, false);
+        console.Find_graph(console.Get_graphs().at(0).id)->sliders[0].to = 7.0;
+        Check("A slider range is no work", !console.Has_unsaved_changes());
     }
 
     // Reads a PNG with stb_image: the pixels, or nothing
@@ -549,11 +710,165 @@ namespace {
         Check("No value: no point", graph::Get_trace(plotter, Shown(count, {6}), range, -1.0).empty());
         Check("Not calculated: no point", graph::Get_trace(plotter, Shown(count, {0}), range, 1000.0).empty());
     }
+
+    // Relations (docs/PLAN.md, section 8.5): implicit curves like x^2 + y^2 = 4, regions like y < x
+    void Test_relations() {
+        const std::optional<lang::Relation> circle = lang::Split_relation("x^2 + y^2 = 4");
+        Check("Circle", circle && circle->kind == lang::Relation_kind::EQUAL && circle->left == "x^2 + y^2 " && circle->right == " 4"
+                        && circle->right_start == 11 && !circle->Is_function_of_x());
+        Check_text("Difference", circle->Difference(), "(x^2 + y^2 ) - ( 4)");
+        const auto kind = [](std::string_view text) { return lang::Split_relation(text)->kind; };
+        Check("Kinds", kind("y < x^2") == lang::Relation_kind::LESS && kind("y<=x") == lang::Relation_kind::LESS_EQUAL
+                       && kind("y > x") == lang::Relation_kind::GREATER && kind("a >= b") == lang::Relation_kind::GREATER_EQUAL
+                       && kind("x == 1") == lang::Relation_kind::EQUAL);
+        Check("No relations", !lang::Split_relation("x^2") && !lang::Split_relation("Sum(k=1, 3, k) + x") && !lang::Split_relation("f(x) := x")
+                              && !lang::Split_relation("0 < x < 1") && !lang::Split_relation("= 4") && !lang::Split_relation("x <")
+                              && !lang::Split_relation("2x = 1") && !lang::Split_relation("(x, y = 1)"));
+        Check("y = f(x) is a function", lang::Split_relation("y = x^2")->Is_function_of_x() && lang::Split_relation(" y  =  1")->Is_function_of_x());
+        Check("Others are not", !lang::Split_relation("y = y^2 + x")->Is_function_of_x() && !lang::Split_relation("y < x")->Is_function_of_x()
+                                && !lang::Split_relation("2*y = x")->Is_function_of_x());
+        Check_text("Error on the left", lang::Relation_error("x^2 + = 4", *lang::Split_relation("x^2 + = 4")),
+                   "x^2 + = 4\n      ^ The input ends too early, expected a number here");
+        Check_text("Error on the right", lang::Relation_error("x = 4 +", *lang::Split_relation("x = 4 +")),
+                   "x = 4 +\n       ^ The input ends too early, expected a number here");
+        Check_text("No error", lang::Relation_error("x = y", *lang::Split_relation("x = y")), "");
+
+        // The lattice: cells of 6 to 12 pixels, here 0.25 wide (10 pixels)
+        const View view{};
+        const Screen_area area{0.0, 0.0, 800.0, 600.0};
+        const graph::Grid_3d grid = graph::Get_relation_grid(view, area);
+        Check("Lattice", grid.level == graph::Levels{-2, -2} && grid.first_x == -40 && grid.last_x == 40 && grid.first_y == -30 && grid.last_y == 30);
+        Check("Nothing to see", graph::Get_relation_grid(view, Screen_area{0.0, 0.0, 0.0, 600.0}).Is_empty());
+
+        lang::Session session(1);
+        session.Calculate("y = 100", dNumber::Precision{}); // Not the y of the graph
+        graph::Plotter_3d plotter;
+        plotter.Set_input({{"(x^2 + y^2) - (4)"}, {"(y) - (x)"}, {"(1/x) - (0)"}}, "", "", session.Get_variables_snapshot(), graph::Graph_precision(16));
+        plotter.Request(grid);
+        Check("Done in time", plotter.Wait(TIMEOUT));
+        const auto plane = [&](const graph::Point& point) {
+            return graph::Point{graph::To_plane_x(view, area, point.x), graph::To_plane_y(view, area, point.y)};
+        };
+        const auto region_area = [&](const graph::Relation_picture& picture) {
+            double sum = 0.0;
+            for (const graph::Polyline& piece : picture.region) {
+                for (std::size_t k = 0; k < piece.size(); k++) {
+                    const graph::Point a = plane(piece[k]);
+                    const graph::Point b = plane(piece[(k + 1) % piece.size()]);
+                    sum += a.x * b.y - b.x * a.y;
+                }
+            }
+            return std::fabs(sum) / 2.0;
+        };
+        const graph::Relation_picture on_circle = graph::Get_relation_picture(plotter, 0, lang::Relation_kind::EQUAL, grid, view, area);
+        Check("Lines, no region", !on_circle.lines.empty() && on_circle.region.empty());
+        Check("On the circle", std::ranges::all_of(on_circle.lines, [&](const auto& line) {
+            return std::fabs(std::hypot(plane(line.first).x, plane(line.first).y) - 2.0) < 0.02
+                && std::fabs(std::hypot(plane(line.second).x, plane(line.second).y) - 2.0) < 0.02;
+        }));
+        double length = 0.0;
+        for (const auto& [from, to] : on_circle.lines) {
+            length += std::hypot(plane(to).x - plane(from).x, plane(to).y - plane(from).y);
+        }
+        Check("All around", Near(length, 4.0 * std::numbers::pi, 0.05));
+        const graph::Relation_picture disk = graph::Get_relation_picture(plotter, 0, lang::Relation_kind::LESS_EQUAL, grid, view, area);
+        Check("Disk", Near(region_area(disk), 4.0 * std::numbers::pi, 0.1) && disk.lines.size() == on_circle.lines.size());
+        const graph::Relation_picture outside = graph::Get_relation_picture(plotter, 0, lang::Relation_kind::GREATER, grid, view, area);
+        Check("Outside the disk", Near(region_area(outside), 20.0 * 15.0 - 4.0 * std::numbers::pi, 0.1));
+        const graph::Relation_picture below = graph::Get_relation_picture(plotter, 1, lang::Relation_kind::LESS, grid, view, area);
+        Check("y < x: half of the area", Near(region_area(below), 20.0 * 15.0 / 2.0, 1e-6));
+        // The same points give the same picture
+        graph::Plotter_3d coarse;
+        coarse.Set_input({{"(x^2 + y^2) - (4)"}}, "", "", session.Get_variables_snapshot(), graph::Graph_precision(16));
+        coarse.Request(grid);
+        Check("Done in time", coarse.Wait(TIMEOUT));
+        Check("Same again", graph::Get_relation_picture(coarse, 0, lang::Relation_kind::EQUAL, grid, view, area).lines.size()
+                                    == on_circle.lines.size());
+    }
+
+    // The area under a function (docs/PLAN.md, section 8.4): its integral in the background, and its shape
+    void Test_areas() {
+        lang::Session session(1);
+        session.Calculate("a = 2", dNumber::Precision{});
+        session.Calculate("b = 3", dNumber::Precision{});
+        session.Calculate("x = 100", dNumber::Precision{}); // Not the x of the graph
+        const dNumber::Precision precision{};
+        const auto text = [&](const graph::Area_integral& integral) {
+            return integral.Get_value() ? lang::Result_to_text(*integral.Get_value(), dNumber::Output_settings{}, precision) : "-";
+        };
+        graph::Area_integral parabola;
+        parabola.Set_input({"x^2", "0", "1"}, session.Get_variables_snapshot(), precision);
+        Check("Ends at once", parabola.Get_ends() == std::pair(0.0, 1.0));
+        Check("Done in time", parabola.Wait(TIMEOUT));
+        Check_text("Exact", text(parabola), "= 0.3333333333… (1/3)");
+        Check_text("No error", parabola.Get_error(), "");
+
+        graph::Area_integral line;
+        line.Set_input({"a*x", "0", "b"}, session.Get_variables_snapshot(), precision);
+        Check("Done in time", line.Wait(TIMEOUT));
+        Check_text("With variables", text(line), "= 9");
+        session.Calculate("c = 5", dNumber::Precision{});
+        line.Set_input({"a*x", "0", "b"}, session.Get_variables_snapshot(), precision);
+        Check("Another variable: kept", !line.Is_busy() && text(line) == "= 9");
+        session.Calculate("a = 4", dNumber::Precision{});
+        line.Set_input({"a*x", "0", "b"}, session.Get_variables_snapshot(), precision);
+        Check("A used variable: again", line.Is_busy() || text(line) == "-");
+        Check("Done in time", line.Wait(TIMEOUT));
+        Check_text("New value", text(line), "= 18");
+        line.Set_input({"a*x", "b", "0"}, session.Get_variables_snapshot(), precision);
+        Check("Done in time", line.Wait(TIMEOUT));
+        Check_text("Backwards", text(line), "= -18");
+        Check("Ends backwards", line.Get_ends() == std::pair(3.0, 0.0));
+
+        graph::Area_integral sine;
+        sine.Set_input({"Sin(x)", "0", "Pi"}, session.Get_variables_snapshot(), precision);
+        Check("Done in time", sine.Wait(TIMEOUT));
+        Check_text("Numerical, rounded like the console", text(sine), "≈ 2");
+
+        graph::Area_integral broken;
+        broken.Set_input({"x", "1 +", "2"}, session.Get_variables_snapshot(), precision);
+        Check_text("Parse error of an end", broken.Get_error(), "from: 1 +\n   ^ The input ends too early, expected a number here");
+        Check("No ends then", !broken.Get_ends() && !broken.Is_busy());
+        broken.Set_input({"x", "0", "[1, 2]"}, session.Get_variables_snapshot(), precision);
+        Check_text("A list as an end", broken.Get_error(), "to must be a number, not a list");
+        broken.Set_input({"x +", "0", "1"}, session.Get_variables_snapshot(), precision);
+        Check("An error of the function is shown in the list, not here", broken.Get_error().empty() && !broken.Is_busy() && !broken.Get_value());
+        broken.Set_input({"1/x", "-1", "1"}, session.Get_variables_snapshot(), precision);
+        Check("Done in time", broken.Wait(TIMEOUT));
+        Check("An integral that fails", broken.Get_error().starts_with("Integral: ") && !broken.Get_value());
+
+        // A slow integral is stopped when the input changes, and when it is destroyed
+        {
+            graph::Area_integral slow;
+            slow.Set_input({"Sum(k=1, 10^6, k) * x", "0", "1"}, session.Get_variables_snapshot(), precision);
+            const auto start = std::chrono::steady_clock::now();
+            slow.Set_input({"x", "0", "1"}, session.Get_variables_snapshot(), precision);
+            Check("Done in time", slow.Wait(TIMEOUT));
+            Check_text("The new one", text(slow), "= 0.5");
+            slow.Set_input({"Sum(k=1, 10^6, k) * x", "0", "1"}, session.Get_variables_snapshot(), precision);
+            Check("Cancelled quickly", std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
+        }
+
+        // The shape: between the line and y = 0 (at 50 pixels), cut at the ends; two triangles where it crosses
+        using graph::Point;
+        const std::vector<graph::Polyline> lines = {{Point{0, 40}, Point{10, 60}, Point{20, 30}}};
+        const std::vector<graph::Polyline> pieces = graph::Get_area_shape(lines, 20.0, 2.0, 50.0); // The ends either way
+        Check_equal("Pieces", pieces.size(), std::size_t{4});
+        const auto same = [](const graph::Polyline& a, const graph::Polyline& b) {
+            return a.size() == b.size() && std::ranges::equal(a, b, [](const Point& p, const Point& q) { return Near(p.x, q.x) && Near(p.y, q.y); });
+        };
+        Check("Cut at the start, crossing", same(pieces[0], {{2, 44}, {5, 50}, {2, 50}}) && same(pieces[1], {{5, 50}, {10, 60}, {10, 50}}));
+        Check("Crossing on the way down", same(pieces[2], {{10, 60}, {40.0 / 3.0, 50}, {10, 50}}) && same(pieces[3], {{40.0 / 3.0, 50}, {20, 30}, {20, 50}}));
+        Check("Nothing outside", graph::Get_area_shape(lines, 30.0, 40.0, 50.0).empty());
+        const std::vector<graph::Polyline> above = graph::Get_area_shape({{Point{0, 10}, Point{10, 20}}}, 0.0, 10.0, 50.0);
+        Check("One quad", above.size() == 1 && same(above[0], {{0, 10}, {10, 20}, {10, 50}, {0, 50}}));
+    }
 }
 
 std::vector<Test> Get_graph_tests() {
     return {
         Make_test("Graphs: view, move and zoom", Test_view),
+        Make_test("Graphs: keys", Test_keys),
         Make_test("Graphs: grid and labels", Test_grid),
         Make_test("Graphs: where points are calculated", Test_samples),
         Make_test("Graphs: points in the background", Test_plotter),
@@ -563,5 +878,8 @@ std::vector<Test> Get_graph_tests() {
         Make_test("Graphs: /graph", Test_graph_command),
         Make_test("Graphs: saved with the session", Test_graphs_in_files),
         Make_test("Graphs: PNG files", Test_png),
+        Make_test("Graphs: sliders", Test_sliders),
+        Make_test("Graphs: areas and their integrals", Test_areas),
+        Make_test("Graphs: relations, implicit curves and regions", Test_relations),
     };
 }
