@@ -46,7 +46,7 @@ namespace lang {
     // "x^2; Sin(x)" -> {"x^2", "Sin(x)"}: split at ";", without spaces at both ends and without empty parts
     std::vector<std::string> Split_functions(std::string_view text);
 
-    // A curve with a parameter t is written like a point: "(Cos(t), Sin(t))". Its two parts, and where each starts
+    // A curve with a parameter t is written like a point: "(Cos(t), Sin(t))", also without "()". Its two parts, and where each starts
     // in the text. Nothing for anything else, like a function of x (that has no "," outside of calls and lists).
     struct Curve_parts {
         std::string_view x;
@@ -56,8 +56,9 @@ namespace lang {
     };
     std::optional<Curve_parts> Split_curve(std::string_view text);
 
-    // The parts of any point, "(Cos(t), Sin(t), t/5)": the text of each part and where it starts. Nothing when the
-    // text is no point with at least two parts.
+    // The parts of any point, "(Cos(t), Sin(t), t/5)": the text of each part and where it starts. The "()" can be
+    // left out: "[1, 2, 3], [2, 4, 5]" are the points of two lists. Nothing when the text is no point with at least
+    // two parts.
     struct Point_part {
         std::string_view text;
         std::size_t start = 0;
@@ -96,15 +97,19 @@ namespace lang {
 
         // "y = f(x)": an ordinary function of x after all (its right side)
         bool Is_function_of_x() const;
+        // "z = f(x, y)" in a 3D graph: an ordinary surface after all (its right side). Other equations in 3D are
+        // implicit surfaces, like x^2 + y^2 + z^2 = 1 (section 8.9).
+        bool Is_function_of_xy() const;
         // The text of the surface whose zeros are the curve: "(left) - (right)"
         std::string Difference() const;
     };
 
-    // A function of a 2D graph that is a relation (docs/PLAN.md, section 8.5): exactly one =, ==, <, <=, > or >= outside of all brackets, with
+    // A function of a graph that is a relation (docs/PLAN.md, sections 8.5 and 8.9): exactly one =, ==, <, <=, > or >= outside of all brackets, with
     // something on both sides. Nothing for other texts, and for a text the tokenizer refuses.
     std::optional<Relation> Split_relation(std::string_view text);
-    // The error of each side, marked in the whole text, or ""
-    std::string Relation_error(std::string_view text, const Relation& relation);
+    // The error of each side, marked in the whole text, or "". In 3D ("three_d") also for <, <=, > and >=: only
+    // equations are drawn there.
+    std::string Relation_error(std::string_view text, const Relation& relation, bool three_d = false);
 
     // "/graph", "/graph3d" or "/graph3" (any case): the commands whose arguments are functions to calculate
     bool Is_graph_command(std::string_view name);

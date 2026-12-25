@@ -5,8 +5,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
+#include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "../functions/builtins.hpp"
@@ -23,6 +27,7 @@
 #include "language_error.hpp"
 #include "list_builtins.hpp"
 #include "matrix.hpp"
+#include "polynomials.hpp"
 
 // "Library-private" functions
 namespace {
@@ -104,6 +109,18 @@ namespace {
         }
     }
 
+    // A number with an exact form (Sqrt(2), Pi/4) somewhere in the value
+    bool Has_exact_form(const Value& value) {
+        if (value.Is_list()) {
+            return std::ranges::any_of(value.Get_items(), [](const Value& item) { return Has_exact_form(item); });
+        }
+        if (value.Is_complex()) {
+            const num::Complex z = value.Get_complex();
+            return z.Get_real().Has_exact_form() || z.Get_imaginary().Has_exact_form();
+        }
+        return value.Get_number().Has_exact_form();
+    }
+
     bool All_exact(const std::vector<Value>& values) {
         return std::ranges::all_of(values, [](const Value& value) { return value.Is_exact(); });
     }
@@ -131,15 +148,30 @@ namespace {
     // Limit uses L'Hopital's rule at most this often in a row: (1 - Cos(x)) / x^2 needs it twice
     constexpr int MAX_LHOPITAL_STEPS = 8;
 
+    // Solve and Roots: their "x = 3" is an equation, not an assignment
+    bool Takes_equations(const Node& node) {
+        if (node.kind != Node_kind::CALL) {
+            return false;
+        }
+        const fn::Builtin* builtin = fn::Find_builtin(node.text);
+        return builtin != nullptr && (builtin->kind == fn::Builtin_kind::SOLVE || builtin->kind == fn::Builtin_kind::ROOTS);
+    }
+
+    // Newton's method for equations that are not linear: these start values (times 1 + 0.13 j for the j-th unknown,
+    // so the unknowns start apart), at most this many steps from each
+    constexpr std::array<double, 8> NEWTON_STARTS = {1.0, -1.0, 0.5, 2.0, -2.0, 0.1, 5.0, -0.5};
+    constexpr int MAX_NEWTON_STEPS = 100;
+
     // A function only calculates a value. "f(x) := y = x" would change y somewhere in the middle of a line.
     void Check_no_assignment(const Node& node) {
         if (node.kind == Node_kind::ASSIGN) {
             throw Language_error("A function can not change variables, it only calculates a value", node.operator_span);
         }
         const bool loop = Is_loop_call(node);
+        const bool equations = Takes_equations(node);
         for (std::size_t i = 0; i < node.children.size(); i++) {
             const Node& child = *node.children[i];
-            if (loop && i == 0 && child.kind == Node_kind::ASSIGN) {
+            if (child.kind == Node_kind::ASSIGN && ((loop && i == 0) || (equations && lang::Is_equation(child)))) {
                 Check_no_assignment(*child.children[0]); // Only the start value of i
             } else {
                 Check_no_assignment(child);
@@ -249,6 +281,12 @@ namespace {
 
         std::string Rounded_result_reason() const {
             return "The exact result has more than " + this->Working_digits_text() + " digits, so it was rounded";
+        }
+
+        // For a rounded result of exact forms: 1/(1 + Pi) has no form (docs/PLAN.md, section 4.5)
+        std::string Exact_form_reason() const {
+            return "The exact result can not be written with fractions, roots and Pi (or it would be too long), so it was "
+                   "rounded to " + this->Working_digits_text() + " digits";
         }
 
         // Marks the place where exactness got lost: the inputs were exact, the result is not.
@@ -367,9 +405,9 @@ namespace {
                                               [](const num::Complex& number) { return num::Negate(number); });
                 case Operation::NOT:
                     return lang::Element_wise(value, [&](const Number& number) {
-                        return Make_truth(number.Is_zero(), number.Is_exact(), this->precision);
+                        return Make_truth(number.Is_zero(), number.Is_exact_value(), this->precision);
                     }, [&](const num::Complex& number) { // Never 0
-                        return num::Complex(Make_truth(false, number.Is_exact(), this->precision));
+                        return num::Complex(Make_truth(false, number.Is_exact_value(), this->precision));
                     });
                 default:                return value; // PLUS
             }
@@ -422,22 +460,22 @@ namespace {
                     return Make_truth(right_true, left_exact && right_exact, this->precision);
                 };
                 return element_wise({[&](const std::vector<Number>& numbers) {
-                    return truth(!numbers[0].Is_zero(), !numbers[1].Is_zero(), numbers[0].Is_exact(), numbers[1].Is_exact());
+                    return truth(!numbers[0].Is_zero(), !numbers[1].Is_zero(), numbers[0].Is_exact_value(), numbers[1].Is_exact_value());
                 }, [&](const std::vector<num::Complex>& numbers) {
-                    return num::Complex(truth(!numbers[0].Is_zero(), !numbers[1].Is_zero(), numbers[0].Is_exact(), numbers[1].Is_exact()));
+                    return num::Complex(truth(!numbers[0].Is_zero(), !numbers[1].Is_zero(), numbers[0].Is_exact_value(), numbers[1].Is_exact_value()));
                 }});
             }
             if (Is_comparison(node.operation)) {
-                // Exact, also for rounded values; the result is only as exact as the values were
+                // Exact, also for rounded values and exact forms; the result is only as exact as the values were
                 lang::Scalar_functions comparison{[&](const std::vector<Number>& numbers) {
                     return Make_truth(Comparison_holds(node.operation, num::Compare(numbers[0], numbers[1])),
-                                      numbers[0].Is_exact() && numbers[1].Is_exact(), this->precision);
+                                      numbers[0].Is_exact_value() && numbers[1].Is_exact_value(), this->precision);
                 }};
                 if (node.operation == Operation::EQUAL || node.operation == Operation::NOT_EQUAL) {
                     comparison.complex = [&](const std::vector<num::Complex>& numbers) {
                         const bool equal = num::Equal(numbers[0], numbers[1]);
                         return num::Complex(Make_truth(equal == (node.operation == Operation::EQUAL),
-                                                       numbers[0].Is_exact() && numbers[1].Is_exact(), this->precision));
+                                                       numbers[0].Is_exact_value() && numbers[1].Is_exact_value(), this->precision));
                     };
                 } else {
                     comparison.complex_error = "Complex numbers can not be compared with " + std::string(Operator_text(node.operation))
@@ -454,7 +492,7 @@ namespace {
                 power.needs_complex = [](const std::vector<Number>& numbers) { return fn::Power_needs_complex(numbers[0], numbers[1]); };
                 power.complex_results = this->precision.complex_results;
                 Value result = element_wise(power);
-                this->Note_loss(node, inputs_exact, result, this->Reason_of(context));
+                this->Note_loss(node, inputs_exact, result, this->Reason_of(context, Has_exact_form(left) || Has_exact_form(right)));
                 return result;
             }
             lang::Scalar_functions arithmetic{[&](const std::vector<Number>& numbers) {
@@ -468,7 +506,8 @@ namespace {
                 };
             }
             Value result = element_wise(arithmetic);
-            this->Note_loss(node, inputs_exact, result, this->Rounded_result_reason());
+            this->Note_loss(node, inputs_exact, result, Has_exact_form(left) || Has_exact_form(right) ? this->Exact_form_reason()
+                                                                                                      : this->Rounded_result_reason());
             return result;
         }
 
@@ -493,9 +532,12 @@ namespace {
             }
         }
 
-        // The reason a function gave for a rounded result, or the usual one
-        std::string Reason_of(const fn::Call_context& context) const {
-            return context.loss_reason.empty() ? this->Rounded_result_reason() : context.loss_reason;
+        // The reason a function gave for a rounded result, or the usual one ("forms": an input had an exact form)
+        std::string Reason_of(const fn::Call_context& context, bool forms) const {
+            if (!context.loss_reason.empty()) {
+                return context.loss_reason;
+            }
+            return forms ? this->Exact_form_reason() : this->Rounded_result_reason();
         }
 
         // ---- Calls of built-in functions ----
@@ -535,6 +577,7 @@ namespace {
                 case fn::Builtin_kind::DERIVATIVE: return this->Evaluate_derivative(node);
                 case fn::Builtin_kind::INTEGRAL:   return this->Evaluate_integral(node);
                 case fn::Builtin_kind::SOLVE:      return this->Evaluate_solve(node);
+                case fn::Builtin_kind::ROOTS:      return this->Evaluate_roots(node);
                 case fn::Builtin_kind::LIMIT:      return this->Evaluate_limit(node);
                 default:                           break;
             }
@@ -551,7 +594,8 @@ namespace {
             } catch (const fn::Argument_error& e) {
                 throw Language_error(e.what(), node.children.at(from_list ? 0 : e.Get_index())->span);
             }
-            this->Note_loss(node, All_exact(arguments), result, this->Reason_of(context));
+            this->Note_loss(node, All_exact(arguments), result,
+                            this->Reason_of(context, std::ranges::any_of(arguments, [](const Value& value) { return Has_exact_form(value); })));
             return result;
         }
 
@@ -738,10 +782,10 @@ namespace {
             try {
                 lang::Scalar_functions choose{[&](const std::vector<Number>& numbers) {
                     const Number& chosen = numbers[0].Is_zero() ? numbers[2] : numbers[1];
-                    return fn::With_exact(chosen, chosen.Is_exact() && numbers[0].Is_exact(), this->precision);
+                    return fn::With_exact(chosen, chosen.Is_exact_value() && numbers[0].Is_exact_value(), this->precision);
                 }, [&](const std::vector<num::Complex>& numbers) {
                     const num::Complex& chosen = numbers[0].Is_zero() ? numbers[2] : numbers[1];
-                    return Complex_with_exact(chosen, chosen.Is_exact() && numbers[0].Is_exact(), this->precision);
+                    return Complex_with_exact(chosen, chosen.Is_exact_value() && numbers[0].Is_exact_value(), this->precision);
                 }};
                 return lang::Element_wise(values, choose, this->cancel);
             } catch (const fn::Argument_error& e) {
@@ -903,9 +947,9 @@ namespace {
             const Node* tree = this->Derivative_tree(body, name);
             if (tree == nullptr) {
                 return lang::Element_wise(value, [&](const Number& number) {
-                    return fn::With_exact(Number(), number.Is_exact() && point.Is_exact(), this->precision);
+                    return fn::With_exact(Number(), number.Is_exact_value() && point.Is_exact(), this->precision);
                 }, [&](const num::Complex& number) {
-                    return num::Complex(fn::With_exact(Number(), number.Is_exact() && point.Is_exact(), this->precision));
+                    return num::Complex(fn::With_exact(Number(), number.Is_exact_value() && point.Is_exact(), this->precision));
                 });
             }
             try {
@@ -966,7 +1010,7 @@ namespace {
             Number a = this->Number_value(*start.children[0], "Integral");
             Number b = this->Number_value(*node.children[1], "Integral");
             const Node& body = *node.children[2];
-            const bool inputs_exact = a.Is_exact() && b.Is_exact();
+            const bool inputs_exact = a.Is_exact_value() && b.Is_exact_value();
             const int order = num::Compare(a, b);
             if (order == 0) {
                 return fn::With_exact(Number(), inputs_exact, this->precision);
@@ -1049,7 +1093,7 @@ namespace {
             if (finite != nullptr) {
                 end = this->Number_value(*finite, "Integral");
             }
-            const bool inputs_exact = !end || end->Is_exact();
+            const bool inputs_exact = !end || end->Is_exact_value();
 
             const dNumber::Precision outer = this->precision;
             this->precision.guard_digits += CALCULUS_GUARD_DIGITS;
@@ -1090,14 +1134,17 @@ namespace {
             }
         }
 
-        // Solve(x=a, b, f)
+        // Solve(x=a, b, f), or Solve(equations)
         Value Evaluate_solve(const Node& node) {
+            if (!lang::Is_classic_solve(node)) {
+                return this->Evaluate_equations(node);
+            }
             const Node& start = this->Variable_start(node, "Solve(x=a, b, f)");
             const std::string& name = start.text;
             const Number a = this->Number_value(*start.children[0], "Solve");
             const Number b = this->Number_value(*node.children[1], "Solve");
             const Node& body = *node.children[2];
-            const bool inputs_exact = a.Is_exact() && b.Is_exact();
+            const bool inputs_exact = a.Is_exact_value() && b.Is_exact_value();
 
             const dNumber::Precision outer = this->precision;
             this->precision.guard_digits += CALCULUS_GUARD_DIGITS;
@@ -1127,6 +1174,407 @@ namespace {
             }
             const Value result(fn::With_exact(found, false, this->precision));
             this->Note_loss(node, inputs_exact, result, "This zero was found numerically, to " + this->Working_digits_text() + " digits");
+            return result;
+        }
+
+        // ---- Equations: Solve(x + y = 3, x - y = 1) and Roots(x^2 = 2) ----
+
+        // "calculate" with these values for "names", like loop variables
+        template <typename Calculate>
+        auto With_values(const std::vector<std::string>& names, const std::vector<Value>& values, Calculate calculate) {
+            const std::size_t base = this->loop_variables.size();
+            for (std::size_t i = 0; i < names.size(); i++) {
+                this->loop_variables.emplace_back(names[i], values[i]);
+            }
+            try {
+                auto result = calculate();
+                this->loop_variables.resize(base);
+                return result;
+            } catch (...) {
+                this->loop_variables.resize(base);
+                throw;
+            }
+        }
+
+        // A name without a value here: an unknown of the equations
+        void Add_unknown(const std::string& name, const std::vector<std::string>& bound, std::vector<std::string>& names) const {
+            const bool known = std::ranges::find(bound, name) != bound.end() || lang::Is_ans(name) || lang::Is_reserved_name(name)
+                            || this->Find_variable(name) != nullptr || fn::Find_constant(name) != nullptr
+                            || this->variables.functions.contains(name) || fn::Find_builtin(name) != nullptr;
+            if (!known && std::ranges::find(names, name) == names.end()) {
+                names.push_back(name);
+            }
+        }
+
+        // The names without a value in the tree, not those that Sum or Integral bind inside ("k=1")
+        void Collect_unknowns(const Node& node, std::vector<std::string>& bound, std::vector<std::string>& names) const {
+            if (node.kind == Node_kind::NAME) {
+                this->Add_unknown(node.text, bound, names);
+                return;
+            }
+            if (node.kind == Node_kind::ASSIGN) { // An equation x = ...
+                this->Add_unknown(node.text, bound, names);
+            }
+            const bool binds = Is_loop_call(node) && !node.children.empty() && node.children[0]->kind == Node_kind::ASSIGN
+                            && (!Takes_equations(node) || lang::Is_classic_solve(node));
+            if (binds) {
+                const Node& start = *node.children[0];
+                this->Collect_unknowns(*start.children[0], bound, names);
+                bound.push_back(start.text);
+                for (std::size_t i = 1; i < node.children.size(); i++) {
+                    this->Collect_unknowns(*node.children[i], bound, names);
+                }
+                bound.pop_back();
+                return;
+            }
+            for (const auto& child : node.children) {
+                this->Collect_unknowns(*child, bound, names);
+            }
+        }
+
+        static std::string Names_text(const std::vector<std::string>& names) {
+            std::string text;
+            for (std::size_t i = 0; i < names.size(); i++) {
+                text += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
+            }
+            return text;
+        }
+
+        Value Difference(const Value& a, const Value& b) const {
+            if (!a.Is_complex() && !b.Is_complex()) {
+                return Value(num::Subtract(a.Get_number(), b.Get_number(), this->precision));
+            }
+            return Value(num::Subtract(a.Get_complex(), b.Get_complex(), this->precision));
+        }
+
+        static bool Is_zero_value(const Value& value) {
+            return value.Is_complex() ? value.Get_complex().Is_zero() : value.Get_number().Is_zero();
+        }
+
+        // About log10 of the size; -infinity for 0
+        static double Log10_size(const Value& value) {
+            const num::Complex z = value.Get_complex();
+            double size = -std::numeric_limits<double>::infinity();
+            for (const Number* part : {&z.Get_real(), &z.Get_imaginary()}) {
+                if (!part->Is_zero()) {
+                    size = std::max(size, fn::Log10_abs(fn::To_decimal(*part, 20)));
+                }
+            }
+            return size;
+        }
+
+        // left - right of each equation, with these values of the unknowns
+        std::vector<Value> Residuals(const std::vector<std::unique_ptr<Node>>& differences, const std::vector<std::string>& names,
+                                     const std::vector<Value>& point) {
+            return this->With_values(names, point, [&] {
+                std::vector<Value> values;
+                for (const auto& difference : differences) {
+                    Value value = this->Evaluate(*difference);
+                    if (value.Is_list()) {
+                        throw Language_error("Solve needs equations of numbers, not of lists", difference->span);
+                    }
+                    values.push_back(std::move(value));
+                }
+                return values;
+            });
+        }
+
+        Value Matrix_function(std::string_view name, std::span<const Value> arguments) {
+            fn::Call_context context{this->precision, this->random, this->cancel};
+            return lang::Find_matrix_function(name)(arguments, context);
+        }
+
+        // Solve(x + y = 3, x - y = 1): the unknowns are the names without a value, in the order of the alphabet. One
+        // unknown gives a number, more give a list.
+        Value Evaluate_equations(const Node& node) {
+            for (const auto& child : node.children) {
+                if (!lang::Is_equation(*child)) {
+                    throw Language_error(fn::Describe_argument_count(*fn::Find_builtin("Solve")), child->span);
+                }
+            }
+            std::vector<std::unique_ptr<Node>> differences;
+            std::vector<std::string> names;
+            std::vector<std::string> bound;
+            for (const auto& child : node.children) {
+                this->Collect_unknowns(*child, bound, names);
+                differences.push_back(lang::Equation_difference(*child));
+            }
+            if (names.empty()) {
+                throw Language_error("Every name in these equations has a value, so there is nothing to find. Solve finds the "
+                                     "names without a value", node.span);
+            }
+            std::ranges::sort(names);
+            const bool linear = std::ranges::all_of(differences, [&](const std::unique_ptr<Node>& difference) {
+                const std::optional<int> degree = lang::Total_degree(*difference, names, this->variables);
+                return degree && *degree <= 1;
+            });
+            const std::vector<Value> solution = linear ? this->Solve_linear(node, differences, names)
+                                                       : this->Solve_newton(node, differences, names);
+            return solution.size() == 1 ? solution[0] : Value::Make_list(solution);
+        }
+
+        // Linear equations: the coefficients from the values at 0 and at each unit point, then Gauss-Jordan (exact
+        // with exact numbers)
+        std::vector<Value> Solve_linear(const Node& node, const std::vector<std::unique_ptr<Node>>& differences,
+                                        const std::vector<std::string>& names) {
+            const std::size_t count = names.size();
+            const std::vector<Value> origin(count, Value(Number()));
+            const std::vector<Value> at_origin = this->Residuals(differences, names, origin);
+            std::vector<std::vector<Value>> rows(differences.size());
+            for (std::size_t j = 0; j < count; j++) {
+                std::vector<Value> point = origin;
+                point[j] = Value(Number::From_int(1));
+                const std::vector<Value> at_point = this->Residuals(differences, names, point);
+                for (std::size_t i = 0; i < rows.size(); i++) {
+                    rows[i].push_back(this->Difference(at_point[i], at_origin[i]));
+                }
+            }
+            std::vector<Value> matrix_rows;
+            for (std::size_t i = 0; i < rows.size(); i++) {
+                rows[i].push_back(this->Difference(Value(Number()), at_origin[i]));
+                matrix_rows.push_back(Value::Make_list(rows[i]));
+            }
+            const Value matrix = Value::Make_list(std::move(matrix_rows));
+            const bool inputs_exact = matrix.Is_exact();
+            const std::array<Value, 1> arguments{matrix};
+            const Value reduced = this->Matrix_function("Rref", arguments);
+            std::vector<std::optional<Value>> solution(count);
+            for (const Value& row : reduced.Get_items()) {
+                const std::vector<Value>& cells = row.Get_items();
+                std::size_t first = 0;
+                while (first < cells.size() && Is_zero_value(cells[first])) {
+                    first++;
+                }
+                if (first == count) {
+                    throw Language_error("These equations have no solution: they contradict each other", node.span);
+                }
+                if (first < count) {
+                    solution[first] = cells[count];
+                }
+            }
+            std::vector<std::string> open;
+            std::vector<Value> values;
+            for (std::size_t j = 0; j < count; j++) {
+                if (solution[j]) {
+                    values.push_back(*solution[j]);
+                } else {
+                    open.push_back(names[j]);
+                }
+            }
+            if (!open.empty()) {
+                throw Language_error("These equations have many solutions: they do not fix " + Names_text(open)
+                                     + ". Solve needs as many independent equations as unknowns", node.span);
+            }
+            for (const Value& value : values) {
+                this->Note_loss(node, inputs_exact, value, this->Rounded_result_reason());
+            }
+            return values;
+        }
+
+        // Equations that are not linear: Newton's method with the derivatives (the Jacobian matrix), from a few start
+        // values. Finds one solution; an exact one when a simple fraction close to it fits exactly.
+        std::vector<Value> Solve_newton(const Node& node, const std::vector<std::unique_ptr<Node>>& differences,
+                                        const std::vector<std::string>& names) {
+            const std::size_t count = names.size();
+            if (differences.size() != count) {
+                throw Language_error(std::format("These equations are not linear, so Solve needs as many equations as unknowns: {} for {}",
+                                                 differences.size(), Names_text(names)), node.span);
+            }
+            lang::Derivative_tools tools{this->variables, this->derived_functions};
+            std::vector<std::vector<std::unique_ptr<Node>>> slopes(count);
+            for (std::size_t i = 0; i < count; i++) {
+                for (const std::string& name : names) {
+                    slopes[i].push_back(lang::Differentiate(*differences[i], name, tools));
+                }
+            }
+            const dNumber::Precision outer = this->precision;
+            this->precision.guard_digits += CALCULUS_GUARD_DIGITS;
+            const double digits = static_cast<double>(this->precision.Working_digits());
+            const auto real = [&](const std::vector<Value>& values) {
+                for (const Value& value : values) {
+                    if (value.Is_complex()) {
+                        throw Language_error("Solve needs real numbers for equations that are not linear", node.span);
+                    }
+                }
+                return values;
+            };
+            const auto size_of = [](const std::vector<Value>& values) {
+                double size = -std::numeric_limits<double>::infinity();
+                for (const Value& value : values) {
+                    size = std::max(size, Log10_size(value));
+                }
+                return size;
+            };
+            std::string last_error;
+            std::optional<std::vector<Value>> found;
+            for (const double start : NEWTON_STARTS) {
+                std::vector<Value> x;
+                for (std::size_t j = 0; j < count; j++) {
+                    x.emplace_back(Number::From_decimal(fn::From_double(start * (1.0 + 0.13 * static_cast<double>(j))), false));
+                }
+                try {
+                    std::vector<Value> f = real(this->Residuals(differences, names, x));
+                    for (int step = 0; step < MAX_NEWTON_STEPS && !found; step++) {
+                        if (size_of(f) == -std::numeric_limits<double>::infinity()) {
+                            found = x; // Exactly 0
+                            break;
+                        }
+                        // J delta = -f
+                        const std::vector<Value> jacobian = this->With_values(names, x, [&] {
+                            std::vector<Value> rows;
+                            for (std::size_t i = 0; i < count; i++) {
+                                std::vector<Value> row;
+                                for (std::size_t j = 0; j < count; j++) {
+                                    row.push_back(slopes[i][j] ? this->Evaluate(*slopes[i][j]) : Value(Number()));
+                                }
+                                rows.push_back(Value::Make_list(std::move(row)));
+                            }
+                            return rows;
+                        });
+                        std::vector<Value> minus_f;
+                        for (const Value& value : f) {
+                            minus_f.push_back(this->Difference(Value(Number()), value));
+                        }
+                        // Inv(J) @ -f, not Linsolve: that would count the tiny f close to the solution as rounding noise
+                        const std::array<Value, 1> arguments{Value::Make_list(jacobian)};
+                        const Value inverse = this->Matrix_function("Inv", arguments);
+                        const std::vector<Value> delta = real(lang::Matrix_multiply(inverse, Value::Make_list(minus_f), this->precision,
+                                                                                    this->cancel).Get_items());
+                        // Half steps while f gets bigger (or has no value there)
+                        Number factor = Number::From_int(1);
+                        std::vector<Value> next;
+                        std::vector<Value> next_f;
+                        for (int halving = 0; halving < 30; halving++) {
+                            next.clear();
+                            for (std::size_t j = 0; j < count; j++) {
+                                next.emplace_back(num::Add(x[j].Get_number(), num::Multiply(factor, delta[j].Get_number(), this->precision), this->precision));
+                            }
+                            try {
+                                next_f = real(this->Residuals(differences, names, next));
+                                if (size_of(next_f) <= size_of(f) + 0.5 || halving == 29) {
+                                    break;
+                                }
+                            } catch (const num::Cancelled_error&) {
+                                throw;
+                            } catch (const std::runtime_error&) {
+                                if (halving == 29) {
+                                    throw;
+                                }
+                            }
+                            factor = num::Divide(factor, Number::From_int(2), this->precision);
+                        }
+                        // Only a whole step counts: a halved one is small without being close
+                        bool settled = num::Compare(factor, Number::From_int(1)) == 0;
+                        for (std::size_t j = 0; j < count; j++) {
+                            const double change = Log10_size(Value(num::Subtract(next[j].Get_number(), x[j].Get_number(), this->precision)));
+                            settled = settled && change < std::max(Log10_size(next[j]), 0.0) - digits + 3;
+                        }
+                        x = std::move(next);
+                        f = std::move(next_f);
+                        if (settled) {
+                            found = x;
+                        }
+                    }
+                } catch (const num::Cancelled_error&) {
+                    throw;
+                } catch (const std::runtime_error& e) {
+                    last_error = e.what();
+                }
+                if (found) {
+                    break;
+                }
+            }
+            this->precision = outer;
+            if (!found) {
+                throw Language_error("Solve found no solution: Newton's method did not settle from any of its start values"
+                                     + (last_error.empty() ? std::string() : " (" + last_error + ")")
+                                     + ". For one unknown, Solve(x=a, b, f) searches between a and b", node.span);
+            }
+            // A solution of simple fractions that fits exactly
+            try {
+                const std::int64_t denominator_digits = std::clamp<std::int64_t>(this->precision.Working_digits() / 2 - 5, 1, MAX_ZERO_DENOMINATOR_DIGITS);
+                std::vector<Value> candidate;
+                for (const Value& value : *found) {
+                    const num::Fraction close = num::Decimal_to_fraction(fn::To_decimal(value.Get_number(), this->precision.Working_digits()),
+                                                                         4 * this->precision.Working_digits() + 1000);
+                    const num::Fraction guess = fn::Best_fraction(close, num::BigInt::Power_of_ten(static_cast<std::uint64_t>(denominator_digits)));
+                    candidate.emplace_back(Number::From_fraction(guess, this->precision));
+                }
+                const std::vector<Value> check = this->Residuals(differences, names, candidate);
+                if (std::ranges::all_of(check, [](const Value& value) { return value.Is_exact() && Is_zero_value(value); })) {
+                    return candidate;
+                }
+            } catch (const num::Cancelled_error&) {
+                throw;
+            } catch (const std::runtime_error&) {
+                // No fractions: the rounded solution
+            }
+            std::vector<Value> values;
+            for (const Value& value : *found) {
+                values.emplace_back(fn::With_exact(fn::Round_to_precision(value.Get_number(), this->precision), false, this->precision));
+                this->Note_loss(node, true, values.back(), "This solution was found numerically (Newton's method), to "
+                                                         + this->Working_digits_text() + " digits. There can be other solutions");
+            }
+            return values;
+        }
+
+        // Roots(f), Roots(x, f): f is a polynomial in x, or an equation of two
+        Value Evaluate_roots(const Node& node) {
+            const Node& body_node = *node.children.back();
+            std::string name;
+            if (node.children.size() == 2) {
+                const Node& variable = *node.children[0];
+                if (variable.kind != Node_kind::NAME) {
+                    throw Language_error("Write the variable first, like Roots(x, x^2 - 2)", variable.span);
+                }
+                if (lang::Is_ans(variable.text)) {
+                    throw Language_error("ans can not be the variable here", variable.span);
+                }
+                if (lang::Is_reserved_name(variable.text)) {
+                    throw Language_error(lang::RESERVED_NAME_MESSAGE, variable.span);
+                }
+                name = variable.text;
+            } else {
+                std::vector<std::string> names;
+                std::vector<std::string> bound;
+                this->Collect_unknowns(body_node, bound, names);
+                if (names.size() > 1) {
+                    std::ranges::sort(names);
+                    throw Language_error("Which one is the variable? " + Names_text(names) + " have no value. Write it first, like Roots("
+                                         + names[0] + ", f)", node.span);
+                }
+                if (names.empty()) {
+                    names.emplace_back("x"); // x has a value (or f has no name): still x
+                }
+                name = names[0];
+            }
+            std::unique_ptr<Node> difference;
+            const Node* body = &body_node;
+            if (lang::Is_equation(body_node)) {
+                difference = lang::Equation_difference(body_node);
+                body = difference.get();
+            }
+            const std::optional<int> degree = lang::Polynomial_degree(*body, name, this->variables);
+            if (!degree) {
+                throw Language_error("Roots needs a polynomial in " + name + ", like " + name + "^3 - 2*" + name + " + 1", body_node.span);
+            }
+            std::vector<num::Complex> values;
+            for (int j = 0; j <= *degree; j++) {
+                const Value value = this->Evaluate_with(name, Number::From_int(j), *body);
+                if (value.Is_list()) {
+                    throw Language_error("Roots needs f to be a number, not a list", body_node.span);
+                }
+                values.push_back(value.Get_complex());
+            }
+            const bool inputs_exact = std::ranges::all_of(values, [](const num::Complex& value) { return value.Is_exact_value(); });
+            const std::vector<num::Complex> coefficients = lang::Polynomial_from_values(values, this->precision, this->cancel);
+            std::vector<Value> roots;
+            for (const num::Complex& root : lang::Polynomial_roots(coefficients, this->precision, this->cancel)) {
+                roots.emplace_back(root);
+            }
+            const Value result = Value::Make_list(std::move(roots));
+            this->Note_loss(node, inputs_exact, result, "Roots that are no fractions were found numerically (Aberth's method), to "
+                                                        + this->Working_digits_text() + " digits");
             return result;
         }
 
@@ -1211,7 +1659,7 @@ namespace {
                     return std::nullopt; // A jump: then from both sides with numbers
                 }
                 const bool quotient = current->kind == Node_kind::BINARY && current->operation == Operation::DIVIDE;
-                if (!quotient || !a.Is_exact()) {
+                if (!quotient || !a.Is_exact_value()) {
                     return std::nullopt;
                 }
                 const Node& top = *current->children[0];
@@ -1267,7 +1715,7 @@ namespace {
             bool inputs_exact = true;
             if (infinity == 0) {
                 const Number a = this->Number_value(point, "Limit");
-                inputs_exact = a.Is_exact();
+                inputs_exact = a.Is_exact_value();
                 if (std::optional<Value> value = this->Limit_by_value(name, point, body, a, side)) {
                     return *value;
                 }

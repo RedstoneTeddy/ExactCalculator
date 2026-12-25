@@ -1,5 +1,8 @@
 #include "basic_functions.hpp"
 
+#include <algorithm>
+#include <optional>
+
 // "Library-private" functions
 namespace {
     using num::BigInt;
@@ -27,11 +30,34 @@ namespace {
         }
     }
 
+    // An exact form (Sqrt(2), Pi) is never a whole number, but it can be close to one. It gives as many digits as
+    // needed, so more digits are calculated until the value is clearly between two whole numbers.
+    std::optional<BigInt> Round_exact_form(const num::Exact_form& form, Rounding mode) {
+        std::int64_t digits = std::max<std::int64_t>(30, num::Top_digit_position(num::Evaluate(form, 5)) + 30);
+        for (int attempt = 0; attempt < 6; attempt++, digits *= 2) {
+            const num::Decimal value = num::Evaluate(form, digits);
+            // The true value is less than two units of the last digit away
+            const num::Decimal error{BigInt(2), value.exponent};
+            const auto low = num::Decimal_to_fraction(num::Subtract(value, error, digits + 2).value, 4 * digits + 100);
+            const auto high = num::Decimal_to_fraction(num::Add(value, error, digits + 2).value, 4 * digits + 100);
+            const BigInt result = Round_fraction(low, mode);
+            if (result == Round_fraction(high, mode)) {
+                return result;
+            }
+        }
+        return std::nullopt;
+    }
+
     // Exactly, without rounding on the way. A rounded input gives a result that is not exact either:
     // Floor(0.999…) could really be 1.
     Number Round_number(const Number& value, Rounding mode, const dNumber::Precision& precision) {
         if (value.Is_integer()) {
             return value;
+        }
+        if (value.Has_exact_form()) {
+            if (const std::optional<BigInt> result = Round_exact_form(value.Get_exact_form(), mode)) {
+                return fn::From_integer(*result, precision, true); // Floor(Sqrt(2)) = 1
+            }
         }
         if (value.Is_fraction()) {
             return fn::From_integer(Round_fraction(value.Get_fraction(), mode), precision, value.Is_exact());
@@ -62,8 +88,8 @@ namespace {
                 best = i;
             }
         }
-        // With a rounded argument the choice itself could be wrong
-        return fn::With_exact(arguments[best], fn::All_exact(arguments), precision);
+        // With a rounded argument the choice itself could be wrong. Exact forms are compared exactly.
+        return fn::With_exact(arguments[best], fn::All_exact_values(arguments), precision);
     }
 }
 
@@ -106,7 +132,7 @@ namespace fn {
 
     num::Number Sign(const Arguments& arguments, Call_context& context) {
         // A rounded x close to 0 could really have the other sign, so then it is not exact
-        return With_exact(Number::From_int(arguments.at(0).Sign()), arguments[0].Is_exact(), context.precision);
+        return With_exact(Number::From_int(arguments.at(0).Sign()), arguments[0].Is_exact_value(), context.precision);
     }
 
     num::Number Min(const Arguments& arguments, Call_context& context) {

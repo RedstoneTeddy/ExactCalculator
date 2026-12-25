@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -32,6 +33,8 @@ namespace {
     // ---- Values: every digit and the exact flag ----
     //   {"fraction": "1/3", "exact": true}
     //   {"decimal": "14142135623730950488e-19", "exact": false}
+    //   {"decimal": "...", "exact": false, "form": [<terms>]}: an exact form (Sqrt(2), Pi/4), its digits rounded.
+    //       A term is {"coefficient": "1/2", "pi": 1, "roots": [[2, 1, 2]]}: 1/2 * Pi^1 * 2^(1/2).
     //   {"complex": [<real part>, <imaginary part>]}, the parts like numbers
     //   {"list": [<values>]}
 
@@ -44,6 +47,21 @@ namespace {
             object["decimal"] = decimal.mantissa.To_text() + "e" + std::to_string(decimal.exponent);
         }
         object["exact"] = number.Is_exact();
+        if (number.Has_exact_form()) {
+            ordered_json terms = ordered_json::array();
+            for (const num::Exact_term& term : number.Get_exact_form().Get_terms()) {
+                ordered_json roots = ordered_json::array();
+                for (const num::Prime_power& power : term.radical) {
+                    roots.push_back(ordered_json::array({power.prime, power.numerator, power.denominator}));
+                }
+                ordered_json item;
+                item["coefficient"] = num::To_text(term.coefficient);
+                item["pi"] = term.pi_power;
+                item["roots"] = std::move(roots);
+                terms.push_back(std::move(item));
+            }
+            object["form"] = std::move(terms);
+        }
         return object;
     }
 
@@ -76,6 +94,56 @@ namespace {
     }
 
     num::Number Number_from_json(const json& object);
+
+    num::Fraction Fraction_from_text(const std::string& text) {
+        const std::size_t slash = text.find('/');
+        const num::BigInt numerator = num::BigInt::From_text(text.substr(0, slash));
+        const num::BigInt denominator = slash == std::string::npos ? num::BigInt(1) : num::BigInt::From_text(text.substr(slash + 1));
+        if (denominator.Is_zero()) {
+            throw std::runtime_error("the denominator is 0");
+        }
+        return num::Make_fraction(numerator, denominator);
+    }
+
+    // The terms of an exact form. Checks what the math needs: roots between 0 and 1, primes in increasing order.
+    num::Exact_form Exact_form_from_json(const json& terms) {
+        if (!terms.is_array()) {
+            throw std::runtime_error("\"form\" must be a list of terms");
+        }
+        std::vector<num::Exact_term> parts;
+        for (const json& item : terms) {
+            const auto coefficient = item.find("coefficient");
+            const auto pi = item.find("pi");
+            const auto roots = item.find("roots");
+            if (!item.is_object() || coefficient == item.end() || !coefficient->is_string() || pi == item.end()
+                || !pi->is_number_integer() || roots == item.end() || !roots->is_array()) {
+                throw std::runtime_error("a term of \"form\" needs \"coefficient\", \"pi\" and \"roots\"");
+            }
+            num::Exact_term term{Fraction_from_text(coefficient->get<std::string>()), pi->get<std::int32_t>(), {}};
+            if (term.coefficient.numerator.Is_zero() || std::abs(term.pi_power) > num::MAX_PI_POWER) {
+                throw std::runtime_error("a term of \"form\" has a coefficient of 0 or a power of Pi that is too big");
+            }
+            for (const json& root : *roots) {
+                if (!root.is_array() || root.size() != 3 || !root[0].is_number_unsigned() || !root[1].is_number_unsigned()
+                    || !root[2].is_number_unsigned()) {
+                    throw std::runtime_error("a root of \"form\" is written like [2, 1, 2]");
+                }
+                const num::Prime_power power{root[0].get<std::uint64_t>(), root[1].get<std::uint32_t>(), root[2].get<std::uint32_t>()};
+                const bool increasing = term.radical.empty() || term.radical.back().prime < power.prime;
+                if (power.prime < 2 || power.numerator == 0 || power.numerator >= power.denominator
+                    || power.denominator > num::MAX_ROOT_INDEX || !increasing) {
+                    throw std::runtime_error("a root of \"form\" is not valid");
+                }
+                term.radical.push_back(power);
+            }
+            parts.push_back(std::move(term));
+        }
+        const std::optional<num::Exact_form> form = num::Exact_form::From_terms(std::move(parts));
+        if (!form || form->To_fraction()) {
+            throw std::runtime_error("\"form\" has too many terms or is only a fraction");
+        }
+        return *form;
+    }
 
     // Throws std::runtime_error with a short reason. "depth": how deep in lists this value is.
     Value Value_from_json(const json& object, std::size_t depth = 0) {
@@ -114,14 +182,7 @@ namespace {
             throw std::runtime_error("\"exact\" must be true or false");
         }
         if (const auto fraction = object.find("fraction"); fraction != object.end() && fraction->is_string()) {
-            const std::string text = fraction->get<std::string>();
-            const std::size_t slash = text.find('/');
-            const num::BigInt numerator = num::BigInt::From_text(text.substr(0, slash));
-            const num::BigInt denominator = slash == std::string::npos ? num::BigInt(1) : num::BigInt::From_text(text.substr(slash + 1));
-            if (denominator.Is_zero()) {
-                throw std::runtime_error("the denominator is 0");
-            }
-            const num::Fraction value = num::Make_fraction(numerator, denominator);
+            const num::Fraction value = Fraction_from_text(fraction->get<std::string>());
             // With a precision that keeps every digit: the value must not be rounded on loading
             const std::size_t digits = std::max(value.numerator.Digit_count(), value.denominator.Digit_count());
             const auto keep_all = static_cast<std::int32_t>(std::min<std::size_t>(digits, std::numeric_limits<std::int32_t>::max()));
@@ -134,6 +195,9 @@ namespace {
                 throw std::runtime_error("a decimal is written like 123e-2");
             }
             const num::Decimal value{num::BigInt::From_text(text.substr(0, e)), To_int64(std::string_view(text).substr(e + 1))};
+            if (const auto form = object.find("form"); form != object.end()) {
+                return num::Number::From_exact_form(Exact_form_from_json(*form), value);
+            }
             return num::Number::From_decimal(value, exact->get<bool>());
         }
         throw std::runtime_error("it has no \"fraction\" or \"decimal\"");

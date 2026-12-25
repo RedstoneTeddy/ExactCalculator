@@ -106,11 +106,19 @@ namespace {
                 ui::Highlighted_input("##to", to_hint, to, ImGuiInputTextFlags_None, ui::Resize_string_callback, &to, variables, std::nullopt);
                 ImGui::PopID();
             };
+            // Points like (1, 2) or [1, 2, 3], [2, 4, 5] do not read t: no range
+            bool reads_t = true;
+            try {
+                const lang::Graph_trees trees = lang::Parse_graph_function(function.text, three_d);
+                reads_t = graph::Reads_name({trees.x, trees.y, trees.z}, variables, graph::CURVE_VARIABLE);
+            } catch (const std::exception&) {
+                // An error: keep the range, its text may have been changed
+            }
             ImGui::Indent(indent);
             if (three_d && lang::Is_parametric_surface_text(function.text)) {
                 range_row("u", function.u_from, "0", function.u_to, "2*Pi");
                 range_row("v", function.v_from, "0", function.v_to, "Pi");
-            } else {
+            } else if (reads_t) {
                 range_row("t", function.t_from, "0", function.t_to, "2*Pi");
             }
             ImGui::Unindent(indent);
@@ -463,6 +471,49 @@ namespace ui {
         if (ImGui::Button("+ Add function")) {
             graph.functions.push_back(dGraph::Function{"", Free_color(graph.functions), true});
             focus_function = graph.functions.size() - 1;
+        }
+    }
+
+    bool Graph_window::Check_close() {
+        this->focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        const bool close = this->close_requested || (this->focused && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W));
+        this->close_requested = false;
+        return close;
+    }
+
+    void Graph_window::Update_history(dGraph::Graph& graph) {
+        if (this->focused && !ImGui::GetIO().WantTextInput) { // In a text field, Ctrl+Z belongs to the field
+            std::optional<std::vector<dGraph::Function>> changed;
+            if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
+                changed = this->history.Undo(graph.functions);
+            } else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) {
+                changed = this->history.Redo(graph.functions);
+            }
+            if (changed) {
+                graph.functions = std::move(*changed);
+            }
+        }
+        this->history.Observe(graph.functions, ImGui::IsAnyItemActive());
+    }
+
+    void Graph_window::Draw_undo_buttons(dGraph::Graph& graph) {
+        std::optional<std::vector<dGraph::Function>> changed;
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!this->history.Can_undo());
+        if (ImGui::Button("Undo")) {
+            changed = this->history.Undo(graph.functions);
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Undo the last change of the functions (Ctrl+Z)");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!this->history.Can_redo());
+        if (ImGui::Button("Redo")) {
+            changed = this->history.Redo(graph.functions);
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Do it again (Ctrl+Y)");
+        if (changed) {
+            graph.functions = std::move(*changed);
         }
     }
 

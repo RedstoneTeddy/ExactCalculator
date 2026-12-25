@@ -58,14 +58,16 @@ namespace {
     std::string Exact_in(Session& session, std::string_view input) {
         const Number value = session.Calculate(input, DEFAULT).value.Get_number();
         const std::string start = value.Is_exact() ? "" : "~";
-        return start + (value.Is_fraction() ? num::To_text(value.Get_fraction()) : value.Get_decimal().mantissa.To_text() + "e"
+        const std::string form = value.Has_exact_form() ? " (" + num::To_input_text(value.Get_exact_form()) + ")" : "";
+        return start + form + (value.Is_fraction() ? num::To_text(value.Get_fraction()) : value.Get_decimal().mantissa.To_text() + "e"
                                                                                 + std::to_string(value.Get_decimal().exponent));
     }
 
     void Test_values() {
         Session session(SEED);
         const std::vector<std::string> inputs = {
-            "0", "-7", "1/3", "-22/7", "2^400", "1/(3^200)", "Sqrt(2)", "-Pi * 10^500", "Exp(-2000)", "Cos(0 * Pi)",
+            "0", "-7", "1/3", "-22/7", "2^400", "1/(3^200)", "Sqrt(2)", "-Pi * 10^500", "Exp(-2000)", "Cos(0 * E)",
+            "(Sqrt(6) - Sqrt(2))/4", "Root(5, 3) * Pi^2", "1/(2*Pi)", "Sqrt(2) * 10^-300",
             "10^-300", "123456789/1000 * 10^-40", "G", "U * 1e30",
         };
         Session_state state;
@@ -93,7 +95,7 @@ namespace {
         session.Calculate("x = 1/3", DEFAULT);
         session.Calculate("f(t, u) := t^2 + x*u", DEFAULT);
         session.Calculate("sq(n) := If(n < 1, 0, sq(n - 1) + 2*n - 1)", DEFAULT);
-        session.Calculate("r(a) := Sqrt(a) + 1", DEFAULT);
+        session.Calculate("r(a) := Ln(a) + 1", DEFAULT);
         session.Calculate("3 * r(2) + Pi", DEFAULT);
 
         Session_state state{session.Get_variables(), session.Get_last_input(), session.Get_last_losses(), {}, {}, {}, {}};
@@ -218,7 +220,7 @@ namespace {
         Check("z", Same_value(z.Get_real(), state.variables.values.at("z").Get_complex().Get_real())
                        && Same_value(z.Get_imaginary(), Number::From_int(-4)));
         const lang::Value& w = loaded.variables.values.at("w");
-        Check("w is rounded", w.Is_complex() && !w.Is_exact());
+        Check("w keeps its exact form", w.Is_complex() && w.Is_exact() && w.Get_complex().Get_imaginary().Has_exact_form());
         Check("w", Same_value(w.Get_complex().Get_imaginary(), state.variables.values.at("w").Get_complex().Get_imaginary()));
         // Unset stays unset
         state.settings.complex_results.reset();
@@ -284,7 +286,8 @@ namespace {
         Check_text("Load", Run(second, "/load my test"), "Loaded " + util::Path_to_text(file) + ": 2 variables, 1 function");
         Check("Old variable gone", !second.Get_session().Get_variables().values.contains("z"));
         Check_text("Function", Run(second, "f(3) == 28/3"), "= 1");
-        Check("Rounded value", Run(second, "y").starts_with("\xE2\x89\x88 1.414213562"));
+        Check("Exact form kept", Run(second, "y").starts_with("= 1.414213562"));
+        Check_text("Still exact", Run(second, "y^2"), "= 2");
         Check("Setting", second.Get_settings().significant_digits == 30);
         Check("File of the tab", second.Get_file() == file);
         // The lines of the first console, then the /load line; without the /save lines
@@ -292,7 +295,7 @@ namespace {
         Check_text("First line", lines.at(0).text, "/load");
         Check("Lines of the first console", std::ranges::any_of(lines, [](const dConsole::Line& line) { return line.text == "y = Sqrt(2)"; }));
         Check("No old line", std::ranges::none_of(lines, [](const dConsole::Line& line) { return line.text == "z = 5"; }));
-        Check("Inputs", second.Get_inputs().at(second.Get_inputs().size() - 3) == "/load my test"
+        Check("Inputs", second.Get_inputs().at(second.Get_inputs().size() - 4) == "/load my test"
                         && second.Get_inputs().front() == "/load");
 
         // The name of the tab is saved and loaded; a file without a name takes the old name away

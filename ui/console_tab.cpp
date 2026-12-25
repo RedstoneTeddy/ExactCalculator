@@ -5,9 +5,12 @@
 #include <cfloat>
 #include <format>
 #include <optional>
+#include <string_view>
 
 #include "imgui/imgui_internal.h" // SetKeyOwner: the open completion list takes Up, Down, Enter and Escape
 
+#include "../language/console_export.hpp"
+#include "../language/highlight.hpp"
 #include "../language/input_help.hpp"
 #include "../utilities/file_handler.hpp"
 #include "colors.hpp"
@@ -44,6 +47,42 @@ namespace {
     }
 
     // The note of a line ("(2.5 ms)"), dimmed: behind the line when it fits, otherwise under it
+    float Font_text_width(std::string_view text, float size) {
+        return ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, text.data(), text.data() + text.size()).x;
+    }
+
+    ImU32 Math_color(lang::Math_style style, ImU32 plain, bool colored) {
+        if (!colored || style == lang::Math_style::PLAIN) {
+            return plain;
+        }
+        return ImGui::GetColorU32(style == lang::Math_style::NUMBER ? ui::Colors().number : ui::Colors().builtin);
+    }
+
+    // A line as a formula: "prefix" ("> " or two spaces) on its middle line, then the pieces. One item, like a line
+    // of text, so clicks, the selection and the note work the same.
+    void Draw_math(const lang::Math_layout& layout, std::string_view prefix, ImU32 plain, bool colored) {
+        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        ImFont* font = ImGui::GetFont();
+        const float size = ImGui::GetFontSize();
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        const float text_middle = size * 0.55f;
+        const float middle = std::max(layout.middle, text_middle);
+        const float prefix_width = Font_text_width(prefix, size);
+        draw_list->AddText(font, size, ImVec2(start.x, start.y + middle - text_middle), plain, prefix.data(), prefix.data() + prefix.size());
+        const ImVec2 origin(start.x + prefix_width, start.y + middle - layout.middle);
+        for (const lang::Math_piece& piece : layout.pieces) {
+            if (piece.is_line) {
+                draw_list->AddLine(ImVec2(origin.x + piece.x, origin.y + piece.y), ImVec2(origin.x + piece.x2, origin.y + piece.y2),
+                                   plain, piece.size);
+            } else {
+                draw_list->AddText(font, piece.size, ImVec2(origin.x + piece.x, origin.y + piece.y),
+                                   Math_color(piece.style, plain, colored), piece.text.data(), piece.text.data() + piece.text.size());
+            }
+        }
+        const float bottom = std::max(middle - layout.middle + layout.height, middle - text_middle + size);
+        ImGui::Dummy(ImVec2(prefix_width + layout.width, bottom));
+    }
+
     void Draw_note(const std::string& note) {
         const ImVec2 line_end = ImGui::GetItemRectMax();
         const float one_line = ImGui::GetTextLineHeight() * 1.5f;
@@ -91,7 +130,8 @@ namespace ui {
         return file.empty() ? "Console " + std::to_string(this->number) : util::Path_to_text(file.stem());
     }
 
-    bool Console_tab::Draw(const dSettings::Calculation_settings& defaults, ImGuiID dock_id) {
+    bool Console_tab::Draw(const dSettings::Calculation_settings& defaults, ImGuiID dock_id, bool textbook_math) {
+        this->textbook_math = textbook_math;
         this->console.Update();
         ImGui::SetNextWindowDockID(dock_id, ImGuiCond_FirstUseEver);
         if (this->focus_window) {
@@ -104,9 +144,10 @@ namespace ui {
         const bool visible = ImGui::Begin(window_name.c_str(), &open);
         this->Draw_tab_menu(); // Right after Begin, so a right-click on the tab (or title bar) opens it
         this->focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-        if (this->focused && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) {
-            open = false; // Ctrl+W closes the focused tab, like its x (with the question about unsaved work)
+        if (this->close_requested || (this->focused && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W))) {
+            open = false; // Ctrl+W or "Close tab" closes it like its x (with the question about unsaved work)
         }
+        this->close_requested = false;
         if (visible) {
             this->Draw_lines();
             this->Draw_input(defaults);
@@ -187,7 +228,11 @@ namespace ui {
             const float right = left + ImGui::GetContentRegionAvail().x;
             ImGui::BeginGroup(); // The line and its note, so a click on either is a click on the line
             // "> " before an input, two spaces before everything else, so "^" marks are under the input
-            if (line.kind == dConsole::Line_kind::INPUT) {
+            const lang::Math_layout* math = this->textbook_math ? this->Math_of_line(i) : nullptr;
+            const std::string_view prefix = line.kind == dConsole::Line_kind::INPUT ? "> " : "  ";
+            if (math != nullptr && Font_text_width(prefix, ImGui::GetFontSize()) + math->width <= right - left) {
+                Draw_math(*math, prefix, ImGui::GetColorU32(Color_of(line.kind)), line.kind == dConsole::Line_kind::INPUT);
+            } else if (line.kind == dConsole::Line_kind::INPUT) {
                 Highlighted_text("> ", line.text, this->console.Get_session().Get_variables(), Color_of(line.kind));
             } else {
                 const std::string text = "  " + line.Shown_text();
@@ -212,7 +257,7 @@ namespace ui {
                 ImGui::OpenPopup(LINE_MENU);
             }
             if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                if (line.kind == dConsole::Line_kind::INPUT) {
+                if (line.kind == dConsole::Line_kind::INPUT && !line.text.empty()) {
                     this->Use_input(line.text);
                 } else if (!line.copy_text.empty()) {
                     this->Insert_in_input(lang::Text_for_insert(line.copy_text)); // A result: its value at the cursor
@@ -232,8 +277,11 @@ namespace ui {
                     const std::string text = lang::Lines_to_text(lines, this->menu_line, this->menu_line);
                     ImGui::SetClipboardText(text.c_str());
                 }
-                if (line.kind == dConsole::Line_kind::INPUT && ImGui::MenuItem("Use again", "double-click")) {
+                if (line.kind == dConsole::Line_kind::INPUT && !line.text.empty() && ImGui::MenuItem("Use again", "double-click")) {
                     this->Use_input(line.text);
+                }
+                if (const std::string latex = lang::Line_to_latex(line); !latex.empty() && ImGui::MenuItem("Copy as LaTeX")) {
+                    ImGui::SetClipboardText(latex.c_str());
                 }
                 if (!line.copy_text.empty()) {
                     if (ImGui::MenuItem("Copy all digits")) {
@@ -259,6 +307,38 @@ namespace ui {
             ImGui::SetScrollHereY(1.0f);
         }
         ImGui::EndChild();
+    }
+
+    const lang::Math_layout* Console_tab::Math_of_line(std::size_t index) {
+        const std::vector<dConsole::Line>& lines = this->console.Get_lines();
+        const dConsole::Line& line = lines[index];
+        const bool input = line.kind == dConsole::Line_kind::INPUT;
+        const bool result = line.kind == dConsole::Line_kind::RESULT || line.kind == dConsole::Line_kind::ROUNDED;
+        // Only inputs that worked ("Defined f(x)" counts): the "^" marks of an error must stay under the text
+        const bool worked = index + 1 < lines.size() && lines[index + 1].kind != dConsole::Line_kind::ERROR
+                         && lines[index + 1].kind != dConsole::Line_kind::INPUT;
+        if (input ? !worked : !result) {
+            return nullptr;
+        }
+        const std::string& text = line.Shown_text();
+        if (this->math_lines.size() > 2 * lines.size() + 100) {
+            this->math_lines.clear(); // Old lines are gone (/clear, the limit of lines)
+        }
+        const auto [entry, added] = this->math_lines.try_emplace((input ? "I" : "R") + text);
+        Math_line& math = entry->second;
+        if (added) {
+            math.box = input ? lang::Math_of_input(text, lang::Get_highlights(text, this->console.Get_session().Get_variables()))
+                             : lang::Math_of_result(text);
+        }
+        if (!math.box) {
+            return nullptr;
+        }
+        const float size = ImGui::GetFontSize();
+        if (math.layout_size != size) {
+            math.layout = lang::Layout_math(*math.box, size, Font_text_width);
+            math.layout_size = size;
+        }
+        return &math.layout;
     }
 
     void Console_tab::Select_lines(const std::vector<float>& line_tops, const std::vector<float>& line_bottoms) {

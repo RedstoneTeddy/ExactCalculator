@@ -99,6 +99,82 @@ namespace graph {
         return std::isfinite(number) ? std::optional<double>(number) : std::nullopt;
     }
 
+    Sample Curve_sample(const std::vector<lang::Value>& parts) {
+        std::vector<Sample> values(parts.size());
+        std::size_t count = 1;
+        for (std::size_t k = 0; k < parts.size(); k++) {
+            Add_sample_values(parts[k], values[k]);
+            if (values[k].size() != 1) {
+                if (count != 1 && values[k].size() != count) {
+                    return Sample{}; // ([1, 2], [1, 2, 3]): which x goes with which y?
+                }
+                count = values[k].size();
+            }
+        }
+        if (count == 0) {
+            return Sample{};
+        }
+        Sample sample;
+        sample.reserve(count * parts.size());
+        bool any = false;
+        for (std::size_t item = 0; item < count; item++) {
+            bool has_value = true;
+            for (const Sample& part : values) {
+                const double number = part.size() == 1 ? part[0] : part[item];
+                has_value = has_value && std::isfinite(number);
+                sample.push_back(number);
+            }
+            any = any || has_value;
+        }
+        return any ? sample : Sample{};
+    }
+
+    std::size_t Curve_item_count(const Sample& sample, std::size_t dimensions) {
+        return sample.size() / dimensions;
+    }
+
+    bool Has_curve_item(const Sample& sample, std::size_t dimensions, std::size_t item) {
+        if ((item + 1) * dimensions > sample.size()) {
+            return false;
+        }
+        for (std::size_t k = 0; k < dimensions; k++) {
+            if (!std::isfinite(sample[item * dimensions + k])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool Reads_name(const std::vector<std::shared_ptr<const Node>>& trees, const lang::Variables& variables, const std::string& name) {
+        std::set<std::string> names;
+        std::set<std::string> bound;
+        for (const auto& tree : trees) {
+            if (tree) {
+                Collect_read_names(*tree, names, bound);
+            }
+        }
+        std::set<std::string> done;
+        while (!names.empty()) {
+            const std::string next = *names.begin();
+            names.erase(names.begin());
+            if (next == name) {
+                return true;
+            }
+            if (!done.insert(next).second) {
+                continue;
+            }
+            if (const auto function = variables.functions.find(next); function != variables.functions.end()) {
+                std::set<std::string> body;
+                Collect_read_names(function->second.Get_body(), body, bound);
+                for (std::size_t k = 0; k < function->second.Get_parameter_count(); k++) {
+                    body.erase(function->second.Get_parameter(k));
+                }
+                names.insert(body.begin(), body.end());
+            }
+        }
+        return false;
+    }
+
     num::Number Curve_t(const std::pair<num::Number, num::Number>& range, std::int64_t index, std::int64_t end,
                         const dNumber::Precision& precision) {
         const num::Number part = num::Number::From_fraction(num::Make_fraction(num::BigInt(index), num::BigInt(end)), precision);

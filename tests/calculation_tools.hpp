@@ -39,9 +39,12 @@ namespace calculation_tests {
         return lang::Result_to_text(session.Calculate(input, precision).value, dNumber::Output_settings{}, precision);
     }
 
-    // Every digit: "3/2", "~2", or "2e-150 (decimal)". "~" means not exact.
+    // Every digit: "3/2", "~2", "2e-150 (decimal)" or "2*Sqrt(2) (form)". "~" means not exact.
     inline std::string Exact(std::string_view input, const Precision& precision = DEFAULT) {
         const Number value = Value(input, precision);
+        if (value.Has_exact_form()) {
+            return num::To_input_text(value.Get_exact_form()) + " (form)";
+        }
         const std::string start = value.Is_exact() ? "" : "~";
         if (value.Is_fraction()) {
             return start + num::To_text(value.Get_fraction());
@@ -73,7 +76,9 @@ namespace calculation_tests {
     inline std::string Digits(std::string_view input, const Precision& precision, int digits) {
         dNumber::Output_settings output;
         output.output_digits = digits;
-        std::string text = num::To_text(Value(input, precision), output, precision);
+        const Number value = Value(input, precision);
+        output.show_fraction = !value.Has_exact_form(); // Only the digits, not "(Sqrt(2))"
+        std::string text = num::To_text(value, output, precision);
         if (const auto at = text.find(num::ELLIPSIS); at != std::string::npos) {
             text.erase(at, num::ELLIPSIS.size());
         }

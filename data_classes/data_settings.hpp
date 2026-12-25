@@ -59,6 +59,7 @@ namespace dSettings {
         std::int32_t font_size = 18;
         std::int32_t ui_scale = 100; // Percent, on top of the scale of the operating system
         bool light_theme = false;
+        bool textbook_math = true; // Older inputs and results with stacked fractions, raised powers and root signs
         bool restore_tabs = true;                 // Open the tabs of the last time again at the start
         std::vector<std::string> recent_sessions; // Paths of the last saved or loaded files, newest first
         bool operator==(const App_settings& other) const = default;

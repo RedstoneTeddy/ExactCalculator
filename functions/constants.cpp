@@ -14,8 +14,10 @@ namespace {
     using num::BigInt;
     using num::Number;
 
+    // Exact: Pi keeps its exact form, so Sin(Pi/6) = 1/2 and Pi/Pi = 1 (docs/PLAN.md, section 4.5)
     Number Pi_value(const Precision& precision, const std::atomic<bool>* cancel) {
-        return fn::Rounded_result(fn::Pi(precision.Working_digits() + 3, cancel), precision);
+        const num::Decimal digits = fn::Rounded_result(fn::Pi(precision.Working_digits() + 3, cancel), precision).Get_decimal();
+        return Number::From_exact_form(num::Exact_form::Pi(), digits);
     }
 
     Number E_value(const Precision& precision, const std::atomic<bool>* cancel) {
@@ -53,7 +55,8 @@ namespace {
     }
 
     const std::array<fn::Constant, 7> CONSTANTS = {{
-        {"Pi", true, false, Pi_value, "3.14159265...", "Half the way around a circle of radius 1. Also pi or PI."},
+        {"Pi", true, false, Pi_value, "3.14159265...", "Half the way around a circle of radius 1. Also pi or PI. "
+         "Exact: results keep Pi as a symbol, so Pi/Pi = 1 and Sin(Pi/6) = 1/2."},
         {"E", false, false, E_value, "2.71828182...", "Euler's number, the base of Ln: Ln(E) = 1. Only as a capital E."},
         {"G", false, true, G_value, "6.67430e-11", "Gravitational constant in m^3/(kg s^2). Measured, so never exact."},
         {"C", false, false, C_value, "299792458", "Speed of light in m/s. Exact (the metre is defined by it)."},

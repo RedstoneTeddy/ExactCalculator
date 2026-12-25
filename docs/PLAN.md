@@ -74,12 +74,14 @@ The same as in TurboGate:
 
 ### 4.1 The idea
 
-The core idea of the old project stays: numbers are stored digit by digit, so they are exact. Two things are new:
+The core idea of the old project stays: numbers are stored digit by digit, so they are exact. Three things are new:
 
 1. **Fractions first.** As long as a calculation only uses `+ - * / %`, integer powers and similar exact
    functions, a number is an exact fraction of two big integers. Then `1/3*3` really is `1`, and `1/3*3 == 1` is true.
-2. **Decimals as fallback.** When a function can not give an exact fraction (`Sqrt(2)`, `Pi`, `Sin(1)`, `Ln(2)`), the
-   result is a decimal number with N significant digits, like in the old project.
+2. **Exact roots and Pi.** Many results that are no fraction are still kept exactly, as sums of fractions times roots
+   and powers of Pi: `Sqrt(8) = 2*Sqrt(2)`, `Sin(Pi/6) = 1/2`, `Sqrt(2)^2 = 2` (section 4.5).
+3. **Decimals as fallback.** When a result can not be written in these ways (`Sin(1)`, `Ln(2)`, `E`), it is a
+   decimal number with N significant digits, like in the old project.
 
 Every number carries an **exact flag**. It is true when nothing was rounded on the way. The console shows `=` for
 exact results and `≈` for rounded ones. The command `/why` shows where a result stopped being exact (section 5.5).
@@ -194,13 +196,13 @@ tiny one is far below the rounding position and replaces it with a single `1` fa
 | Operation | Plan |
 |---|---|
 | `+ -` | Digit by digit, limbs with carry |
-| `*` | School method first. Karatsuba later, if the benchmark shows that big numbers are too slow. |
-| `/` | Long division on limbs (Knuth's algorithm D) |
+| `*` | `number/limb_math.hpp`: the school method (column by column; the carries of 18 products at once) while the shorter factor has fewer than 128 limbs (1152 digits), Karatsuba up to 1500 limbs, then a number-theoretic transform (NTT): an FFT modulo the primes 998244353, 167772161 and 469762049, put together with the Chinese remainder theorem, so nothing is rounded. Very unequal lengths are cut into pieces. |
+| `/` | Long division on limbs (Knuth's algorithm D). When the divisor and the quotient both have 120 limbs or more: Newton's method for 1/v (the precision doubles each step, and each step only multiplies), then the quotient from u * (1/v) and at most a few corrections; the remainder shows which way. |
 | Fractions | Reduce with gcd after each step. Euclid's gcd is slow for very long numbers (82 ms at 10000 digits); Lehmer's gcd would help if that matters. |
 | Integer powers | Square and multiply |
 | `Sqrt`, `Root` | Newton's method; first check whether the result is an exact fraction |
 | `Exp`, `Ln` | Series with argument reduction |
-| `Pi`, `E` | Machin's formula and the series of 1/n!, on whole numbers (section 5.4). Once per line; no session cache is needed (0.6 ms at 1000 digits). |
+| `Pi`, `E` | Machin's formula and the series of 1/n!, summed exactly by binary splitting (section 5.4). Once per line; no session cache is needed (0.5 ms at 1000 digits). |
 | `Sin`, `Cos`, `Tan` | Reduce the argument with Pi (calculated with extra digits), then halving and a series (section 5.4) |
 | `Asin`, `Acos`, `Atan` | Through `Atan`: halving and a series (section 5.4) |
 | `x ^ y` with decimal y | `Exp(y * Ln(x))`, but exact when possible (`4 ^ 0.5 = 2`, `8 ^ (1/3) = 2`) |
@@ -209,14 +211,19 @@ The evaluator checks the cancel flag of the session at every node of the tree (s
 multiplication can not be stopped in the middle, but Cancel does not wait for it either (section 6). The series of
 milestone 5 check the flag in their loops.
 
-Speed (`make benchmark`, school method, one core):
+Speed (`make benchmark`, one core). Before the fast methods (school method and long division only) and now:
 
-| Operation | 100 digits | 1000 digits | 10000 digits |
-|---|---|---|---|
-| `BigInt *` | 0.2 µs | 17 µs | 1.7 ms |
-| `BigInt /` (2n by n digits) | 0.4 µs | 19 µs | 1.7 ms |
-| `BigInt` gcd | 24 µs | 1 ms | 82 ms |
-| `Number`: decimal `/` with N digits | 1.3 µs | 28 µs | 2.5 ms |
+| Operation | 100 digits | 1000 digits | 10000 digits, before | 10000 digits, now |
+|---|---|---|---|---|
+| `BigInt *` | 0.14 µs | 4.6 µs | 1.7 ms | 0.2 ms |
+| `BigInt /` (2n by n digits) | 0.4 µs | 19 µs | 1.7 ms | 0.7 ms |
+| `BigInt` gcd | 24 µs | 1 ms | 82 ms | 82 ms (still Euclid) |
+| `Number`: decimal `/` with N digits | 1.3 µs | 18 µs | 2.5 ms | 0.18 ms |
+
+The benchmark also measures each method alone, up to 100000 digits; this chose the limits above. At 100000 digits
+a product takes 4.7 ms with the NTT and 6.5 ms with Karatsuba (the school method would take about 40 ms), and a
+division 20 ms. The tests compare Karatsuba and the NTT with the school method, and Newton's division with long
+division, at random sizes around every limit (also with all limbs 999999999).
 
 ### 4.4 Text of numbers
 
@@ -253,12 +260,68 @@ Examples with the defaults (D = 10, `Auto`, `a = b = 9`):
 ```
 > 2^10                 > 2^100                       > 1/8000000
 = 1024                 = 1.267650600…e+30            = 0.000000125
-> 1/3                  > Sqrt(2)                     > 1/8000000000
-= 0.3333333333… (1/3)  ≈ 1.414213562…                = 1.25e-10
+> 1/3                  > Ln(2)                       > 1/8000000000
+= 0.3333333333… (1/3)  ≈ 0.6931471806…               = 1.25e-10
+> Sqrt(8)
+= 2.828427125… (2*Sqrt(2))
 ```
 
 Results in the history are the past: they keep the text they were shown with. Changing D or the notation only
 affects new results. Running an old input again (arrow up, Enter) uses the current settings.
+
+
+### 4.5 Exact roots and Pi
+
+A fraction can not hold `Sqrt(2)` or `Pi`. So a number can also keep an **exact form**: a sum of terms
+`c * Pi^k * r`, with a fraction `c`, a whole number `k` and a radical `r`. A radical is a product of primes, each to a
+power between 0 and 1: `Sqrt(12)` is `2 * 3^(1/2)`, and `Root(4, 72)` is `2^(3/4) * 3^(1/2)`. The primes are sorted,
+so every value has only one form, equal values have equal forms, and like terms always come together.
+
+```
+> Sqrt(8)                    > Sin(Pi/6)                > Sqrt(2)^2
+= 2.828427125… (2*Sqrt(2))   = 0.5                      = 2
+> 1/(Sqrt(3) - Sqrt(2))
+= 3.146264370… (Sqrt(2) + Sqrt(3))
+> Cos(Pi/12)
+= 0.9659258263… ((Sqrt(2) + Sqrt(6))/4)
+```
+
+- **Where it lives.** `num::Exact_form` (`number/exact_form.*`) only knows the math of forms. `num::Number` keeps a
+  form next to its digits: the digits are rounded to N + G as before (so every function that reads digits still
+  works), and the form says what the exact value is. `Is_exact()` still means "the digits are exact";
+  `Is_exact_value()` means "the value is exact", by digits or by form. The `=` sign, comparisons, `/why` and
+  `Value::Is_exact` use the second.
+- **Math.** `+ - *` of forms, `/` by a single term, and `/` by a sum of square roots with one Pi power (it multiplies by
+  the conjugates: `1/(1 + Sqrt(2)) = Sqrt(2) - 1`). Whole powers, roots of a single term (`Sqrt(Pi^2) = Pi`,
+  `Root(3, 16) = 2*Cbrt(2)`), and `^` with a fraction exponent through both. A result that is only a fraction becomes
+  a plain fraction again.
+- **Splitting into primes.** A number under a root is split into primes: trial division up to 1000, then Miller-Rabin
+  and Pollard's rho. That works for numbers below 2^63 (about 9.2 * 10^18). A bigger number under a root is rounded
+  like before.
+- **Limits.** At most 16 terms, roots up to the 1000th, `Pi^-1000` to `Pi^1000`, and coefficients with at most N + G
+  digits. Beyond that, the result is rounded, and `/why` says: "The exact result can not be written with fractions,
+  roots and Pi (or it would be too long)". The same happens for results a form can not hold at all: `1/(1 + Pi)`,
+  `Sqrt(1 + Sqrt(2))`, `Ln(2)`.
+- **Angles.** `Pi` has its form. `Sin`, `Cos`, `Tan`, `Sec`, `Csc` and `Cot` of a fraction times Pi are exact when the
+  angle (moved into 0 to 90 degrees) is 0, 15, 30, 36, 45, 60, 72, 75 or 90 degrees: `Cos(Pi/5) = (1 + Sqrt(5))/4`.
+  18 and 54 degrees have a root inside a root, so `Sin(Pi/5)` is rounded, with the reason "Sin of this number can not
+  be written with fractions, roots and Pi". The way back is exact too: `Asin(1/2) = Pi/6`, `Atan(Sqrt(3)) = Pi/3`,
+  `Acos(-Sqrt(2)/2) = 3*Pi/4`, `Atan2`, and `Deg(Pi/3) = 60`, `Rad(45) = Pi/4`.
+- **Digits.** The digits of a form are calculated from the form, not from the rounded parts: `Evaluate` gets each
+  root by Newton's method and Pi by binary splitting, with more digits when the terms cancel
+  (`10^20*Sqrt(2) - 141421356237309504880`). So `(1 - Sqrt(2))^40` has all its digits right, although it is about
+  `5e-16` and made of two numbers near `10^15`.
+- **Comparing.** `Sqrt(2) < 99/70` is exact: the sign of the difference comes from its form. `Floor`, `Ceil`,
+  `Round`, `Trunc` and `Sign` of a form are exact in the same way: `Floor(10*Sqrt(2)) = 14`.
+- **Text.** The form is shown in brackets after the digits, like a fraction (and switched off with the same
+  setting). The text can be typed in again: `Sqrt(m)`, `Cbrt(m)`, `Root(q, m)`, `Pi^k`, one common denominator for
+  a sum (`(Sqrt(6) - Sqrt(2))/4`), and a negative Pi power below the line (`1/(2*Pi)`). Terms are sorted by the Pi
+  power, then by the root. In complex numbers the parts keep their forms: `Sqrt(-8) = 2*Sqrt(2)*i` with complex
+  results on, and `Sqrt(i) = Sqrt(2)/2 + Sqrt(2)/2*i`.
+- **Not a fraction.** Functions that need a fraction (`Num`, `Den`, `Gcd`, `Isprime`, ...) say so:
+  "... needs a fraction, but Sqrt(2) is not one". `Fraction(x)` finds a close fraction, as for any decimal.
+- **Session files.** A value with a form saves it as a list of terms
+  (`"form": [{"coefficient": "1/2", "pi": 0, "roots": [[2, 1, 2]]}]`) next to its digits, and loading checks it.
 
 
 ## 5. The language
@@ -419,10 +482,13 @@ The full list from the old project, now with `( )`:
   | 1000 | 0.2 - 1.5 ms | 8 - 15 ms | 170 - 360 ms |
   | 10000 | 7 - 115 ms | 1.9 s | (too slow to measure) |
 
+  With the fast `*` and `/` of section 4.3 all of them got faster (at 10000 digits: Newton root 2 - 15 ms, Exp and
+  Ln 0.27 s), and the order is the same, so the choice stays.
+
   Above q = 10000 Newton needs more steps, and the start guess of a `double` is not good enough any more.
 - **Exp:** `e^x = 10^k * e^r` with `r = x - k*ln(10)` (the power of ten only changes the exponent), then
   `e^r = (e^(r/2^h))^(2^h)` with about `1.8*sqrt(digits)` halvings and the series `1 + t + t^2/2! + ...`.
-  `ln(10) = 6*atanh(1/3) + 2*atanh(1/9)`, a series with divisions by small numbers only.
+  `ln(10) = 6*atanh(1/3) + 2*atanh(1/9)`, a series summed by binary splitting (section 5.4, the constants).
 - **Ln:** `x = y * 10^k` with y from 0.32 to 3.16, so `ln(x) = ln(y) + k*ln(10)`; `ln(y)` by Newton with Exp
   (`L <- L + y*e^-L - 1`). Close to 1 the result is close to 0: every 0 after the point in `x - 1` gets one more
   digit, so `Ln(1 + 10^-50)` still has all its digits.
@@ -434,8 +500,8 @@ The full list from the old project, now with `( )`:
 - **/why** names the reason: "This square root is not a fraction, so it was rounded to 120 (N + G) digits" (also
   "This power", "This root", "Exp of a number other than 0", "Ln of a number other than 1", "This logarithm").
 - **Limits:** results beyond 10^(10^18) give "The number is too big" (or too small); `Exp(10^19)` does.
-- **Speed:** at 10000 digits Exp and Ln take about a second, because `*` is the school method. Karatsuba would
-  help here (see section 11).
+- **Speed:** at 10000 digits Exp(2) takes 0.1 s and Ln(2) 0.16 s (before the fast `*` and `/` of section 4.3:
+  0.7 s and 1.2 s).
 
 **Trigonometry and constants (milestone 5, second part):**
 
@@ -443,8 +509,11 @@ The full list from the old project, now with `( )`:
 - **Exact only at the obvious places:** `Sin(0) = Tan(0) = Asin(0) = Atan(0) = 0`, `Cos(0) = 1`, `Acos(1) = 0`.
   Everything else is rounded, with the /why reason "Sin of a number other than 0 is not a fraction, …" (and the same
   for the others; Acos: "other than 1").
-- **Pi:** Machin's formula `pi = 16*atan(1/5) - 4*atan(1/239)`, as a sum of whole numbers times 10^-digits (only
-  divisions by small numbers). **E:** `1 + 1/1! + 1/2! + …` the same way.
+- **Pi:** Machin's formula `pi = 16*atan(1/5) - 4*atan(1/239)`. **E:** `1 + 1/1! + 1/2! + …`. **Ln(2), Ln(10):**
+  `atanh(1/3)` and `atanh(1/9)`. All these series are summed exactly by binary splitting (`fn::Sum_by_splitting`):
+  neighbouring terms are put together in a tree as one fraction, so the work is a few big products (the fast `*`)
+  instead of thousands of divisions; one division at the end gives the digits. The tests compare them with other
+  ways to the same number (Pi with 4 * (Atan(1/2) + Atan(1/3)), Ln(2) with Newton's method, E with Exp(1)).
 - **Sin and Cos** (`fn::Sin_cos_of_decimal`, both at once): `x = k*pi/2 + r` with the whole number k closest to
   `x/(pi/2)`. Pi gets as many extra digits as x has before the point. Close to a multiple of pi/2 the first digits
   of r cancel out; then r is calculated again with that many more digits of Pi. Then `t = r/2^h` with about
@@ -480,8 +549,10 @@ The full list from the old project, now with `( )`:
   | Digits | Pi | E | Sin and Cos of 2 | Atan(2) | Asin(0.3) |
   |---|---|---|---|---|---|
   | 100 | 0.02 ms | 0.01 ms | 0.1 ms | 0.13 ms | 0.1 ms |
-  | 1000 | 0.6 ms | 0.2 ms | 2.8 ms | 4.4 ms | 3.9 ms |
-  | 10000 | 43 ms | 10 ms | 0.54 s | 0.98 s | 0.96 s |
+  | 1000 | 0.5 ms | 0.15 ms | 1.7 ms | 3.8 ms | 3.3 ms |
+  | 10000 | 12 ms | 2 ms | 0.08 s | 0.35 s | 0.34 s |
+
+  (Before the fast `*` and `/` at 10000 digits: 43 ms, 10 ms, 0.54 s, 0.98 s and 0.93 s.)
 
 ### 5.5 Why is a result not exact?
 
@@ -495,25 +566,26 @@ a `≈` result) shows it for the last calculation:
   5 + 3 - G
           ^ G is a measured constant (not exact)
 
-> Sqrt(1+1) + 1
-≈ 2.41421356237309…
+> Ln(1+1) + 1
+≈ 1.693147181…
 > /why
-  Sqrt(1+1) + 1
-  ^^^^^^^^^ This square root is not a fraction, so it was rounded to 120 (N + G) digits
+  Ln(1+1) + 1
+  ^^^^^^^ Ln of a number other than 1 is not a fraction, so it was rounded to 120 (N + G) digits
 ```
 
 How it works: while evaluating, the evaluator watches every tree node. When a node gets only exact inputs but gives a
 rounded result, it writes down the node's position in the input and a short reason. That is cheap, because it only
 happens at the few places where exactness is lost. The list is kept with the last result of the session.
 
-- Only the place where exactness is *lost* is marked, not everything that follows from it. In `Sqrt(2) * 3` only
-  `Sqrt(2)` is marked.
+- Only the place where exactness is *lost* is marked, not everything that follows from it. In `Ln(2) * 3` only
+  `Ln(2)` is marked.
 - A node that loses exactness many times (inside `Sum`, a user function or a list) is marked once.
 - Inside a user function, the mark points at the call (`f(2)`), with the place inside the function as extra line.
 - A comparison or `!` of a rounded value is not exact either (a rounded `0.000…1` might really be 0), but it is
   not marked: the rounded value was already marked where it was rounded.
-- Reasons: measured constant, irrational result (`Sqrt`, `Ln`, `Pi`, ...), fraction too long (more than N + G
-  digits), and a rounded value from a variable (`x` was already rounded when it was stored).
+- Reasons: measured constant, irrational result (`Ln`, `E`, `Sin(1)`, ...), fraction too long (more than N + G
+  digits), a result that can not be written with fractions, roots and Pi (`1/(1 + Pi)`, section 4.5), and a rounded
+  value from a variable (`x` was already rounded when it was stored).
 
 ### 5.6 User functions
 
@@ -571,7 +643,7 @@ deletes one, `/reset` deletes all of them.
 - **`Fraction(x, m)`:** the closest fraction with a denominator up to m (10^6 by default), from the continued
   fraction like Python's `limit_denominator` (`fn::Best_fraction`). For a rounded x it is still exact when x − |x|
   10^-N and x + |x| 10^-N give the same answer: then it is also the answer for the true value. So
-  `Fraction(Sqrt(2)^2) = 2` is exact.
+  `Fraction(Ln(8)/Ln(2)) = 3` is exact.
 - **Roots and angles:** `Cbrt` and `Hypot` (the squares with 10 more guard digits) go through the same exact roots
   as `^`. `Deg`, `Rad` and `Atan2(y, x)` use Pi; `Atan2(0, x)` for x >= 0 is exactly 0.
 - **Hyperbolic functions** (`functions/hyperbolic_functions.cpp`) come from `Exp` and `Ln` of decimals. Close to 0,
@@ -602,7 +674,8 @@ deletes one, `/reset` deletes all of them.
   every built-in function), and calculates it at x = a. So it is as exact as any calculation:
   `Derivative(x=2, 1/x) = -1/4` exactly, and rounded results have all N digits. f itself is calculated first, so an
   error of f is shown as such. For a power u^c with a typed 0 or 1 as c the derivative is 0 or u', not
-  c * u^(c - 1), so `Derivative(x=0, x^0) = 0` and `Derivative(x=0, x^1) = 1` need no 0^(-1). A user function f gets a derivative function `f'` (by each parameter: `g'1`, `g'2`),
+  c * u^(c - 1), so `Derivative(x=0, x^0) = 0` and `Derivative(x=0, x^1) = 1` need no 0^(-1). An exponent that is
+  not a typed number (`x^n`) gets `If(n == 0, 0, n * x^(n - 1))`, so `n = 0` then `Derivative(x=0, x^n) = 0` too. A user function f gets a derivative function `f'` (by each parameter: `g'1`, `g'2`),
   made once per line, also for recursion. `Derivative` inside f (second derivatives), `Sum(k=a, b, f)`, `If`, `Min`
   and `Max` work; for an `Integral` whose limits depend on x the derivative uses the internal `'At(x=p, e)` (e with
   x = p). Functions that only jump (`Round`, `Floor`, `Sign`, ...) have the derivative 0; functions of whole numbers
@@ -624,6 +697,38 @@ deletes one, `/reset` deletes all of them.
   Then exactness: when the found x, or the simplest fraction close to it (denominator up to 10^50), makes f exactly
   0, that is the exact result (`Solve(x=0, 1, 3*x - 1) = 1/3`). Errors: the same sign at both ends; a sign change
   where f does not get small (a pole or a jump).
+- **`Solve` with equations:** `Solve(x + y = 3, x - y = 1) = [2, 1]`. Inside `Solve` and `Roots` a `=` whose left
+  side is no plain name is an equation (the parser makes `left = right` an EQUAL node; `x = 3` stays an ASSIGN node
+  and means the equation x = 3 there). The unknowns are the names without a value, in the order of the alphabet; one
+  unknown gives a number, more give a list. Each equation is left − right = 0.
+  - *Linear* (`lang::Total_degree` at most 1 in the unknowns): the coefficients come from the residuals at 0 and at
+    each unit point, exactly, then `Rref` of [A | b]. A row 0 = c with c ≠ 0 is the error "These equations have no
+    solution: they contradict each other"; a missing pivot "These equations have many solutions: they do not fix y".
+  - *Not linear*: as many equations as unknowns, else an error. Newton's method in N + G digits: the Jacobian is the
+    matrix of derivative trees (`lang::Differentiate`), each step is `Inv(J) @ -f`, halved while it does not make the
+    residuals smaller; it starts from 8 start values (1, -1, 0.5, 2, ...) until one settles (a whole step that
+    changes nothing in N digits). Then the simplest fractions close to it are checked exactly. A rounded result says
+    in /why "found numerically (Newton's method) ... There can be other solutions".
+- **`Roots(f)`, `Roots(x, f)`** (`language/polynomials.cpp`): every root of a polynomial in x, also the complex ones,
+  as a list, each as often as it counts: `Roots(x^3 - x^2) = [0, 0, 1]`. The real roots come first, sorted, then the
+  complex ones by real and imaginary part. An equation works too: `Roots(x^3 = 8)`. The variable is the first
+  argument, or the only name without a value (x when there is none); other names need values.
+  - The coefficients come exactly from f at x = 0 to d (d = `Polynomial_degree`, at most 200), by Newton's divided
+    differences.
+  - With exact coefficients (fractions, also Gaussian ones a + bi) the polynomial is split into its squarefree parts
+    with Yun's algorithm over Q(i), so each part has simple roots and the multiplicity is known.
+  - Each part: Aberth's method, first with doubles (start values on a circle of the Fujiwara bound), then with all
+    N + G + 20 digits in the number system of the console (`num::Complex`), at most 200 rounds.
+  - Each root is checked against the simplest fraction close to it (denominator up to 10^min(50, N/2 - 5)): if it
+    makes the polynomial exactly 0, the root is that exact fraction. A complex root with an imaginary part below the
+    precision is real.
+  - A part of degree 2 with real fractions, or the two roots left after dividing out the fraction roots, uses
+    `(-b ± Sqrt(b^2 - 4ac))/(2a)` with an exact form (section 4.5): `Roots(x^3 - 2*x) = [-Sqrt(2), 0, Sqrt(2)]`,
+    `Roots(x^2 + x + 1) = [-1/2 - Sqrt(3)/2*i, -1/2 + Sqrt(3)/2*i]`. Cube roots and two quadratic factors in one part
+    (`x^4 - 5*x^2 + 6`) stay numerical.
+  - Errors: "Every number is a root of 0"; f is no polynomial in x ("Roots needs a polynomial in x, like
+    x^3 - 2*x + 1"); several names without a value ("Which one is the variable? a and x have no value. Write it first,
+    like Roots(a, f)").
 
 ### 5.8 Limit, Inf and more trigonometry (milestone 12)
 
@@ -740,11 +845,12 @@ deletes one, `/reset` deletes all of them.
   `Identity(n)`, `Mpow(A, n)` (by squaring, `Inv` for n < 0, |n| up to 10^9) and `Shape`. `Dot` and `Norm` of
   section 5.7 take complex numbers too; `Dot` does not conjugate, so `Dot([1, i], [1, i]) = 0`.
 - **Exact:** Gauss-Jordan elimination with fractions, so exact matrices give exact results: `Det` of the 3 x 3 Hilbert
-  matrix is exactly 1/2160, `Inv(A) @ A == Identity(n)` is exactly true. The pivot is the biggest number of its
+  matrix is exactly 1/2160, `Inv(A) @ A == Identity(n)` is exactly true. Roots and Pi stay exact too (section 4.5):
+  `Det([[Sqrt(2), 1], [1, Sqrt(3)]]) = Sqrt(6) - 1`. The pivot is the biggest number of its
   column, which keeps rounding errors small for rounded matrices. They calculate with one more digit per factor of 10
   in the n^3 steps (`fn::Loop_precision`) and round at the end.
 - **Rounded and singular:** a rounded number smaller than the biggest number of the matrix times 10^-N counts as 0, its
-  digits are only rounding errors. So `Det([[Sqrt(2), Sqrt(8)], [1, 2]]) ≈ 0` (rounded, not exact), and `Inv` of it
+  digits are only rounding errors. So `Det([[E, 2*E], [1, 2]]) ≈ 0` (rounded, not exact), and `Inv` of it
   says "This matrix has no inverse: its determinant is 0". `Linsolve` says "This system has no single solution".
 - **Limits:** `Det`, `Inv`, `Rref`, `Linsolve` and `Mpow` take at most 1000 x 1000 (`MAX_MATRIX_SIZE`, n^3 steps), and
   they check Cancel.
@@ -844,7 +950,8 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
 - **Tabs:** every console and every graph is an ImGui tab. Tabs can be split side by side or dragged out into their
   own windows.
 - **Console tab:** looks like the old console (see the screenshots of the old version): history above, input line at
-  the bottom. Up and down arrows go through older inputs. Long results wrap.
+  the bottom. Up and down arrows go through older inputs. Long results wrap. Enter on an empty input adds an empty
+  line (`> `), like in a terminal; it is not kept for the arrows, and an export leaves it out.
   - **Copying:** a click selects an older line, Shift+click or dragging selects more (dragging above or below
     scrolls). `Ctrl+C` copies them: one line as its bare text (so an input can be pasted again), several lines as on
     the screen with `> ` and the `^` marks, without the times (`lang::Lines_to_text`). Typing, Escape, a click below
@@ -942,6 +1049,50 @@ Sessions never share mutable data, so several tabs can calculate at the same tim
   (`lang::Font_size_after_wheel`: touchpad steps add up, turning the other way starts from 0), except over a graph,
   where it zooms only y. The size is used from the next frame on and saved like a change in the settings window. A session can set its own N, G and output settings, which
   override the defaults for that tab (section 6.1).
+
+
+### 7.1 Textbook math in older lines
+
+Older inputs and their results are drawn like in a textbook: fractions stacked, powers raised, roots with a root
+sign, `Pi` as π, `Abs(x)` as |x|, `<=` as ≤, matrices as a grid in square brackets, and `1.2…e+30` as `1.2…·10³⁰`.
+The input line stays text, because a formula that changes its shape while typing is hard to edit. A setting
+("Textbook math in older lines", on by default) switches it off. Copying, double-click and the selection still use
+the text.
+
+- **Boxes** (`language/math_layout.*`, no ImGui): `lang::Math_of_input` builds a tree of boxes (text, row, fraction,
+  power, root, brackets, matrix) from the syntax tree of the parser. Brackets are only drawn where they are needed:
+  a fraction needs none, the base of a power does (`(1/2)²`, `(√2)²`). A number and a letter, π, a root or brackets
+  need no `·` (`2π`, `3√2`, `2√2π²`, `2(a + b)`). `-1/2` has its minus before the bar. The highlights of the input
+  line color numbers and built-in names, and decide whether `pi` is π (a user variable `pi` is not).
+- **Results:** `lang::Math_of_result` keeps the digits as text and draws the exact value in brackets as a formula
+  (`= 0.333… (⅓)`), each cell of a matrix the same way.
+- **Only where it changes something:** `2 + 3` stays text. So do commands, inputs that end in an error (the `^`
+  marks must stay under the text), lines longer than 1000 characters or deeper than 40 levels, and formulas wider
+  than the window (they would need wrapping).
+- **Layout:** `lang::Layout_math` places everything around the middle line of the text (fraction bars, the middle of
+  `+`), with the width of a text as a function: the font of the window, or a fixed width in the tests. Exponents and
+  the index of a root are 0.7 and 0.55 of the size. Brackets around something taller than a line are drawn as
+  lines and grow with it. The result is a list of texts and lines; the console tab only draws them
+  (`Draw_math`) and keeps the boxes and layouts by the text of the line, so a frame does not parse anything again.
+
+### 7.2 Export as Markdown or LaTeX
+
+`/export name.md` or `/export name.tex` (also File → "Export as Markdown or LaTeX ...") writes the lines of the tab
+into the folder of the sessions (a full path works too, a missing ending is `.md`). `lang::Lines_to_markdown` and
+`lang::Lines_to_latex` (`language/console_export.*`) group the lines by input:
+
+- A calculation with a result: the input as code (so it can be typed in again), then one formula with the input
+  and its result: `$$\sqrt{8} = 2.828427125\ldots \left(2\sqrt{2}\right)$$`. In LaTeX: `\texttt{> Sqrt(8)}` and
+  `\[ ... \]`.
+- Everything else (commands and their output, errors with their `^` marks, `Defined f(x)`): as on the screen, in a
+  code block (` ```text `) or `verbatim`.
+- The LaTeX file is a whole document (`article`, `amsmath`). For pdfLaTeX it declares the characters the console
+  uses (≈, …, π, ...); XeLaTeX and LuaLaTeX know them anyway.
+
+**Copy as LaTeX** (right-click on a line, `lang::Line_to_latex`): an exact result as its exact value
+(`2\sqrt{2}`, `\frac{1}{3}`, a matrix as `bmatrix`), a rounded one as its shown digits (`0.6931471806\ldots`), an
+input as a formula. `Math_to_latex` writes names of more than one letter upright (`\mathrm{Sin}`) and leaves out
+spaces that LaTeX does not need.
 
 
 ## 8. Graphs
@@ -1214,6 +1365,75 @@ further than they change there; through a real zero they keep their direction. S
 shading of a region still ends there, because the relation really changes at the pole.
 
 
+### 8.6 Points from lists
+
+```
+/graph [1, 2, 3], [2, 4, 5]; ([0, 1, 2], data); [t, 2*t], [0, t]
+```
+
+A point or curve may leave out its brackets: `lang::Split_point` takes the commas outside of all brackets when the
+text is not one `( ... )` (`[1, 2], [3, 4]` is the point of two lists). Each part may be a list: the curve is then one
+point (or curve) per item, `([1, 2, 3], [2, 4, 5])` the three points (1, 2), (2, 4) and (3, 5); a number goes with
+every item, `([1, 2, 3], 0)`; lists of other lengths give no point. A curve sample (`graph::Curve_sample`) is
+{x, y} (in 3D {x, y, z}) for each item one after the other; an item without a real value is NaN, so only that
+point is missing.
+
+A curve that does not read t, also not inside the user functions it calls (`graph::Reads_name`), is the same at every
+t: it is calculated only at t index 0 (not 1025 times), drawn as dots, and gets no t range in the sidebar. In 2D,
+`/graph x^2, x^3` (a point without brackets that reads x) is an error with the hint to use `;` for several functions;
+with brackets, `(x^2, x^3)`, it is a curve as before.
+
+### 8.7 Undo in a graph, closing and reopening tabs
+
+- **Undo:** each graph tab keeps the history of its list of functions (`graph::Function_history`): texts, colors,
+  visibility, ranges, the area checkbox. A change is one step when the field is left (typing "x^2" is one step, not
+  three). "Undo" and "Redo" next to "+ Add function", and `Ctrl+Z`, `Ctrl+Y` (or `Ctrl+Shift+Z`) while the tab has
+  the keyboard and no field is written in. At most 100 steps; a new change ends the redo steps.
+- **Close tab** in the File menu (and `Ctrl+W`) closes the tab that has the keyboard, a console or a graph.
+- **Reopen closed tab** in the File menu, `Ctrl+Shift+T` (like in browsers; `Ctrl+Shift+Tab` already switches tabs in
+  ImGui): the last 20 closed tabs are kept. A console comes back with everything (`Console::Get_state`, its file and
+  whether it had unsaved changes), and the graphs that were closed with it get its new number. A graph comes back
+  with its view, sliders and functions into its console (`Console::Restore_graph`), if that console is still open.
+  A console with nothing in it is not kept.
+
+### 8.8 Right-click: tangents and exact places
+
+A right-click on a 2D graph opens a menu (`ui::Graph_tab::Draw_menu`, the logic in `graph/tangents.hpp`):
+
+- **On a mark** (zero, crossing, minimum, maximum): "Calculate exactly in the console" runs a line in the console of
+  the graph, so the place gets all N digits and /why: `Solve(x=1.4140625, 1.421875, x^2 - 2)` between the two
+  calculated points around the mark (`graph::Marker_command`), `(f) - (g)` for a crossing, `Derivative(x=x, f)` for a
+  minimum or maximum, `(f)[1]` for an item of a list. The tooltip of a mark says so.
+- **On a curve** (a function of x at most about a letter above or below the mouse, `graph::Nearest_curve`):
+  "Tangent of f at x = 1.5". x is the mouse rounded to a short decimal finer than a pixel (`graph::Tangent_place`),
+  exact. y and the slope come from f and `Derivative(x=x, f)` at x with the number system of the graph, so they are
+  exact where the console would be. The tangent is drawn through the box, and a box at the bottom left shows
+  `y = 3*x - 2.25`, the point and the slope (`≈` for rounded ones), with "Add as function", "Copy" and "Close". It is
+  calculated again when the values change (a slider), and goes away when its function changes.
+
+### 8.9 Implicit surfaces in 3D
+
+```
+/graph3d x^2 + y^2 + z^2 = 16; z = x*y/5; x^2 + y^2 - z^2 = 4
+```
+
+An entry of a 3D graph with one `=` outside of all brackets is an equation (`lang::Split_relation` as in 2D;
+`<` and the others are an error in 3D). `z = f(x, y)` (left only z, no z on the right) is the usual surface f. Any
+other equation is the implicit surface where g = left − right is 0.
+
+`graph::Implicit_plotter` calculates g in a background thread on a lattice of the box (64 cells along each side, x,
+y and z exact from the doubles of the lattice): first every 4th point (17^3), then every 2nd and every point, but
+only in the cubes of the coarser lattice where g changes its sign or has no value at some corners, and in the cubes
+next to them. So the time goes where the surface is, not into the empty space around it. After each lattice
+the triangles are handed over: each cube is cut into 6 tetrahedra around its diagonal (next cubes cut their common
+side the same way, so there are no holes), and in each tetrahedron the surface is 1 or 2 triangles between the zeros
+on its edges (linear interpolation, `graph::March_tetrahedra`). Corners without a value leave their cube out.
+
+The triangles go into the scene like the pieces of a surface (shade, depth, the mouse shows x, y and z). The box:
+x and y from the view; z from the other functions or the fields, and with only equations like the x range, so that
+`x^2 + y^2 + z^2 = 16` fits. A new box (zooming) starts over; the old triangles stay until the first new lattice is
+done. Sliders work for the names the equations use.
+
 ## 9. Files
 
 - **Sessions** are saved as JSON with `/save name` and loaded with `/load name` (`language/session_file.hpp`):
@@ -1268,6 +1488,8 @@ shading of a region still ends there, because the relation really changes at the
 | 12 | Limits and curves (done) | Section 5.8: `Limit`, `Inf` as an end of `Integral`, `Sec`, `Csc`, `Cot`, powers with huge whole exponents. Section 8: curves (x(t), y(t)) with their t range, minima and maxima. |
 | 13 | Matrices and complex numbers (done) | Section 5.9: `i`, `4i`, complex math and 27 functions with complex versions (with the new `Re`, `Im`, `Conj`, `Arg`), the setting "Complex results", complex values in session files. Section 5.10: `@`, `Det`, `Inv`, `Transpose`, `Trace`, `Rank`, `Rref`, `Linsolve`, `Identity`, `Mpow`, `Shape`, exact with fractions. |
 | 14 | 3D graphs (done) | Section 8.1: `/graph3d` with surfaces z = f(x, y), space curves (x(t), y(t), z(t)) and parametric surfaces (x(u, v), y(u, v), z(u, v)), shaded with a grid, rotate and zoom, automatic or own z range, trace, legend, PNG export, saved with the session |
+| 15 | Solving and graphs (done) | Section 5.7: `Roots`, `Solve` with equations, `Derivative` with a variable power. Section 8.6 to 8.9: points from lists, undo in graphs, closing and reopening tabs, tangents and exact places by right-click, implicit surfaces in 3D. |
+| 16 | Exact roots, speed and textbook math (done) | Section 4.5: exact forms with roots and Pi (`Sqrt(8) = 2*Sqrt(2)`, `Sin(Pi/6) = 1/2`, `Sqrt(2)^2 = 2`). Section 4.3: Karatsuba and NTT multiplication, Newton division, binary splitting for Pi, E and logarithms. Section 7.1 and 7.2: older lines drawn like in a textbook, `/export` as Markdown or LaTeX, Copy as LaTeX. |
 
 After milestones 2 and 3 there is a working calculator again. Everything after that adds features.
 
@@ -1289,7 +1511,7 @@ After milestones 2 and 3 there is a working calculator again. Everything after t
    `Num`, ... and comparisons, typed decimals, `Det`/`Inv`/`Linsolve` of whole-number matrices (Bareiss), and the
    `Integral` and `Derivative` of random polynomials.
 3. **Exact checks:** results that are known to every digit: `1/3*3 == 1`, `Fac(25)`, `2^200`, the first 1000 digits
-   of Pi and E, `Sqrt(2)^2 ≈ 2` to N digits, `Sin(x)^2 + Cos(x)^2 = 1` to N digits, reading and printing a number gives
+   of Pi and E, `Sqrt(2)^2 = 2` exactly, `Sin(x)^2 + Cos(x)^2 = 1` to N digits, reading and printing a number gives
    the same text.
 
 Rules:
@@ -1302,8 +1524,8 @@ Rules:
   in a copy of the project (or after `make clean`), with `ulimit -s 65536`: the frames of a sanitized build are
   several times bigger, so the recursion tests would stop early in 8 MB. The recursion guard reads the stack with
   `__builtin_frame_address`, because AddressSanitizer moves local variables to a "fake stack" on the heap.
-- `make benchmark` measures `*`, `/`, `Sqrt`, `Pi` and more with 100, 1000 and 10000 digits, so we see when a faster
-  algorithm (like Karatsuba) is needed.
+- `make benchmark` measures `*`, `/`, `Sqrt`, `Pi` and more with 100, 1000 and 10000 digits, and the methods for `*`
+  and `/` alone up to 100000 digits (section 4.3).
 
 
 ## 12. Open questions

@@ -23,6 +23,7 @@ namespace num {
         const Number& Get_real() const { return this->real; }
         const Number& Get_imaginary() const { return this->imaginary; }
         bool Is_exact() const { return this->real.Is_exact() && this->imaginary.Is_exact(); }
+        bool Is_exact_value() const { return this->real.Is_exact_value() && this->imaginary.Is_exact_value(); } // Also with exact forms
         bool Is_real() const { return this->imaginary.Is_zero(); } // Also a rounded 0
         bool Is_zero() const { return this->real.Is_zero() && this->imaginary.Is_zero(); }
 

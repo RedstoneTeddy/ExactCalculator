@@ -39,9 +39,14 @@ namespace {
         Check_text("All digits", third.full_text, "= 0.33333333333333333333" + ELLIPSIS + " (1/3)");
         Check_text("Copied exactly", third.copy_text, "1/3");
 
-        const dConsole::Line root = Last_line(console, "Sqrt(2)", defaults);
-        Check_text("Rounded: N digits", root.full_text, "\xE2\x89\x88 1.4142135623730950488" + ELLIPSIS);
-        Check_text("Rounded copy", root.copy_text, "1.4142135623730950488");
+        const dConsole::Line rounded = Last_line(console, "E", defaults);
+        Check_text("Rounded: N digits", rounded.full_text, "\xE2\x89\x88 2.7182818284590452354" + ELLIPSIS);
+        Check_text("Rounded copy", rounded.copy_text, "2.7182818284590452354");
+
+        const dConsole::Line root = Last_line(console, "Sqrt(8)", defaults);
+        Check_text("Exact form: shown", root.text, "= 2.828427125" + ELLIPSIS + " (2*Sqrt(2))");
+        Check_text("Exact form: N digits", root.full_text, "= 2.8284271247461900976" + ELLIPSIS + " (2*Sqrt(2))");
+        Check_text("Exact form: copied as the form", root.copy_text, "2*Sqrt(2)");
 
         const dConsole::Line seven = Last_line(console, "7", defaults);
         Check_text("Nothing more to show", seven.full_text, "");
@@ -299,6 +304,7 @@ namespace {
         settings.recent_sessions = {"C:/x/a.json", "b.json"};
         settings.restore_tabs = false;
         settings.light_theme = true;
+        settings.textbook_math = false;
         std::vector<std::string> problems;
         const dSettings::App_settings back = lang::App_settings_from_json(lang::App_settings_to_json(settings), problems);
         Check("Saved in settings.json", back == settings && problems.empty());
@@ -352,11 +358,11 @@ namespace {
         Run(console, "b = 1/3", defaults);
         Run(console, "a = [1, 2, 3, 4, 5, 6, 7]", defaults);
         Run(console, "sq(x) := x^2", defaults);
-        Run(console, "Sqrt(2)", defaults);
+        Run(console, "E", defaults);
         const std::vector<lang::Variable_row> rows = lang::Get_variable_rows(console.Get_session().Get_variables(), defaults.output);
         Check("Four rows", rows.size() == 4);
         Check_text("ans first", rows[0].name, "ans");
-        Check_text("ans value", rows[0].value, "\xE2\x89\x88 1.414213562" + ELLIPSIS);
+        Check_text("ans value", rows[0].value, "\xE2\x89\x88 2.718281828" + ELLIPSIS);
         Check_text("Then the variables by name", rows[1].name + " " + rows[2].name, "a b");
         Check_text("A long list", rows[1].value, "a list of 7 items");
         Check_text("A fraction", rows[2].value, "= 0.3333333333" + ELLIPSIS + " (1/3)");

@@ -83,6 +83,8 @@ namespace {
     const char* const D_HELP = "D: how many digits a result shows. Rounded results never show more than N.";
     const char* const A_HELP = "a: in Auto notation, numbers from 10^a are shown in scientific notation";
     const char* const B_HELP = "b: in Auto notation, numbers below 10^-b are shown in scientific notation";
+    const char* const TEXTBOOK_HELP = "Older inputs and their results show fractions stacked, powers raised, roots with a "
+                                      "root sign and Pi as \xCF\x80. The input line stays text. Copying still gives the text.";
     const char* const FRACTION_HELP = "Shows a short fraction behind a number that was cut: 0.3333333333... (1/3)";
     const char* const TIME_HELP = "Shows behind every result how long the calculation took";
     const char* const COMPLEX_HELP = "On: real numbers may give complex results, Sqrt(-4) = 2i, Ln(-1) = 3.14159...i, Asin(2). "
@@ -116,6 +118,8 @@ namespace {
         Help_marker(GROUP_HELP);
         ImGui::Checkbox("Time behind the result", &defaults.show_time);
         Help_marker(TIME_HELP);
+        ImGui::Checkbox("Textbook math in older lines", &settings.textbook_math);
+        Help_marker(TEXTBOOK_HELP);
 
         ImGui::SeparatorText("Window");
         Input_integer("Font size", settings.font_size, lang::FONT_SIZE_RANGE, "In pixels, before the scale");

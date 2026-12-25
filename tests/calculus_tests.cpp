@@ -70,6 +70,12 @@ namespace {
         Check_text("x^2 at 0", Exact("Derivative(x=0, x^2)"), "0");
         Check_text("Polynomial with x^0 at 0", Exact("Derivative(x=0, 3*x^0 + 8*x^1 - x^2)"), "8");
         Check_text("Second derivative of x^1 at 0", Exact("Derivative(x=0, Derivative(x=x, x^1))"), "0");
+        // The same with a variable as the power: only its value says it is 0 or 1
+        Check_text("x^n, n = 0, at 0", Exact_after({"n = 0", "Derivative(x=0, x^n)"}), "0");
+        Check_text("x^n, n = 1, at 0", Exact_after({"n = 1", "Derivative(x=0, x^n)"}), "1");
+        Check_text("x^n, n = 3, at 2", Exact_after({"n = 3", "Derivative(x=2, x^n)"}), "12");
+        Check_text("x^(n - 1), n = 1, at 0", Exact_after({"n = 1", "Derivative(x=0, x^(n - 1))"}), "0");
+        Check_text("(2x)^n, n = 0", Exact_after({"n = 0", "Derivative(x=0, (2*x)^n)"}), "0");
         Check_text("Cos at 0", Exact("Derivative(x=0, Cos(x))"), "0");
         Check_text("Exp at 0", Exact("Derivative(x=0, Exp(2*x))"), "2");
         Check_text("Ln", Exact("Derivative(x=4, Ln(x))"), "1/4");
@@ -120,7 +126,8 @@ namespace {
         Check_same("Derivative(x=2, Log(x, 8))", "-3 / (2 * Ln(2))");
         Check_same("Derivative(x=2, Acosh(x))", "1 / Sqrt(3)");
         Check_same("Derivative(x=1/3, Acos(x))", "-1 / Sqrt(8/9)");
-        Check_text("Rounded point", Exact("Derivative(x=Sqrt(2), x^2)").substr(0, 1), "~");
+        Check_text("Rounded point", Exact("Derivative(x=E, x^2)").substr(0, 1), "~");
+        Check_text("Exact form as the point", Exact("Derivative(x=Sqrt(2), x^2)"), "2*Sqrt(2) (form)");
     }
 
     void Test_derivative_user_functions() {
@@ -247,7 +254,8 @@ namespace {
         Check_text("Sqrt at 0", Exact("Limit(x=0, Sqrt(x))"), "0");    // Only the side where it has values
         Check_text("Other name", Exact("Limit(k=2, k^3)"), "8");
         Check_text("User function", Exact_after({"f(x) := Sin(x)/x", "Limit(x=0, f(x))"}), "~(decimal)"); // No quotient to see
-        Check_text("Rounded point", Exact("Limit(x=Pi, Cos(x))").substr(0, 1), "~");
+        Check_text("Rounded point", Exact("Limit(x=E, Cos(x - E))").substr(0, 1), "~");
+        Check_text("Exact form as the point", Exact("Limit(x=Pi, Cos(x))"), "-1");
         Check_same("Limit(x=Pi, Cos(x))", "-1");
         Check_text("No losses when exact", Losses("Limit(x=0, Sin(x)/x)"), "");
     }
@@ -305,7 +313,12 @@ namespace {
         Check_text("Fraction found", Exact("Solve(x=0, 1, x^10 - 1/1024)"), "1/2");
         Check_text("Zero at 0", Exact("Solve(x=-1, 2, Sin(x))"), "0");
         Check_text("Rounded", Exact("Solve(x=1, 2, x^2 - 2)").substr(0, 1), "~");
-        Check_text("Rounded limits", Exact("Solve(x=0, Pi, x - 1)").substr(0, 1), "~");
+        Check_text("Rounded limits", Exact("Solve(x=0, E, x - 1)").substr(0, 1), "~");
+        Check_text("Exact limits with Pi", Exact("Solve(x=0, Pi, x - 1)"), "1");
+        // Pi is exact, so the numerical part is the place where exactness got lost
+        Check_text("Integral to Pi", Losses("Integral(x=0, Pi, Sin(x))"), "0+25: This integral was calculated numerically, to 120 (N + G) digits");
+        Check_text("Roots with Pi", Losses("Roots(x^2 - Pi)"),
+                   "0+15: Roots that are no fractions were found numerically (Aberth's method), to 120 (N + G) digits");
         Check_text("User function", Exact_after({"f(x) := x^2 - 9/4", "Solve(x=0, 5, f(x))"}), "3/2");
         Check_text("Losses", Losses("Solve(x=1, 2, x^2 - 2)"), "0+22: This zero was found numerically, to 120 (N + G) digits");
         Check_same("Solve(x=1, 2, x^2 - 2)", "Sqrt(2)", 18, SMALL);
@@ -319,6 +332,112 @@ namespace {
                    "Solve(x=0, 1, 1/(x - 1/Pi))\n^^^^^^^^^^^^^^^^^^^^^^^^^^^ f changes its sign between a and b, but it does not get close to 0 there (it has a pole or a jump)");
         Check_text("Jump", Marked_error("Solve(x=0, 1, Floor(2*x) - 1/2)"),
                    "Solve(x=0, 1, Floor(2*x) - 1/2)\n^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ f changes its sign between a and b, but it does not get close to 0 there (it has a pole or a jump)");
+    }
+
+    // The result text of the last line
+    std::string Result_after(const std::vector<std::string>& lines) {
+        Session session(SEED);
+        lang::Value last;
+        for (const std::string& line : lines) {
+            last = session.Calculate(line, DEFAULT).value;
+        }
+        return lang::Result_to_text(last, dNumber::Output_settings{}, DEFAULT);
+    }
+
+    void Test_roots() {
+        Check_text("Two", Result("Roots(x^2 - 1)"), "= [-1, 1]");
+        Check_text("Complex", Result("Roots(x^2 + 4)"), "= [-2i, 2i]");
+        Check_text("Complex with fractions", Result("Roots(x^2 - 2*x + 5)"), "= [1 - 2i, 1 + 2i]");
+        Check_text("Twice", Result("Roots(x^3 - x^2)"), "= [0, 0, 1]");
+        Check_text("Fractions, one twice", Result("Roots((x - 1/3)^2 * (x + 2))"), "= [-2, 0.3333333333… (1/3), 0.3333333333… (1/3)]");
+        Check_text("Three times", Result("Roots((2*x - 3)^3)"), "= [1.5, 1.5, 1.5]");
+        Check_text("Equation", Result("Roots(x^2 = 9/4)"), "= [-1.5, 1.5]");
+        Check_text("Equation x = ...", Result("Roots(x = 7)"), "= [7]");
+        Check_text("Other name", Result("Roots(t, t^2 - 4*t)"), "= [0, 4]");
+        Check_text("The only name without a value", Result("Roots(z^2 - 16)"), "= [-4, 4]");
+        Check_text("Variable with a value", Result_after({"a = 9", "Roots(x^2 - a)"}), "= [-3, 3]");
+        Check_text("x has a value", Result_after({"x = 5", "Roots(x^2 - 1)"}), "= [-1, 1]");
+        Check_text("Complex coefficients", Result("Roots(x^2 - 2i)"), "= [-1 - i, 1 + i]");
+        Check_text("A number", Result("Roots(5)"), "= []");
+        Check_text("In any case", Result("roots(x - 2)"), "= [2]");
+        // Eight whole roots, typed out
+        std::string product;
+        for (int k = 1; k <= 8; k++) {
+            product += (k == 1 ? "" : " * ") + std::format("(x - {})", k);
+        }
+        Check_text("Eight roots", Result("Roots(" + product + ")"), "= [1, 2, 3, 4, 5, 6, 7, 8]");
+        // Rounded roots have all digits
+        Check_same("Roots(x^2 - 2)[1]", "Sqrt(2)");
+        Check_same("Roots(x^2 - 2)[0]", "-Sqrt(2)");
+        Check_same("Roots(x^3 - 2)[0]", "Cbrt(2)");
+        Check_same("Im(Roots(x^3 = 8)[2])", "Sqrt(3)");
+        Check_same("Re(Roots(x^3 = 8)[1])", "-1");
+        Check_same("Roots(x^2 - Pi)[1]", "Sqrt(Pi)");
+        Check_same("Roots(x^5 - x - 1)[0]", "Solve(x=1, 2, x^5 - x - 1)");
+        Check_same("Roots(x^2 - 2)[1]", "Sqrt(2)", 18, SMALL);
+        Check_text("Exact and rounded", Exact("Roots((x - 1/2) * (x^2 - 2))[1]"), "1/2");
+        Check_text("Rounded mark", Exact("Roots(x^3 - 2)[0]").substr(0, 1), "~");
+        Check_text("Losses", Losses("Roots(x^3 - 2)"), "0+14: Roots that are no fractions were found numerically (Aberth's method), to 120 (N + G) digits");
+        // Two roots with a square root are exact (docs/PLAN.md, section 4.5)
+        Check_text("Square roots", Exact("Roots(x^2 - 2)[1]"), "Sqrt(2) (form)");
+        Check_text("Square roots and a fraction", Exact("Roots(x^3 - 2*x)[0]"), "-Sqrt(2) (form)");
+        Check_text("With a denominator", Exact("Roots(2*x^2 - 3)[1]"), "Sqrt(6)/2 (form)");
+        Check_text("Complex square roots", Result("Roots(x^2 + x + 1)"),
+                   "= [-0.5 - 0.8660254038\xE2\x80\xA6i (-1/2 - Sqrt(3)/2*i), -0.5 + 0.8660254038\xE2\x80\xA6i (-1/2 + Sqrt(3)/2*i)]");
+        Check_text("Twice", Exact("Roots((x^2 - 2)^2)[1]"), "-Sqrt(2) (form)");
+        Check_text("No loss with square roots", Losses("Roots(x^3 - 2*x)"), "");
+        Check_text("Too big for a form", Exact("Roots(x^2 - 10^40*x + 1)[0]").substr(0, 1), "~");
+        Check_text("No loss when exact", Losses("Roots(x^2 - 1)"), "");
+
+        Check_text("Zero", Marked_error("Roots(0)"), "Roots(0)\n^^^^^^^^ Every number is a root of 0");
+        Check_text("No polynomial", Marked_error("Roots(Sin(x))"), "Roots(Sin(x))\n      ^^^^^^ Roots needs a polynomial in x, like x^3 - 2*x + 1");
+        Check_text("Two names", Marked_error("Roots(a*x^2 - 1)"),
+                   "Roots(a*x^2 - 1)\n^^^^^^^^^^^^^^^^ Which one is the variable? a and x have no value. Write it first, like Roots(a, f)");
+        Check_text("Variable is no name", Marked_error("Roots(2, x)"), "Roots(2, x)\n      ^ Write the variable first, like Roots(x, x^2 - 2)");
+        Check_text("Too many", Marked_error("Roots(x, x, x)").substr(0, 15), "Roots(x, x, x)\n");
+    }
+
+    void Test_solve_equations() {
+        Check_text("Two linear", Result("Solve(x + y = 3, x - y = 1)"), "= [2, 1]");
+        Check_text("One unknown: a number", Result("Solve(3*x = 2)"), "= 0.6666666667… (2/3)");
+        Check_text("x = ...", Result("Solve(x = 2*y, x + y = 3)"), "= [2, 1]");
+        Check_text("Three", Result("Solve(a + b + c = 6, a - b = 0, 2*c = a)"), "= [2.4, 2.4, 1.2]");
+        Check_text("Order of the alphabet", Result("Solve(y = 1, x = 2)"), "= [2, 1]");
+        Check_text("Known names", Result_after({"k = 2", "Solve(k*x + y = 5, x - y = 1)"}), "= [2, 1]");
+        Check_text("Comparison ==", Result("Solve(x + y == 3, x - y == 1)"), "= [2, 1]");
+        Check_text("Complex", Result("Solve(x + i*y = 1, x - i*y = 3)"), "= [2, i]");
+        Check_text("More equations that agree", Result("Solve(x = 1, y = 2, x + y = 3)"), "= [1, 2]");
+        Check_text("In a function", Result_after({"f(a) := Solve(x + y = a, x - y = 1)", "f(5)"}), "= [3, 2]");
+        Check_text("Old form still", Exact("Solve(x=0, 1, 3*x - 1)"), "1/3");
+        // Not linear: Newton's method
+        Check_same("Solve(x^2 + y^2 = 4, y = x)[0]", "Sqrt(2)");
+        Check_same("Solve(x^2 = 2)", "Sqrt(2)");
+        Check_same("Solve(Exp(x) = 2)", "Ln(2)");
+        Check_text("Not linear, exact", Exact("Solve(x^3 = 8)"), "2");
+        Check_text("Not linear, exact pair", Result("Solve(x*y = 6, x + y = 5)").substr(0, 3), "= [");
+        Check_text("Newton loss", Losses("Solve(x^2 = 2)"),
+                   "0+14: This solution was found numerically (Newton's method), to 120 (N + G) digits. There can be other solutions");
+
+        Check_text("Contradiction", Marked_error("Solve(x + y = 1, x + y = 2)"),
+                   "Solve(x + y = 1, x + y = 2)\n^^^^^^^^^^^^^^^^^^^^^^^^^^^ These equations have no solution: they contradict each other");
+        Check_text("Many", Marked_error("Solve(x + y = 1, 2*x + 2*y = 2)"),
+                   "Solve(x + y = 1, 2*x + 2*y = 2)\n^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ These equations have many solutions: they do not fix y. "
+                   "Solve needs as many independent equations as unknowns");
+        Check_text("Nothing to find", Marked_error("Solve(2 = 3)"),
+                   "Solve(2 = 3)\n^^^^^^^^^^^^ Every name in these equations has a value, so there is nothing to find. Solve finds the names without a value");
+        Check_text("Not square", Marked_error("Solve(x^2 = y)"),
+                   "Solve(x^2 = y)\n^^^^^^^^^^^^^^ These equations are not linear, so Solve needs as many equations as unknowns: 1 for x and y");
+        Check_text("Mixed", Marked_error("Solve(x=1, 2)"),
+                   "Solve(x=1, 2)\n           ^ Solve needs 3 arguments, Solve(x=a, b, f), or equations: Solve(x + y = 3, x - y = 1)");
+        Check_text("No solution found", Marked_error("Solve(x^2 = -1)").substr(0, 60),
+                   std::string("Solve(x^2 = -1)\n^^^^^^^^^^^^^^^ Solve found no solution: Newton's method did not settle").substr(0, 60));
+        Check_text("Two = in one", Marked_error("Solve(x + 1 = y = 2)"), "Solve(x + 1 = y = 2)\n                ^ An equation has only one =");
+        Check_text("Elsewhere = is still no comparison", Marked_error("Abs(x + 1 = 2)"),
+                   "Abs(x + 1 = 2)\n    ^^^^^ Only a name can get a value (use == to compare)");
+        // A derivative through it only when it does not depend on x
+        Check_text("Derivative through equations", Exact("Derivative(a=1, Solve(3*x = 2) * a)"), "2/3");
+        Check_text("Derivative error", Marked_error("Derivative(a=1, Solve(x = a))").substr(0, 40),
+                   std::string("Derivative(a=1, Solve(x = a))\n                ^^^^^^^^^^^^^ A derivative can not go through Solve").substr(0, 40));
     }
 
     void Test_cancel() {
@@ -344,6 +463,8 @@ std::vector<Test> Get_calculus_tests() {
         Make_test("Calculus: numerical limits", Test_limit_numerical),
         Make_test("Calculus: limit errors", Test_limit_errors),
         Make_test("Calculus: Solve", Test_solve),
+        Make_test("Calculus: Roots", Test_roots),
+        Make_test("Calculus: Solve with equations", Test_solve_equations),
         Make_test("Calculus: cancel", Test_cancel),
     };
 }

@@ -66,20 +66,18 @@ namespace {
         return sample;
     }
 
-    // {x, y, z} of a curve at one t, or empty where it has no value
+    // {x, y, z} of a curve at one t (one for each item of a list), or empty where it has no value
     Sample Calculate_curve_point(const Node& x_tree, const Node& y_tree, const Node& z_tree, lang::Variables& variables,
                                  const dNumber::Precision& precision, const std::pair<num::Number, num::Number>& range,
                                  std::int64_t index, const std::atomic<bool>* cancel) {
         variables.values.insert_or_assign(graph::CURVE_VARIABLE, lang::Value(graph::Curve_t(range, index, graph::CURVE_END, precision)));
         const std::mt19937_64 random(static_cast<std::uint64_t>(index) * 2654435761u);
         try {
-            const auto coordinate = [&](const Node& tree) {
-                return graph::Single_coordinate(lang::Evaluate(tree, variables, precision, random, cancel).value);
-            };
-            const std::optional<double> x = coordinate(x_tree);
-            const std::optional<double> y = coordinate(y_tree);
-            const std::optional<double> z = coordinate(z_tree);
-            return x && y && z ? Sample{*x, *y, *z} : Sample{};
+            std::vector<lang::Value> parts;
+            for (const Node* tree : {&x_tree, &y_tree, &z_tree}) {
+                parts.push_back(lang::Evaluate(*tree, variables, precision, random, cancel).value);
+            }
+            return graph::Curve_sample(parts);
         } catch (const num::Cancelled_error&) {
             throw;
         } catch (const std::exception&) {
@@ -292,6 +290,12 @@ namespace graph {
         }
         if (!same_functions || used != this->used_values) {
             this->used_values = used;
+            // A curve that does not read t, like (1, 2, 3) or lists of points: the same at every t
+            this->curve_fixed.assign(this->trees_z.size(), false);
+            for (std::size_t i = 0; i < this->trees_z.size() && this->variables; i++) {
+                this->curve_fixed[i] = this->Is_curve(i)
+                                    && !Reads_name({this->trees_x[i], this->trees_y[i], this->trees_z[i]}, *this->variables, CURVE_VARIABLE);
+            }
             this->Start_over(same_functions);
             this->slider_names.clear();
             if (this->variables) {
@@ -446,6 +450,12 @@ namespace graph {
     std::vector<std::int64_t> Plotter_3d::Curve_points_needed(std::size_t function, const Box_3d* box) const {
         std::vector<std::int64_t> needed;
         const std::map<std::int64_t, Sample>& points = this->curve_samples[function];
+        if (function < this->curve_fixed.size() && this->curve_fixed[function]) {
+            if (!points.contains(0)) {
+                needed.push_back(0); // The only point it needs
+            }
+            return needed;
+        }
         for (std::int64_t k = 0; k <= CURVE_END; k += CURVE_START_STEP) {
             if (!points.contains(k)) {
                 needed.push_back(k);
@@ -458,19 +468,25 @@ namespace graph {
         auto before = points.begin();
         for (auto after = std::next(before); after != points.end() && points.size() + needed.size() < MAX_CURVE_POINTS; before = after, ++after) {
             const std::int64_t gap = after->first - before->first;
-            const bool has_before = before->second.size() == 3;
-            const bool has_after = after->second.size() == 3;
-            if (gap < 2 || (!has_before && !has_after)) {
+            if (gap < 2) {
                 continue;
             }
-            bool split = true; // One has a value, the other not: find where the curve ends
-            if (has_before && has_after) {
-                const Vec3 a{before->second[0], before->second[1], before->second[2]};
-                const Vec3 b{after->second[0], after->second[1], after->second[2]};
-                const Vec3 scaled_a = To_scaled(*box, a);
-                const Vec3 scaled_b = To_scaled(*box, b);
-                const double length = std::hypot(scaled_b.x - scaled_a.x, scaled_b.y - scaled_a.y, scaled_b.z - scaled_a.z);
-                split = length > CURVE_SEGMENT_3D && Clip_line_to_box(a, b, *box).has_value();
+            // Each item of a list is a curve of its own
+            bool split = false;
+            const std::size_t items = std::max(Curve_item_count(before->second, 3), Curve_item_count(after->second, 3));
+            for (std::size_t item = 0; item < items && !split; item++) {
+                const bool has_before = Has_curve_item(before->second, 3, item);
+                const bool has_after = Has_curve_item(after->second, 3, item);
+                if (has_before != has_after) {
+                    split = true; // One has a value, the other not: find where the curve ends
+                } else if (has_before) {
+                    const Vec3 a{before->second[3 * item], before->second[3 * item + 1], before->second[3 * item + 2]};
+                    const Vec3 b{after->second[3 * item], after->second[3 * item + 1], after->second[3 * item + 2]};
+                    const Vec3 scaled_a = To_scaled(*box, a);
+                    const Vec3 scaled_b = To_scaled(*box, b);
+                    const double length = std::hypot(scaled_b.x - scaled_a.x, scaled_b.y - scaled_a.y, scaled_b.z - scaled_a.z);
+                    split = length > CURVE_SEGMENT_3D && Clip_line_to_box(a, b, *box).has_value();
+                }
             }
             if (split) {
                 needed.push_back(before->first + gap / 2);

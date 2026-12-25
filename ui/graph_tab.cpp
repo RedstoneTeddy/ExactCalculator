@@ -280,6 +280,7 @@ namespace ui {
     }
 
     bool Graph_tab::Draw(lang::Console& console, const std::string& console_title, ImGuiID dock_id) {
+        this->focused = false; // Until Check_close finds the window drawn and focused
         this->used_wheel = false;
         this->keys_held = false;
         dGraph::Graph* graph = console.Find_graph(this->graph_id);
@@ -299,14 +300,15 @@ namespace ui {
                                       + std::to_string(this->console_number) + "_" + std::to_string(this->graph_id);
         bool canvas_drawn = false;
         if (ImGui::Begin(window_name.c_str(), &open)) {
-            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) {
-                open = false; // Ctrl+W closes the focused tab
+            if (this->Check_close()) {
+                open = false; // Ctrl+W, or "Close tab" in the File menu
             }
             const float panel_width = ImGui::GetFontSize() * 20.0f;
             ImGui::BeginChild("functions", ImVec2(panel_width, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
             // A copy of the variables: a slider gives the console new ones
             const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
             this->Draw_functions(*graph, *variables, console);
+            this->Update_history(*graph);
             ImGui::EndChild();
             ImGui::SameLine();
             this->Draw_canvas(*graph);
@@ -322,6 +324,7 @@ namespace ui {
     void Graph_tab::Draw_functions(dGraph::Graph& graph, const lang::Variables& variables, lang::Console& console) {
         ImGui::TextWrapped("Functions of x, curves (x(t), y(t)), or relations like x^2 + y^2 = 4 and y < x^2");
         Draw_function_list(graph, variables, this->errors, false, this->focus_function, &this->area_texts);
+        this->Draw_undo_buttons(graph);
         this->slider_panel.Draw(graph, console, this->slider_names, !this->Is_calculating());
 
         // The visible area, as numbers that can be written in
@@ -363,7 +366,8 @@ namespace ui {
                            "With =, the points where both sides are equal are drawn (x^2 + y^2 = 4 is a circle); with <, <=, > "
                            "or >= the region where it holds is shaded. \"Area\" below a function shades the area under it and "
                            "shows its integral. "
-                           "Zeros, crossings, minima and maxima are marked: the mouse on a mark shows its exact place.");
+                           "Zeros, crossings, minima and maxima are marked: the mouse on a mark shows its exact place. "
+                           "Right-click on a curve for its tangent, on a mark to calculate it with all digits in the console.");
         ImGui::PopStyleColor();
         this->picture_export.Draw_dialog();
     }
@@ -432,9 +436,15 @@ namespace ui {
 
         this->Draw_relations(graph, area, draw_list, true);
         this->Draw_areas(graph, range, area, draw_list, true);
+        this->Update_tangent(graph);
+        this->Draw_tangent(graph, area, draw_list);
         const bool hovered = ImGui::IsItemHovered();
         const bool dragged = ImGui::IsItemActive(); // Read before the tooltip of a marker, which is another window
-        this->Draw_markers(graph, range, area, draw_list, hovered && !clean);
+        const std::optional<graph::Marker> marker = this->Draw_markers(graph, range, area, draw_list, hovered && !clean);
+        if (hovered && !clean && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+            this->Open_menu(graph, range, area, marker);
+        }
+        this->Draw_menu(graph);
         const float pad = ImGui::GetFontSize() * 0.6f;
         if (graph.legend) {
             Draw_legend(draw_list, ImVec2(max.x - pad, min.y + pad), graph.functions);
@@ -454,11 +464,14 @@ namespace ui {
             }
         }
         draw_list->PopClipRect();
+        if (!clean) {
+            this->Draw_tangent_box(graph, area);
+        }
         ImGui::EndChild();
     }
 
-    void Graph_tab::Draw_markers(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
-                                 ImDrawList* draw_list, bool hovered) {
+    std::optional<graph::Marker> Graph_tab::Draw_markers(const dGraph::Graph& graph, const graph::Sample_range& range,
+                                                         const graph::Screen_area& area, ImDrawList* draw_list, bool hovered) {
         const std::vector<graph::Marker> markers = graph::Find_markers(this->plotter, graph.functions, range, graph.view, area);
         const float radius = std::max(3.0f, ImGui::GetFontSize() * 0.22f);
         const ImVec2 mouse = ImGui::GetIO().MousePos;
@@ -489,7 +502,7 @@ namespace ui {
             }
         }
         if (under_mouse == nullptr) {
-            return;
+            return std::nullopt;
         }
         const graph::Marker& marker = *under_mouse;
         const ImVec2 center(static_cast<float>(marker.point.x), static_cast<float>(marker.point.y));
@@ -533,7 +546,137 @@ namespace ui {
         } else {
             ImGui::TextDisabled("Could not be found more exactly");
         }
+        ImGui::TextDisabled("Right-click: with all digits in the console");
         ImGui::EndTooltip();
+        return marker;
+    }
+
+    void Graph_tab::Open_menu(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
+                              const std::optional<graph::Marker>& marker) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const double pixels = ImGui::GetFontSize() * 0.8;
+        this->menu_marker = marker;
+        this->menu_level = range.level;
+        this->menu_curve = graph::Nearest_curve(this->plotter, graph.functions, range, graph.view, area, mouse.x, mouse.y, pixels);
+        this->menu_x = graph::Tangent_place(graph::To_plane_x(graph.view, area, mouse.x), graph.view.scale_x);
+        ImGui::OpenPopup("graph menu");
+    }
+
+    void Graph_tab::Draw_menu(const dGraph::Graph& graph) {
+        if (!ImGui::BeginPopup("graph menu")) {
+            return;
+        }
+        if (this->menu_marker) {
+            if (ImGui::MenuItem("Calculate exactly in the console")) {
+                this->console_command = graph::Marker_command(this->plotter, *this->menu_marker, this->menu_level);
+            }
+            ImGui::SetItemTooltip("Solve finds this place with all N digits of the console, exact when it is a fraction");
+        }
+        if (this->menu_curve && this->menu_curve->function < graph.functions.size()) {
+            const graph::Curve_choice& curve = *this->menu_curve;
+            const bool list = curve.item > 0 || (this->plotter.Find(curve.function, this->menu_level, 0) != nullptr
+                                                 && this->plotter.Find(curve.function, this->menu_level, 0)->size() > 1);
+            const std::string label = Function_label(graph.functions[curve.function].text, list ? std::optional(curve.item) : std::nullopt);
+            const std::string at = graph::Number_input_text(this->menu_x, dNumber::Precision{});
+            if (ImGui::MenuItem(("Tangent of " + label + " at x = " + at).c_str())) {
+                this->tangent_at = Tangent_at{curve.function, curve.item, graph.functions[curve.function].text, this->menu_x};
+                this->tangent_new = true;
+            }
+        } else {
+            ImGui::MenuItem("Tangent: right-click on a curve", nullptr, false, false);
+        }
+        if (this->tangent_at && ImGui::MenuItem("Remove the tangent")) {
+            this->tangent_at.reset();
+            this->tangent.reset();
+        }
+        ImGui::EndPopup();
+    }
+
+    void Graph_tab::Update_tangent(const dGraph::Graph& graph) {
+        if (!this->tangent_at) {
+            return;
+        }
+        const Tangent_at& at = *this->tangent_at;
+        if (at.function >= graph.functions.size() || graph.functions[at.function].text != at.text || !graph.functions[at.function].visible) {
+            this->tangent_at.reset(); // Its function changed, moved or was hidden
+            this->tangent.reset();
+            return;
+        }
+        if (this->tangent_new || this->tangent_version != this->plotter.Get_version()) {
+            this->tangent = graph::Get_tangent(this->plotter, at.function, at.item, at.x);
+            this->tangent_version = this->plotter.Get_version();
+            this->tangent_new = false;
+        }
+    }
+
+    void Graph_tab::Draw_tangent(const dGraph::Graph& graph, const graph::Screen_area& area, ImDrawList* draw_list) const {
+        if (!this->tangent_at || !this->tangent) {
+            return;
+        }
+        const double x0 = this->tangent->x.To_double();
+        const double y0 = this->tangent->y.To_double();
+        const double slope = this->tangent->slope.To_double();
+        // The line through the area: from its left to its right side, or from its top to its bottom when it is steep
+        const double screen_x0 = graph::To_screen_x(graph.view, area, x0);
+        const double screen_y0 = graph::To_screen_y(graph.view, area, y0);
+        const double screen_slope = -slope * graph.view.scale_x / graph.view.scale_y; // Pixels down per pixel right
+        const double half = std::max(area.width, area.height) * 2.0;
+        double dx = half;
+        double dy = screen_slope * half;
+        if (std::abs(dy) > half) {
+            dx = half / std::abs(screen_slope);
+            dy = std::copysign(half, dy);
+        }
+        const ImVec4 curve = Curve_color(graph.functions[this->tangent_at->function].color);
+        const ImU32 color = ImGui::GetColorU32(ImVec4(curve.x, curve.y, curve.z, 0.75f));
+        const float thickness = std::max(1.0f, ImGui::GetFontSize() / 12.0f);
+        draw_list->AddLine(ImVec2(static_cast<float>(screen_x0 - dx), static_cast<float>(screen_y0 - dy)),
+                           ImVec2(static_cast<float>(screen_x0 + dx), static_cast<float>(screen_y0 + dy)), color, thickness);
+        const ImVec2 point(static_cast<float>(screen_x0), static_cast<float>(screen_y0));
+        const float radius = std::max(3.0f, ImGui::GetFontSize() * 0.22f);
+        draw_list->AddCircleFilled(point, radius, ImGui::GetColorU32(curve));
+    }
+
+    void Graph_tab::Draw_tangent_box(dGraph::Graph& graph, const graph::Screen_area& area) {
+        if (!this->tangent_at) {
+            return;
+        }
+        const float pad = ImGui::GetFontSize() * 0.6f;
+        // Above the "Calculating ..." line at the bottom left
+        const float bottom = static_cast<float>(area.top + area.height) - pad * 2.0f - ImGui::GetFontSize();
+        ImGui::SetCursorScreenPos(ImVec2(static_cast<float>(area.left) + pad, std::max(static_cast<float>(area.top) + pad, bottom - this->tangent_box_size.y)));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, Colors().graph_background);
+        ImGui::BeginChild("tangent", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoScrollbar);
+        const Tangent_at& at = *this->tangent_at;
+        const std::string label = Function_label(at.text, at.item > 0 ? std::optional(at.item) : std::nullopt);
+        if (this->tangent) {
+            const graph::Tangent& tangent = *this->tangent;
+            ImGui::Text("Tangent of %s", label.c_str());
+            ImGui::Text("y = %s", tangent.line.c_str());
+            ImGui::PushStyleColor(ImGuiCol_Text, Colors().note);
+            ImGui::Text("At %s, %s, %s", tangent.x_text.c_str(), tangent.y_text.c_str(), tangent.slope_text.c_str());
+            ImGui::PopStyleColor();
+            if (ImGui::Button("Add as function")) {
+                dGraph::Function function{tangent.line, Free_color(graph.functions), true};
+                graph.functions.push_back(std::move(function));
+            }
+            ImGui::SetItemTooltip(tangent.exact ? "Draw it as a function of its own" : "Draw it as a function of its own (with rounded numbers)");
+            ImGui::SameLine();
+            if (ImGui::Button("Copy")) {
+                ImGui::SetClipboardText(("y = " + tangent.line).c_str());
+            }
+            ImGui::SameLine();
+        } else {
+            ImGui::Text("%s has no tangent at x = %s", label.c_str(), graph::Number_input_text(at.x, dNumber::Precision{}).c_str());
+        }
+        if (ImGui::Button("Close")) {
+            this->tangent_at.reset();
+            this->tangent.reset();
+        }
+        this->tangent_box_size = ImGui::GetWindowSize();
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
     }
 
     void Graph_tab::Draw_trace(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,

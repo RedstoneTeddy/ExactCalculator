@@ -11,11 +11,13 @@
 #include "../functions/real_math.hpp"
 #include "../functions/trig_math.hpp"
 #include "../number/big_int.hpp"
+#include "../number/limb_math.hpp"
 #include "../number/number.hpp"
 #include "../number/number_text.hpp"
 
 // Run with "make benchmark". Measures how fast the number core is with 100, 1000 and 10000 digits,
-// so we see when a faster algorithm (like Karatsuba for *) is needed. It also compares the three ways to
+// so we see when a faster algorithm (like Karatsuba for *) is needed. The methods for * and / are also measured
+// alone up to 100000 digits; this chose the limits in number/limb_math.hpp. It also compares the three ways to
 // calculate x^(p/q) (functions/real_math.hpp), which decided when the calculator uses which one.
 
 // "Library-private" functions
@@ -59,6 +61,25 @@ namespace {
         Measure("BigInt / (2n by n digits)" + size, [&] { (void)num::Divide(product, b); });
         Measure("BigInt gcd" + size, [&] { (void)num::Gcd(a, b); });
         Measure("BigInt to text" + size, [&] { (void)a.To_text(); });
+    }
+
+    // Each method for * and / alone; the slow ones only while they finish in reasonable time
+    void Measure_methods(std::mt19937_64& random, int digits) {
+        const num::Limbs a = num::BigInt::From_text(Random_digits(random, digits)).Get_limbs();
+        const num::Limbs b = num::BigInt::From_text(Random_digits(random, digits)).Get_limbs();
+        const num::Limbs product = num::Multiply_limbs(a, b);
+        const std::string size = std::format(" ({} digits)", digits);
+        if (digits <= 10000) {
+            Measure("Multiply: school method" + size, [&] { (void)num::Multiply_school(a, b); });
+        }
+        Measure("Multiply: Karatsuba" + size, [&] { (void)num::Multiply_karatsuba(a, b); });
+        Measure("Multiply: NTT" + size, [&] { (void)num::Multiply_ntt(a, b); });
+        num::Limbs quotient;
+        num::Limbs remainder;
+        if (digits <= 10000) {
+            Measure("Divide 2n by n: long division" + size, [&] { num::Divide_long(product, b, quotient, remainder); });
+        }
+        Measure("Divide 2n by n: Newton" + size, [&] { num::Divide_newton(product, b, quotient, remainder); });
     }
 
     void Measure_number(int significant_digits) {
@@ -119,6 +140,9 @@ int main() {
     std::cout << std::format("{:<52}{:>17}", "What", "Time per call") << std::endl;
     for (const int digits : {100, 1000, 10000}) {
         Measure_big_int(random, digits);
+    }
+    for (const int digits : {1000, 10000, 100000}) {
+        Measure_methods(random, digits);
     }
     for (const int digits : {100, 1000, 10000}) {
         Measure_number(digits);

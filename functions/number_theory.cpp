@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "../number/cancel.hpp"
+#include "../number/number_text.hpp"
 #include "decimal_tools.hpp"
 #include "real_math.hpp"
 
@@ -316,6 +317,10 @@ namespace {
     Fraction Exact_fraction(const Number& x, std::string_view function, bool allow_rounded, const Precision& precision) {
         if (x.Is_fraction()) {
             return x.Get_fraction();
+        }
+        if (x.Has_exact_form() && !allow_rounded) {
+            throw fn::Argument_error(0, std::string(function) + " needs a fraction, but " + num::To_input_text(x.Get_exact_form())
+                                        + " is not one. Fraction(x) finds a fraction close to it.");
         }
         if (!x.Is_exact() && !allow_rounded && !x.Is_integer()) {
             throw fn::Argument_error(0, std::string(function) + " needs a fraction, but this number is a rounded decimal. "

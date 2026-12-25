@@ -23,7 +23,7 @@ namespace fn {
     num::Decimal Multiply_d(const num::Decimal& a, const num::Decimal& b, std::int64_t digits);
     num::Decimal Divide_d(const num::Decimal& a, const num::Decimal& b, std::int64_t digits);
     num::Decimal Round_d(const num::Decimal& value, std::int64_t digits);
-    // A Number as a decimal with that many digits
+    // A Number as a decimal with that many digits (an exact form like Sqrt(2) is calculated to that many)
     num::Decimal To_decimal(const num::Number& value, std::int64_t digits);
 
     // About log10(|value|), for value != 0. Exact enough for start guesses, also for huge exponents.
@@ -40,4 +40,5 @@ namespace fn {
 
     // The digits for a sum of many terms that each round once: a few more, so the errors stay below the last digit
     std::int64_t Series_digits(std::int64_t digits);
+
 }

@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "../number/cancel.hpp"
+#include "../number/series.hpp"
 #include "decimal_tools.hpp"
 #include "real_math.hpp"
 
@@ -13,27 +14,6 @@ namespace {
     using namespace fn; // The tools of decimal_tools.hpp
     using num::BigInt;
     using num::Decimal;
-
-    // atan(1/k) * 10^scale_digits, for k >= 2: 1/k - 1/(3k^3) + 1/(5k^5) - ... Only divisions by small numbers.
-    // Every division rounds down, so the result is off by at most 2 per term.
-    BigInt Atan_of_inverse(std::int64_t k, std::int64_t scale_digits, const std::atomic<bool>* cancel) {
-        const BigInt k_squared(k * k);
-        BigInt power = num::Divide(BigInt::Power_of_ten(static_cast<std::uint64_t>(scale_digits)), BigInt(k)).quotient;
-        BigInt sum = power;
-        bool subtract = true;
-        for (std::int64_t i = 3; !power.Is_zero(); i += 2) {
-            num::Check_cancel(cancel);
-            power = num::Divide(power, k_squared).quotient;
-            const BigInt term = num::Divide(power, BigInt(i)).quotient;
-            if (subtract) {
-                sum -= term;
-            } else {
-                sum += term;
-            }
-            subtract = !subtract;
-        }
-        return sum;
-    }
 
     // How many halvings make a series short: about 0.9 * sqrt(digits), fewer when the value is small already
     std::int64_t Halvings(const Decimal& value, std::int64_t digits) {
@@ -87,23 +67,21 @@ namespace {
 namespace fn {
 
     num::Decimal Pi(std::int64_t digits, const std::atomic<bool>* cancel) {
-        // Machin: pi = 16 * atan(1/5) - 4 * atan(1/239)
-        const std::int64_t scale = Series_digits(digits);
-        const BigInt sum = BigInt(16) * Atan_of_inverse(5, scale, cancel) - BigInt(4) * Atan_of_inverse(239, scale, cancel);
-        return num::Make_decimal(sum, -scale, digits).value;
+        return num::Pi_decimal(digits, cancel);
     }
 
     num::Decimal E(std::int64_t digits, const std::atomic<bool>* cancel) {
-        // e = 1 + 1/1! + 1/2! + 1/3! + ...
+        // e = 1 + 1/1! + 1/2! + 1/3! + ..., summed exactly by binary splitting (the ratio of term n to n - 1 is 1/n)
         const std::int64_t scale = Series_digits(digits);
-        BigInt term = BigInt::Power_of_ten(static_cast<std::uint64_t>(scale));
-        BigInt sum = term;
-        for (std::int64_t n = 1; !term.Is_zero(); n++) {
-            num::Check_cancel(cancel);
-            term = num::Divide(term, BigInt(n)).quotient;
-            sum += term;
+        std::int64_t count = 1;
+        for (double log10_factorial = 0.0; log10_factorial < static_cast<double>(scale) + 2.0; count++) {
+            log10_factorial += std::log10(static_cast<double>(count));
         }
-        return num::Make_decimal(sum, -scale, digits).value;
+        const num::Series_sum sum = num::Sum_by_splitting(count, [](std::int64_t n) {
+            return num::Series_term{BigInt(1), BigInt(n == 0 ? 1 : n), BigInt(1)};
+        }, cancel);
+        const BigInt scaled = num::Divide(sum.numerator * BigInt::Power_of_ten(static_cast<std::uint64_t>(scale)), sum.denominator).quotient;
+        return num::Make_decimal(scaled, -scale, digits).value;
     }
 
     Sin_cos Sin_cos_of_decimal(const num::Decimal& x, std::int64_t digits, const std::atomic<bool>* cancel) {

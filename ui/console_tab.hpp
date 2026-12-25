@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "imgui/imgui.h"
@@ -12,6 +13,7 @@
 #include "../data_classes/data_settings.hpp"
 #include "../language/console.hpp"
 #include "../language/input_help.hpp"
+#include "../language/math_layout.hpp"
 
 namespace ui {
 
@@ -21,7 +23,8 @@ namespace ui {
         explicit Console_tab(int number);
 
         // Returns false when the user closed the tab. "dock_id": where a new tab appears.
-        bool Draw(const dSettings::Calculation_settings& defaults, ImGuiID dock_id);
+        // "textbook_math": older inputs and results as formulas (fractions stacked, ...), see lang::Math_of_input
+        bool Draw(const dSettings::Calculation_settings& defaults, ImGuiID dock_id, bool textbook_math = true);
 
         lang::Console& Get_console() { return this->console; }
         const lang::Console& Get_console() const { return this->console; }
@@ -31,6 +34,7 @@ namespace ui {
         int Get_number() const { return this->number; }
         bool Is_focused() const { return this->focused; }
         void Focus(bool focus = true) { this->focus_window = focus; } // false: not at the next frame either
+        void Request_close() { this->close_requested = true; } // Closes at the next Draw, like with its x
         // True once after /save or /load gave the console another file (for the recent sessions)
         bool Take_file_change() {
             if (this->console.Get_file() == this->seen_file) {
@@ -60,6 +64,7 @@ namespace ui {
         bool focus_input = true;
         bool focus_window = true;
         bool focused = false;
+        bool close_requested = false;
         std::size_t menu_line = 0;    // The line of the right-click menu
 
         // Where the text cursor is in the input field, for the popup with the arguments of a call
@@ -85,6 +90,16 @@ namespace ui {
         bool selecting = false;           // The mouse button is held down after a click on the lines
 
         std::array<char, 256> name_buffer = {}; // The name being typed in the right-click menu of the tab
+
+        // Lines as formulas, by their text: reading and placing them every frame would cost too much
+        struct Math_line {
+            std::optional<lang::Math_box> box; // Nothing: the line stays text
+            lang::Math_layout layout;
+            float layout_size = -1.0f;         // The font size of "layout"
+        };
+        std::unordered_map<std::string, Math_line> math_lines;
+        bool textbook_math = true;
+        const lang::Math_layout* Math_of_line(std::size_t line);
 
         void Draw_tab_menu();
         void Draw_lines();

@@ -170,6 +170,14 @@ namespace {
     constexpr std::array<std::string_view, 10> LINEAR_FUNCTIONS = {"Sum", "Avg", "Reverse", "Concat", "Cumsum", "Re", "Im",
                                                                    "Conj", "Transpose", "Trace"};
 
+    // The name is somewhere in the tree (also where something else hides it: only for errors)
+    bool Uses_name(const Node& node, std::string_view name) {
+        if ((node.kind == Node_kind::NAME || node.kind == Node_kind::ASSIGN) && node.text == name) {
+            return true;
+        }
+        return std::ranges::any_of(node.children, [&](const auto& child) { return Uses_name(*child, name); });
+    }
+
     bool Is_one_of(std::string_view name, std::span<const std::string_view> names) {
         return std::ranges::find(names, name) != names.end();
     }
@@ -255,7 +263,13 @@ namespace {
                             return du;
                         }
                         Tree power = Binary(Operation::POWER, Clone(u), Binary(Operation::SUBTRACT, Clone(v), Number_node("1", span), span), span);
-                        return Times(Times(Clone(v), std::move(power), span), std::move(du), span);
+                        Tree slope = Times(Clone(v), std::move(power), span);
+                        if (v.kind != Node_kind::NUMBER) {
+                            // v = 0 only shows when it is calculated (n = 0; x^n): then u^v = 1 has the slope 0
+                            Tree is_zero = Binary(Operation::EQUAL, Clone(v), Number_node("0", span), span);
+                            slope = Call("If", Trees(std::move(is_zero), Number_node("0", span), std::move(slope)), span);
+                        }
+                        return Times(std::move(slope), std::move(du), span);
                     }
                     if (!du) { // u^v * Ln(u) * v'
                         return Times(Times(Clone(node), Call("Ln", Clone(u), span), span), std::move(dv), span);
@@ -367,6 +381,9 @@ namespace {
                 }
                 throw Language_error("There is no function \"" + node.text + "\"", node.operator_span);
             }
+            if (!fn::Accepts_argument_count(*builtin, node.children.size())) {
+                throw Language_error(fn::Describe_argument_count(*builtin), node.span);
+            }
             const std::string_view name = builtin->name;
             switch (builtin->kind) {
                 case fn::Builtin_kind::SUM:
@@ -383,6 +400,12 @@ namespace {
                 case fn::Builtin_kind::INTEGRAL:
                     return this->Of_integral(node, x);
                 case fn::Builtin_kind::SOLVE: {
+                    if (!lang::Is_classic_solve(node)) { // Equations: their solution is a number unless they use x
+                        if (Uses_name(node, x)) {
+                            No_derivative(node, name, x);
+                        }
+                        return nullptr;
+                    }
                     const Node& start = *node.children[0];
                     const bool inner = start.kind == Node_kind::ASSIGN && start.text != x && this->Of(*node.children[2], x);
                     if (inner || (start.kind == Node_kind::ASSIGN && this->Of(*start.children[0], x)) || this->Of(*node.children[1], x)) {
@@ -390,6 +413,13 @@ namespace {
                     }
                     return nullptr;
                 }
+                case fn::Builtin_kind::ROOTS:
+                    // A list of numbers, unless x is not its own variable: Roots(t, t^2 - x)
+                    if (node.children.size() == 2 && node.children[0]->kind == Node_kind::NAME && node.children[0]->text != x
+                        && Uses_name(*node.children[1], x)) {
+                        No_derivative(node, name, x);
+                    }
+                    return nullptr;
                 case fn::Builtin_kind::LIMIT: {
                     // A limit is a number: fine as long as it does not depend on x
                     const Node& start = *node.children[0];
@@ -936,6 +966,32 @@ namespace lang {
 
     std::optional<int> Polynomial_degree(const dLanguage::Node& node, const std::string& name, const Variables& variables) {
         return Degree_finder(variables).Of(node, std::map<std::string, int, std::less<>>{{name, 1}});
+    }
+
+    std::optional<int> Total_degree(const dLanguage::Node& node, const std::vector<std::string>& names, const Variables& variables) {
+        std::map<std::string, int, std::less<>> degrees;
+        for (const std::string& name : names) {
+            degrees[name] = 1;
+        }
+        return Degree_finder(variables).Of(node, degrees);
+    }
+
+    bool Is_equation(const dLanguage::Node& node) {
+        return (node.kind == Node_kind::BINARY && node.operation == Operation::EQUAL)
+            || (node.kind == Node_kind::ASSIGN && node.children.size() == 1);
+    }
+
+    bool Is_classic_solve(const dLanguage::Node& node) {
+        return node.children.size() == 3 && node.children[0]->kind == Node_kind::ASSIGN && !Is_equation(*node.children[1])
+            && !Is_equation(*node.children[2]);
+    }
+
+    std::unique_ptr<dLanguage::Node> Equation_difference(const dLanguage::Node& equation) {
+        if (equation.kind == Node_kind::ASSIGN) {
+            Tree name = Make(Node_kind::NAME, Operation::NONE, equation.text, {}, Span{equation.span.position, equation.text.size()});
+            return Binary(Operation::SUBTRACT, std::move(name), Clone(*equation.children[0]), equation.span);
+        }
+        return Binary(Operation::SUBTRACT, Clone(*equation.children[0]), Clone(*equation.children[1]), equation.span);
     }
 
     num::Fraction Integrate_polynomial(const num::Fraction& a, const num::Fraction& b, const std::vector<num::Fraction>& values,

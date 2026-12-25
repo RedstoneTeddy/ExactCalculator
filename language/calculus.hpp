@@ -44,6 +44,16 @@ namespace lang {
     // part without x is 0. Nothing when it is no polynomial, or its degree is above MAX_POLYNOMIAL_DEGREE.
     std::optional<int> Polynomial_degree(const dLanguage::Node& node, const std::string& name, const Variables& variables);
     constexpr int MAX_POLYNOMIAL_DEGREE = 200;
+    // The same for all "names" together: x*y + x has the degree 2
+    std::optional<int> Total_degree(const dLanguage::Node& node, const std::vector<std::string>& names, const Variables& variables);
+
+    // An equation, as Solve and Roots take them: "left = right" (the parser makes it the comparison left == right) or
+    // "x = right" (an assignment node, which they do not carry out)
+    bool Is_equation(const dLanguage::Node& node);
+    // left - right of an equation, as a new tree that points at the same places in the input
+    std::unique_ptr<dLanguage::Node> Equation_difference(const dLanguage::Node& equation);
+    // Solve(x=a, b, f), not Solve with equations
+    bool Is_classic_solve(const dLanguage::Node& node);
 
     // The integral from a to b of the polynomial through the points (a + (b - a) * j / d, values[j]), j = 0 to d.
     // Exact: with d + 1 points, every polynomial up to the degree d is matched.

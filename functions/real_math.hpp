@@ -18,8 +18,6 @@ namespace fn {
     // Exp and Ln together, and the start guess of a double is not good enough any more.
     constexpr std::uint64_t MAX_ROOT_DEGREE = 10'000;
 
-    // The whole part of value^(1/n): the biggest r with r^n <= value. Needs value >= 0 and n >= 1.
-    num::BigInt Integer_root(const num::BigInt& value, std::uint64_t n);
 
     // value^(1/n) for value > 0 and 1 <= n <= MAX_ROOT_DEGREE, with Newton's method
     num::Decimal Root_of_decimal(const num::Decimal& value, std::uint64_t n, std::int64_t digits, const std::atomic<bool>* cancel);

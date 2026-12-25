@@ -4,12 +4,14 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <numbers>
 #include <random>
 #include <ranges>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "../graph/implicit_3d.hpp"
 #include "../graph/plotter_3d.hpp"
 #include "../graph/scene_3d.hpp"
 #include "../graph/scene_mesh.hpp"
@@ -543,6 +545,122 @@ namespace {
         Check("Away from the dot", !graph::Find_hit(dots, dot_place.x + 30.0, dot_place.y, 5.0));
         Calculate_all(dot, {{"(1, 2, 5)", "0", "1"}}, view, "-1", "1");
         Check("Outside the box: no dot", graph::Build_scene(dot, 1, grid, view, AREA, graph::Get_scene_box(dot, 1, grid, view)).empty());
+        // Points from lists: one dot per item, calculated once
+        Calculate_all(dot, {{"[1, -1], [2, 0], 0.5"}}, view, "-1", "1");
+        Check("Calculated once", dot.Find_curve(0)->size() == 1);
+        const std::vector<graph::Scene_item> list_dots = graph::Build_scene(dot, 1, grid, view, AREA, graph::Get_scene_box(dot, 1, grid, view));
+        Check("Two dots", list_dots.size() == 2 && list_dots[0].kind == graph::Scene_kind::DOT && list_dots[1].world[0].x == -1.0
+                              && list_dots[1].world[0].z == 0.5);
+    }
+
+    // Implicit surfaces (docs/PLAN.md, section 8.9): x^2 + y^2 + z^2 = 1 is where g = left - right is 0
+    void Test_implicit() {
+        // Marching tetrahedra on a lattice of doubles
+        const graph::Box_3d cube{-2.0, 2.0, -2.0, 2.0, -2.0, 2.0};
+        const std::int64_t cells = 16;
+        const std::int64_t n = cells + 1;
+        std::vector<double> ball(static_cast<std::size_t>(n * n * n));
+        for (std::int64_t k = 0; k < n; k++) {
+            for (std::int64_t j = 0; j < n; j++) {
+                for (std::int64_t i = 0; i < n; i++) {
+                    const double x = -2.0 + 4.0 * static_cast<double>(i) / 16.0;
+                    const double y = -2.0 + 4.0 * static_cast<double>(j) / 16.0;
+                    const double z = -2.0 + 4.0 * static_cast<double>(k) / 16.0;
+                    ball[static_cast<std::size_t>(i + j * n + k * n * n)] = x * x + y * y + z * z - 1.0;
+                }
+            }
+        }
+        const std::vector<bool> all(ball.size(), true);
+        const auto on_ball = [](const std::vector<graph::Triangle_3d>& triangles, double tolerance) {
+            bool near = !triangles.empty();
+            for (const graph::Triangle_3d& triangle : triangles) {
+                for (const graph::Vec3& corner : triangle) {
+                    near = near && std::fabs(std::hypot(corner.x, corner.y, corner.z) - 1.0) <= tolerance;
+                }
+            }
+            return near;
+        };
+        const std::vector<graph::Triangle_3d> fine = graph::March_tetrahedra(ball, all, cells, 1, cube);
+        const std::vector<graph::Triangle_3d> coarse = graph::March_tetrahedra(ball, all, cells, 2, cube);
+        Check("A ball", on_ball(fine, 0.07) && fine.size() > 200);
+        Check("Coarser: fewer triangles", on_ball(coarse, 0.25) && coarse.size() < fine.size() / 2);
+        double area = 0.0;
+        for (const graph::Triangle_3d& t : fine) {
+            const graph::Vec3 u{t[1].x - t[0].x, t[1].y - t[0].y, t[1].z - t[0].z};
+            const graph::Vec3 v{t[2].x - t[0].x, t[2].y - t[0].y, t[2].z - t[0].z};
+            area += std::hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x) / 2.0;
+        }
+        // Flat triangles lie inside the ball: their area is a little smaller (12.23 here)
+        Check("Closed: its area is about 4 Pi: " + std::to_string(area), area < 4.0 * std::numbers::pi && area > 0.95 * 4.0 * std::numbers::pi);
+        std::vector<bool> half = all;
+        half[static_cast<std::size_t>(8 + 8 * n + 12 * n * n)] = false;
+        Check("A corner not known: its cubes are left out", graph::March_tetrahedra(ball, half, cells, 1, cube).size() < fine.size());
+        std::vector<double> nothing(ball.size(), 1.0);
+        Check("No change of the sign: nothing", graph::March_tetrahedra(nothing, all, cells, 1, cube).empty());
+
+        // The plotter: with the number system of the console, finer where the surface is
+        lang::Session session(1);
+        session.Calculate("r = 1.5", dNumber::Precision{});
+        graph::Implicit_plotter plotter;
+        plotter.Set_input({"(x^2 + y^2 + z^2) - (1)", "", "(x) - (5)", "(x +) - (1)", "(x^2 + y^2) - (r^2)"}, session.Get_variables_snapshot(),
+                          graph::Graph_precision(16));
+        Check("Kinds", plotter.Has_surface(0) && !plotter.Has_surface(1) && plotter.Has_surface(2) && !plotter.Has_surface(3));
+        Check("Error", plotter.Get_errors()[3].starts_with("(x +) - (1)\n") && plotter.Get_errors()[0].empty());
+        Check("Slider", plotter.Get_slider_names() == std::vector<std::string>{"r"});
+        Check("Nothing without a box", !plotter.Is_busy() && plotter.Find_triangles(0)->empty());
+        const auto start = std::chrono::steady_clock::now();
+        plotter.Request(cube);
+        Check("Done in time", plotter.Wait(TIMEOUT));
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        Check("Fast enough: " + std::to_string(seconds) + " s", seconds < 10.0);
+        const std::vector<graph::Triangle_3d>& sphere = *plotter.Find_triangles(0);
+        Check("A fine ball", on_ball(sphere, 0.01) && sphere.size() > 2000);
+        Check("Outside the box: no triangles", plotter.Find_triangles(2)->empty() && plotter.Find_triangles(1) == nullptr);
+        bool cylinder = !plotter.Find_triangles(4)->empty();
+        for (const graph::Triangle_3d& triangle : *plotter.Find_triangles(4)) {
+            for (const graph::Vec3& corner : triangle) {
+                cylinder = cylinder && std::fabs(std::hypot(corner.x, corner.y) - 1.5) < 0.01;
+            }
+        }
+        Check("A cylinder with r of the console", cylinder);
+        const std::uint64_t version = plotter.Get_version();
+        plotter.Request(cube);
+        Check("Same box: nothing new", !plotter.Is_busy() && plotter.Get_version() == version);
+        plotter.Request(graph::Box_3d{-1.0, 1.0, -1.0, 1.0, -1.0, 1.0});
+        Check("Another box: the old triangles until the new ones come", plotter.Is_busy() && !plotter.Find_triangles(0)->empty());
+        Check("Done again", plotter.Wait(TIMEOUT) && on_ball(*plotter.Find_triangles(0), 0.01));
+
+        // In the scene, like the triangles of a surface
+        graph::Plotter_3d empty;
+        const dGraph::View_3d view;
+        const graph::Grid_3d grid = graph::Get_grid_3d(view);
+        empty.Set_input({{""}, {""}, {""}, {""}, {""}}, "", "", session.Get_variables_snapshot(), graph::Graph_precision(16));
+        const graph::Box_3d box = graph::Get_scene_box(empty, 5, grid, view, true);
+        Check("Only equations: z like x", Near(box.z_min, -5.0) && Near(box.z_max, 5.0));
+        Check("Without: the usual range", Near(graph::Get_scene_box(empty, 5, grid, view).z_max, 1.0));
+        plotter.Request(box);
+        Check("Done in the box of the view", plotter.Wait(TIMEOUT));
+        const std::vector<graph::Scene_item> scene = graph::Build_scene(empty, 5, grid, view, AREA, box, 1, &plotter);
+        // x = 5 is at the side of this box (x from -5 to 5): function 2 has triangles there too
+        Check("Triangles in the scene", !scene.empty() && std::ranges::all_of(scene, [](const graph::Scene_item& item) {
+            return item.kind == graph::Scene_kind::TRIANGLE && item.function != 1 && item.function != 3;
+        }) && std::ranges::any_of(scene, [](const graph::Scene_item& item) { return item.function == 0; }));
+        Check("Without the plotter: none", graph::Build_scene(empty, 5, grid, view, AREA, box).empty());
+        const std::optional<graph::Scene_hit> hit = graph::Find_hit(scene, AREA.left + AREA.width / 2.0, AREA.top + AREA.height / 2.0, 5.0);
+        Check("The mouse finds it", hit.has_value());
+
+        // As text
+        Check("z = f(x, y) is a surface", lang::Split_relation("z = x*y")->Is_function_of_xy() && !lang::Split_relation("z = z*x")->Is_function_of_xy()
+                                              && !lang::Split_relation("x^2 + y^2 + z^2 = 1")->Is_function_of_xy()
+                                              && !lang::Split_relation("z < x")->Is_function_of_xy());
+        lang::Console console;
+        console.Submit("/graph3d x^2 + y^2 + z^2 = 1; z = x*y", {});
+        Check_text("Opened", console.Get_lines().back().text, "Opened a 3D graph of x^2 + y^2 + z^2 = 1, z = x*y");
+        console.Submit("/graph3d x^2 + y^2 < z", {});
+        Check_text("Only equations", console.Get_lines().back().text,
+                   "A 3D graph draws only equations, like x^2 + y^2 + z^2 = 1 (a surface), not <, <=, > or >=");
+        console.Submit("/graph3d x^2 + y^2 = z +", {});
+        Check_text("Error in a side", console.Get_lines().back().text, "               ^ The input ends too early, expected a number here");
     }
 
     // Parametric surfaces (x(u, v), y(u, v), z(u, v)): found by their u and v, calculated on a lattice of u and v
@@ -805,6 +923,7 @@ std::vector<Test> Get_graph_3d_tests() {
         Make_test("3D graphs: points", Test_plotter),
         Make_test("3D graphs: scene", Test_scene),
         Make_test("3D graphs: parametric surfaces", Test_parametric),
+        Make_test("3D graphs: implicit surfaces", Test_implicit),
         Make_test("3D graphs: triangles for the graphics card", Test_mesh),
         Make_test("3D graphs: box", Test_box),
     };

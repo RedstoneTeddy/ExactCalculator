@@ -15,6 +15,7 @@
 #include "../graph/plotter.hpp"
 #include "../graph/plotter_3d.hpp"
 #include "../graph/relations.hpp"
+#include "../graph/tangents.hpp"
 #include "../language/console.hpp"
 #include "graph_tools.hpp"
 
@@ -73,9 +74,18 @@ namespace ui {
         void Draw_relations(const dGraph::Graph& graph, const graph::Screen_area& area, ImDrawList* draw_list, bool lines);
         void Draw_functions(dGraph::Graph& graph, const lang::Variables& variables, lang::Console& console);
         void Draw_canvas(dGraph::Graph& graph);
-        // The zeros, crossings, minima and maxima, and the exact value of the one under the mouse
-        void Draw_markers(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
-                          ImDrawList* draw_list, bool hovered);
+        // The zeros, crossings, minima and maxima, and the exact value of the one under the mouse. Returns that one.
+        std::optional<graph::Marker> Draw_markers(const dGraph::Graph& graph, const graph::Sample_range& range,
+                                                  const graph::Screen_area& area, ImDrawList* draw_list, bool hovered);
+        // Right-click (docs/PLAN.md, section 8.8): the menu with the tangent and the exact value of a mark
+        void Open_menu(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
+                       const std::optional<graph::Marker>& marker);
+        void Draw_menu(const dGraph::Graph& graph);
+        // The tangent: calculated again when the points start over, gone when its function changed
+        void Update_tangent(const dGraph::Graph& graph);
+        void Draw_tangent(const dGraph::Graph& graph, const graph::Screen_area& area, ImDrawList* draw_list) const;
+        // Its equation in a box at the bottom left, with "Add as function"
+        void Draw_tangent_box(dGraph::Graph& graph, const graph::Screen_area& area);
         // The y of each curve at the mouse: dots on the curves, and the values in the box at the top left
         void Draw_trace(const dGraph::Graph& graph, const graph::Sample_range& range, const graph::Screen_area& area,
                         ImDrawList* draw_list);
@@ -84,5 +94,23 @@ namespace ui {
         using Marker_key = std::tuple<std::size_t, std::size_t, std::size_t, std::size_t, std::int64_t, bool, int, int>;
         std::map<Marker_key, std::optional<graph::Marker_value>> marker_values;
         std::uint64_t marker_values_version = 0;
+
+        // What was under the mouse at the right-click
+        std::optional<graph::Marker> menu_marker;
+        int menu_level = 0;
+        std::optional<graph::Curve_choice> menu_curve;
+        num::Number menu_x;
+        // The tangent the user asked for: of this function (with this text) and item, at x
+        struct Tangent_at {
+            std::size_t function = 0;
+            std::size_t item = 0;
+            std::string text;
+            num::Number x;
+        };
+        std::optional<Tangent_at> tangent_at;
+        std::optional<graph::Tangent> tangent; // Nothing while there is none at that place
+        std::uint64_t tangent_version = 0;     // Of the plotter, when the tangent was calculated
+        bool tangent_new = false;              // Calculate it at the next frame
+        ImVec2 tangent_box_size{};             // Of the last frame, to place it
     };
 }

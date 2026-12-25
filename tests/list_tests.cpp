@@ -45,7 +45,8 @@ namespace {
         Check_text("Empty list", Marked_error("[][0]"), "[][0]\n   ^ The list is empty, it has no items");
         Check_text("Not whole", Marked_error("[1, 2][1/2]"), "[1, 2][1/2]\n       ^^^ An index must be a whole number");
         Check_text("A number has no items", Marked_error("x = 5[0]"), "x = 5[0]\n    ^ Only a list has items, this is a number");
-        Check_text("Rounded index", Result("[10, 20][Round(Sqrt(2)) - 1]"), APPROX + "10");
+        Check_text("Rounded index", Result("[10, 20][Round(E/2) - 1]"), APPROX + "10");
+        Check_text("Exact index", Result("[10, 20][Round(Sqrt(2)) - 1]"), "= 10");
     }
 
     void Test_change_items() {
@@ -59,8 +60,9 @@ namespace {
         Check_text("Other copies stay", Result_after({"x = [1, 2]", "y = x", "x[0] = 9", "y"}), "= [1, 2]");
         Check_text("Twice in one line", Result_after({"x = [1, 2]", "(x[0] = 3) + (x[1] = 4)", "x"}), "= [3, 4]");
         Check_text("New in this line", Result_after({"z = [0, 0, 0]", "Sum(k=0, 2, z[k] = k^2)", "z"}), "= [0, 1, 4]");
-        Check_text("Rounded index", Result_after({"x = [1, 2]", "x[Round(Sqrt(2)) - 1] = 5"}), APPROX + "[5, 2]");
-        Check_text("Rounded value", Result_after({"x = [1, 2]", "x[0] = Sqrt(2)"}, SMALL), APPROX + "[1.414213562" + num::ELLIPSIS + ", 2]");
+        Check_text("Rounded index", Result_after({"x = [1, 2]", "x[Round(E/2) - 1] = 5"}), APPROX + "[5, 2]");
+        Check_text("Rounded value", Result_after({"x = [1, 2]", "x[0] = E"}, SMALL), APPROX + "[2.718281828" + num::ELLIPSIS + ", 2]");
+        Check_text("Exact form", Result_after({"x = [1, 2]", "x[0] = Sqrt(2)"}, SMALL), "= [1.414213562" + num::ELLIPSIS + " (Sqrt(2)), 2]");
 
         Check_text("Not defined", Marked_error("q[0] = 1"), "q[0] = 1\n^ \"q\" is not defined");
         Check_text("A number", Marked_error("ans[0] = 1"), "ans[0] = 1\n       ^ ans is the last result and can not be changed");
@@ -143,7 +145,9 @@ namespace {
         Check_text("Sort", Result("Sort([3, 1/2, -2, 1])"), "= [-2, 0.5, 1, 3]");
         Check_text("Sort numbers", Result("Sort(3, 1, 2)"), "= [1, 2, 3]");
         Check_text("Sort nothing", Result("Sort([])"), "= []");
-        Check_text("Sort rounded", Result("Sort([2, Sqrt(2)])", SMALL), APPROX + "[1.414213562" + num::ELLIPSIS + ", 2]");
+        Check_text("Sort rounded", Result("Sort([2, Ln(2)])", SMALL), APPROX + "[0.6931471806" + num::ELLIPSIS + ", 2]");
+        Check_text("Sort exact forms", Result("Sort([2, Sqrt(2), Pi/2])", SMALL), "= [1.414213562" + num::ELLIPSIS + " (Sqrt(2)), 1.570796327"
+                   + num::ELLIPSIS + " (Pi/2), 2]");
 
         Check_text("Max of a list", Result("Max([4, -1, 7])"), "= 7");
         Check_text("Min of a list", Result("Min([4, -1, 7])"), "= -1");
@@ -175,9 +179,9 @@ namespace {
                    "If([1, 0], [1, 2, 3], 0)\n           ^^^^^^^^^ The lists do not have the same length: 2 items and 3 items");
 
         // "≈" when any item was rounded; /why marks where
-        Check_text("One rounded item", Result("[1, Sqrt(2)]", SMALL), APPROX + "[1, 1.414213562" + num::ELLIPSIS + "]");
-        Check_text("Where", Losses("[1, Sqrt(2)] * 2", SMALL),
-                   "4+7: This square root is not a fraction, so it was rounded to 25 (N + G) digits");
+        Check_text("One rounded item", Result("[1, E]", SMALL), APPROX + "[1, 2.718281828" + num::ELLIPSIS + "]");
+        Check_text("Where", Losses("[1, Ln(2)] * 2", SMALL),
+                   "4+5: Ln of a number other than 1 is not a fraction, so it was rounded to 25 (N + G) digits");
         Check_text("Rounded by the math", Losses("[1/3, 1] * 10^30", SMALL),
                    "0+16: The exact result has more than 25 (N + G) digits, so it was rounded");
         Check_text("Rounded condition", Result("If([2^100 > 0, 0], 1, 2)", SMALL), APPROX + "[1, 2]");
@@ -207,7 +211,7 @@ namespace {
 
     void Test_lists_in_files_and_console() {
         Session session(SEED);
-        session.Calculate("x = [1/3, [Sqrt(2), []], 5]", SMALL);
+        session.Calculate("x = [1/3, [Ln(2), []], 5]", SMALL);
         lang::Session_state state{session.Get_variables(), session.Get_last_input(), session.Get_last_losses(), {}, {}, {}, {}};
         std::vector<std::string> problems;
         const std::string text = lang::Session_to_json(state);

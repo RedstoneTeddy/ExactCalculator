@@ -45,6 +45,9 @@ namespace fn {
     }
 
     num::Number With_exact(const num::Number& value, bool exact, const dNumber::Precision& precision) {
+        if (value.Has_exact_form()) {
+            return exact ? value : value.Not_exact(); // Its digits stay rounded either way
+        }
         if (value.Is_exact() == exact) {
             return value;
         }
@@ -60,11 +63,19 @@ namespace fn {
         }
         const num::Decimal& decimal = value.Get_decimal();
         const num::Rounded_decimal rounded = num::Make_decimal(decimal.mantissa, decimal.exponent, precision.Working_digits());
+        if (value.Has_exact_form()) { // The form stays: it is the exact value behind the rounded digits
+            return num::Number::From_exact_form(value.Get_exact_form(), rounded.value);
+        }
         return num::Number::From_decimal(rounded.value, value.Is_exact() && !rounded.lost);
     }
 
     num::Number Rounded_result(const num::Decimal& value, const dNumber::Precision& precision) {
         return num::Number::From_decimal(num::Make_decimal(value.mantissa, value.exponent, precision.Working_digits()).value, false);
+    }
+
+    std::string No_exact_form_reason(std::string_view what, const dNumber::Precision& precision) {
+        return std::string(what) + " can not be written with fractions, roots and Pi, so it was rounded to "
+             + std::to_string(precision.Working_digits()) + " (N + G) digits";
     }
 
     std::string Not_a_fraction_reason(std::string_view what, const dNumber::Precision& precision) {
@@ -74,6 +85,10 @@ namespace fn {
 
     bool All_exact(const Arguments& arguments) {
         return std::ranges::all_of(arguments, [](const num::Number& value) { return value.Is_exact(); });
+    }
+
+    bool All_exact_values(const Arguments& arguments) {
+        return std::ranges::all_of(arguments, [](const num::Number& value) { return value.Is_exact_value(); });
     }
 
     dNumber::Precision Loop_precision(const dNumber::Precision& precision, std::uint64_t steps) {

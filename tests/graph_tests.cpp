@@ -15,12 +15,14 @@
 
 #include "../graph/areas.hpp"
 #include "../graph/curves.hpp"
+#include "../graph/function_history.hpp"
 #include "../graph/graph_view.hpp"
 #include "../graph/plotter.hpp"
 #include "../graph/plotter_3d.hpp"
 #include "../graph/relations.hpp"
 #include "../graph/markers.hpp"
 #include "../graph/sliders.hpp"
+#include "../graph/tangents.hpp"
 #include "../language/commands.hpp"
 #include "../language/console.hpp"
 #include "../language/session.hpp"
@@ -386,6 +388,69 @@ namespace {
         Check_text("Error in a curve", console.Get_lines().back().text, "       ^ The input ends too early, expected a number here");
     }
 
+    // Points from lists: ([1, 2, 3], [2, 4, 5]), also without "()". A curve that does not read t is calculated once.
+    void Test_point_lists() {
+        const auto parts = lang::Split_point(" [1, 2, 3], [2, 4, 5] ");
+        Check("Without ()", parts && parts->size() == 2 && (*parts)[0].text == "[1, 2, 3]" && (*parts)[1].start == 11
+                                && (*parts)[1].text == " [2, 4, 5]");
+        Check("Still with ()", lang::Split_point("([1, 2], [3, 4])")->size() == 2 && lang::Split_point("(1, 2)")->at(0).start == 1);
+        Check("(a), (b)", lang::Split_point("(a), (b)")->size() == 2);
+        Check("No points", !lang::Split_point("[1, 2]") && !lang::Split_point("Max(1, 2)") && !lang::Split_point("(1, 2) + (3, 4)")
+                               && !lang::Split_point("1, 2)") && !lang::Split_point(""));
+
+        const auto sample = [](std::vector<lang::Value> parts) { return graph::Curve_sample(parts); };
+        const auto number = [](int value) { return lang::Value(num::Number::From_int(value)); };
+        const auto list = [&](std::vector<int> numbers) {
+            std::vector<lang::Value> items;
+            for (const int value : numbers) {
+                items.push_back(number(value));
+            }
+            return lang::Value::Make_list(std::move(items));
+        };
+        Check("Two numbers", sample({number(1), number(2)}) == graph::Sample{1.0, 2.0});
+        Check("Two lists", sample({list({1, 2, 3}), list({2, 4, 5})}) == graph::Sample{1.0, 2.0, 2.0, 4.0, 3.0, 5.0});
+        Check("A number goes with each item", sample({list({1, 2}), number(0)}) == graph::Sample{1.0, 0.0, 2.0, 0.0});
+        Check("Different lengths: nothing", sample({list({1, 2}), list({1, 2, 3})}).empty() && sample({list({}), list({})}).empty());
+        const lang::Value with_i = lang::Value::Make_list({number(1), lang::Value(num::Complex(num::Number::From_int(0), num::Number::From_int(1)))});
+        const graph::Sample complex = sample({list({1, 2}), with_i});
+        Check("An item without a real value", complex.size() == 4 && graph::Has_curve_item(complex, 2, 0) && !graph::Has_curve_item(complex, 2, 1)
+                                                  && !graph::Has_curve_item(complex, 2, 2) && graph::Curve_item_count(complex, 2) == 2);
+
+        lang::Session session(1);
+        session.Calculate("f(u) := u + t", dNumber::Precision{});
+        session.Calculate("data = [0.5, 1]", dNumber::Precision{});
+        graph::Plotter plotter;
+        plotter.Set_input({{"(data, [-1, 0.5])"}, {"[t, 2*t], [0, t]", "0", "1"}, {"(1, f(0))", "0", "1"}, {"([1, 2], [1, 2, 3])"}},
+                          session.Get_variables_snapshot(), graph::Graph_precision(10));
+        const View view{0.0, 0.0, 0.01, 0.01}; // -1.5 to 1.5 on 300 pixels
+        const Screen_area area{0.0, 0.0, 300.0, 300.0};
+        const graph::Sample_range range = graph::Get_sample_range(view, area);
+        for (int round = 0; round < 20; round++) {
+            plotter.Request(range, &view, &area);
+            Check("Done in time", plotter.Wait(TIMEOUT));
+        }
+        Check("Calculated once", plotter.Find_curve(0)->size() == 1 && plotter.Find_curve(0)->begin()->first == 0);
+        Check("t inside a user function: a curve", plotter.Find_curve(2)->size() >= CURVE_END_POINTS);
+        Check("Different lengths: no points", plotter.Find_curve(3)->size() == 1 && plotter.Find_curve(3)->begin()->second.empty());
+        const std::vector<graph::Polyline> dots = graph::Get_curves(plotter, 0, range, view, area);
+        Check("Two dots", dots.size() == 2 && dots[0].size() == 1 && dots[1].size() == 1 && Near(dots[0][0].x, 200.0)
+                              && Near(dots[0][0].y, 250.0) && Near(dots[1][0].x, 250.0) && Near(dots[1][0].y, 100.0));
+        const std::vector<graph::Polyline> lines = graph::Get_curves(plotter, 1, range, view, area);
+        Check("Lists with t: a curve per item", lines.size() == 2 && lines[0].size() > 1 && lines[1].size() > 1);
+        Check("Last point of the second curve: (2, 1)", Near(lines[1].back().x, 350.0) && Near(lines[1].back().y, 50.0));
+        Check("(1, f(0)) moves with t", graph::Get_curves(plotter, 2, range, view, area)[0].size() > 1);
+
+        lang::Console console;
+        console.Submit("/graph [1, 2, 3], [2, 4, 5]", {});
+        Check_text("Opened with points", console.Get_lines().back().text, "Opened a graph of [1, 2, 3], [2, 4, 5]");
+        console.Submit("/graph x^2, x^3", {});
+        Check_text("Meant as two functions", console.Get_lines().back().text, "For several functions use \";\": /graph x^2; x^3");
+        console.Submit("/graph (x^2, x^3)", {});
+        Check_text("With (): a curve", console.Get_lines().back().text, "Opened a graph of (x^2, x^3)");
+        console.Submit("/graph3d x, y, 1", {});
+        Check_text("3D too", console.Get_lines().back().text, "For several functions use \";\": /graph3d x^2 + y^2; x*y");
+    }
+
     void Test_graph_command() {
         lang::Console console;
         console.Submit("/graph x^2;  Sin(x) ; ", {});
@@ -716,6 +781,93 @@ namespace {
     }
 
     // Relations (docs/PLAN.md, section 8.5): implicit curves like x^2 + y^2 = 4, regions like y < x
+    // Right-click in a graph (section 8.8): tangents, and marks calculated exactly in the console
+    void Test_tangents() {
+        const auto number = [](std::int64_t numerator, std::int64_t denominator) {
+            return num::Number::From_fraction(num::Make_fraction(num::BigInt(numerator), num::BigInt(denominator)), {});
+        };
+        Check("Place: a short decimal", num::Compare(graph::Tangent_place(1.49999, 0.01), number(3, 2)) == 0);
+        Check("Place: finer than a pixel", num::Compare(graph::Tangent_place(-0.123456, 0.003), number(-123, 1000)) == 0);
+        Check("Place: big pixels", num::Compare(graph::Tangent_place(1234.5, 20.0), number(1230, 1)) == 0);
+
+        const dNumber::Precision precision = graph::Graph_precision(16);
+        Check_text("Line", graph::Line_text(number(3, 1), number(-9, 4), precision), "3*x - 2.25");
+        Check_text("Line -x", graph::Line_text(number(-1, 1), number(1, 3), precision), "-x + 1/3");
+        Check_text("Line without x", graph::Line_text(number(0, 1), number(-5, 2), precision), "-2.5");
+        Check_text("Line 0", graph::Line_text(number(0, 1), number(0, 1), precision), "0");
+        Check_text("Line without constant", graph::Line_text(number(1, 3), number(0, 1), precision), "1/3*x");
+
+        lang::Session session(1);
+        graph::Plotter plotter;
+        plotter.Set_input({"x^2", "Sin(x)", "[x, 2*x]", "x^2 - 2", "Cos(x)", "x", "x^3 - x"}, session.Get_variables_snapshot(), precision);
+        const View view{0.0, 0.0, 0.1, 0.1}; // -10 to 10 on 200 pixels
+        const Screen_area area{0.0, 0.0, 200.0, 150.0};
+        const graph::Sample_range range = graph::Get_sample_range(view, area);
+        plotter.Request(range);
+        Check("Done in time", plotter.Wait(TIMEOUT));
+
+        const std::optional<graph::Tangent> square = graph::Get_tangent(plotter, 0, 0, number(3, 2));
+        Check("Tangent of x^2", square.has_value() && square->exact);
+        Check_text("Its line", square->line, "3*x - 2.25");
+        Check_text("Its texts", square->x_text + " | " + square->y_text + " | " + square->slope_text, "x = 1.5 | y = 2.25 | slope = 3");
+        Check_text("At the bottom", graph::Get_tangent(plotter, 0, 0, number(0, 1))->line, "0");
+        Check_text("Sin at 0", graph::Get_tangent(plotter, 1, 0, number(0, 1))->line, "x");
+        const std::optional<graph::Tangent> sine = graph::Get_tangent(plotter, 1, 0, number(1, 1));
+        Check("Sin at 1: rounded", sine && !sine->exact && sine->y_text == "y \xE2\x89\x88 0.841470984808" && sine->line.starts_with("0.54030230586"));
+        Check_text("An item of a list", graph::Get_tangent(plotter, 2, 1, number(1, 1))->line, "2*x");
+        Check("No such item", !graph::Get_tangent(plotter, 2, 2, number(1, 1)) && !graph::Get_tangent(plotter, 9, 0, number(1, 1)));
+
+        // The curve nearest to the mouse
+        const std::vector<dGraph::Function> shown = Shown(7, {0, 5});
+        const double at_two = graph::To_screen_x(view, area, 2.0);
+        const auto nearest = [&](double y, double pixels) {
+            return graph::Nearest_curve(plotter, shown, range, view, area, at_two, graph::To_screen_y(view, area, y), pixels);
+        };
+        Check("Near x^2", nearest(3.8, 5.0) && nearest(3.8, 5.0)->function == 0);
+        Check("Near x", nearest(2.3, 5.0) && nearest(2.3, 5.0)->function == 5);
+        Check("Too far", !nearest(3.0, 5.0));
+        Check("An item", graph::Nearest_curve(plotter, Shown(7, {2}), range, view, area, at_two, graph::To_screen_y(view, area, 4.1), 5.0)->item == 1);
+
+        // A mark as a calculation in the console, with all digits
+        const auto marks = [&](std::vector<std::size_t> functions) { return graph::Find_markers(plotter, Shown(7, std::move(functions)), range, view, area); };
+        const auto run = [&](const std::string& command) {
+            lang::Console console;
+            console.Submit(command, {});
+            Check("Calculated in time", console.Wait(TIMEOUT));
+            return console.Get_lines().back().text;
+        };
+        std::optional<std::string> zero;
+        for (const graph::Marker& mark : marks({3})) {
+            if (mark.kind == graph::Marker_kind::ZERO && mark.point.x > 100.0) {
+                zero = graph::Marker_command(plotter, mark, range.level);
+            }
+        }
+        Check("A zero of x^2 - 2", zero && zero->starts_with("Solve(x=1.") && zero->ends_with(", x^2 - 2)"));
+        Check_text("Square root of 2", run(*zero), "\xE2\x89\x88 1.414213562\xE2\x80\xA6");
+        std::optional<std::string> crossing;
+        for (const graph::Marker& mark : marks({4, 5})) {
+            if (mark.kind == graph::Marker_kind::CROSSING) {
+                crossing = graph::Marker_command(plotter, mark, range.level);
+            }
+        }
+        Check("A crossing", crossing && crossing->ends_with(", (Cos(x)) - (x))"));
+        Check_text("Cos(x) = x", run(*crossing), "\xE2\x89\x88 0.7390851332\xE2\x80\xA6");
+        std::optional<std::string> top;
+        for (const graph::Marker& mark : marks({6})) {
+            if (mark.kind == graph::Marker_kind::MINIMUM) {
+                top = graph::Marker_command(plotter, mark, range.level);
+            }
+        }
+        Check("A minimum", top && top->ends_with(", Derivative(x=x, x^3 - x))"));
+        Check_text("At 1/Sqrt(3)", run(*top), "\xE2\x89\x88 0.5773502692\xE2\x80\xA6");
+        std::vector<std::string> items;
+        for (const graph::Marker& mark : marks({2})) {
+            items.push_back(graph::Marker_command(plotter, mark, range.level));
+        }
+        Check("Items of a list", items.size() == 2 && items[0].ends_with(", ([x, 2*x])[0])") && items[1].ends_with(", ([x, 2*x])[1])"));
+        Check_text("Their zero", run(items[1]), "= 0");
+    }
+
     void Test_relations() {
         const std::optional<lang::Relation> circle = lang::Split_relation("x^2 + y^2 = 4");
         Check("Circle", circle && circle->kind == lang::Relation_kind::EQUAL && circle->left == "x^2 + y^2 " && circle->right == " 4"
@@ -898,6 +1050,70 @@ namespace {
         const std::vector<graph::Polyline> above = graph::Get_area_shape({{Point{0, 10}, Point{10, 20}}}, 0.0, 10.0, 50.0);
         Check("One quad", above.size() == 1 && same(above[0], {{0, 10}, {10, 20}, {10, 50}, {0, 50}}));
     }
+
+    // Undo and redo of the list of functions (graph::Function_history)
+    void Test_function_history() {
+        using Functions = std::vector<dGraph::Function>;
+        graph::Function_history history;
+        Functions functions{dGraph::Function{"x^2"}};
+        history.Observe(functions, false);
+        Check("Nothing to undo at first", !history.Can_undo() && !history.Can_redo() && !history.Undo(functions));
+        // Typing: one step when the field is left
+        functions[0].text = "x^";
+        history.Observe(functions, true);
+        functions[0].text = "x^3";
+        history.Observe(functions, true);
+        Check("Not while typing", !history.Can_undo());
+        history.Observe(functions, false);
+        Check("One step after typing", history.Can_undo());
+        functions.push_back(dGraph::Function{"Sin(x)", 1});
+        history.Observe(functions, false);
+        functions[1].color = 4;
+        history.Observe(functions, false);
+        history.Observe(functions, false); // No change: no step
+        functions = *history.Undo(functions);
+        Check("Undo the color", functions.size() == 2 && functions[1].color == 1);
+        history.Observe(functions, false);
+        functions = *history.Undo(functions);
+        Check("Undo the new function", functions.size() == 1 && functions[0].text == "x^3");
+        functions = *history.Undo(functions);
+        Check("Undo the typing", functions.size() == 1 && functions[0].text == "x^2" && !history.Can_undo());
+        functions = *history.Redo(functions);
+        functions = *history.Redo(functions);
+        Check("Redo twice", functions.size() == 2 && functions[1].color == 1 && history.Can_redo());
+        functions.erase(functions.begin());
+        history.Observe(functions, false);
+        Check("A new change ends redo", !history.Can_redo() && history.Can_undo());
+        functions = *history.Undo(functions);
+        Check("Undo the removal", functions.size() == 2 && functions[0].text == "x^3");
+        // At most MAX_UNDO_STEPS
+        graph::Function_history many;
+        Functions list{dGraph::Function{"0"}};
+        many.Observe(list, false);
+        for (std::size_t i = 1; i <= graph::MAX_UNDO_STEPS + 20; i++) {
+            list[0].text = std::to_string(i);
+            many.Observe(list, false);
+        }
+        std::size_t steps = 0;
+        while (const std::optional<Functions> before = many.Undo(list)) {
+            list = *before;
+            steps++;
+        }
+        Check_equal("Undo steps kept", steps, graph::MAX_UNDO_STEPS);
+        Check_text("Oldest kept", list[0].text, "20");
+
+        // A closed graph comes back with everything, with a new id
+        lang::Console console;
+        const int id = console.Add_graph({dGraph::Function{"x"}});
+        dGraph::Graph closed = *console.Find_graph(id);
+        closed.view.center_x = 7.0;
+        closed.sliders.push_back(dGraph::Slider{"a", -1.0, 1.0});
+        console.Remove_graph(id);
+        const int back = console.Restore_graph(closed);
+        const dGraph::Graph* restored = console.Find_graph(back);
+        Check("Restored graph", back != id && restored != nullptr && restored->view.center_x == 7.0 && restored->sliders.size() == 1
+                                    && restored->functions[0].text == "x");
+    }
 }
 
 std::vector<Test> Get_graph_tests() {
@@ -916,5 +1132,8 @@ std::vector<Test> Get_graph_tests() {
         Make_test("Graphs: sliders", Test_sliders),
         Make_test("Graphs: areas and their integrals", Test_areas),
         Make_test("Graphs: relations, implicit curves and regions", Test_relations),
+        Make_test("Graphs: undo of the functions, closed graphs back", Test_function_history),
+        Make_test("Graphs: points from lists", Test_point_lists),
+        Make_test("Graphs: tangents, marks in the console", Test_tangents),
     };
 }

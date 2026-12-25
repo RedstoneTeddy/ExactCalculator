@@ -178,7 +178,7 @@ namespace lang {
         if (this->Is_list()) {
             return std::get<std::shared_ptr<const List>>(this->data)->exact;
         }
-        return this->Is_complex() ? std::get<num::Complex>(this->data).Is_exact() : std::get<num::Number>(this->data).Is_exact();
+        return this->Is_complex() ? std::get<num::Complex>(this->data).Is_exact_value() : std::get<num::Number>(this->data).Is_exact_value();
     }
 
     std::size_t Value::Get_depth() const {

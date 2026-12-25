@@ -9,6 +9,7 @@
 
 #include "../number/cancel.hpp"
 #include "../number/number.hpp"
+#include "../number/series.hpp"
 #include "decimal_tools.hpp"
 
 // "Library-private" functions
@@ -22,63 +23,24 @@ namespace {
     // e^x is beyond the largest decimal exponent (10^18) a bit after this
     constexpr double LARGEST_EXP_ARGUMENT = 2.0e18;
 
-    // atanh(1/k) * 10^scale_digits, for k >= 2: 1/k + 1/(3k^3) + 1/(5k^5) + ... Only divisions by small
-    // numbers, so this is fast. Every division rounds down, so the result is too small by at most 2 per term.
+    // atanh(1/k) * 10^scale_digits rounded down, for k >= 2: 1/k + 1/(3k^3) + 1/(5k^5) + ... The ratio of term n to
+    // term n - 1 is (2n - 1) / ((2n + 1) k^2), and the terms are summed exactly by binary splitting.
     BigInt Atanh_of_inverse(std::int64_t k, std::int64_t scale_digits, const std::atomic<bool>* cancel) {
-        const BigInt k_squared(k * k);
-        BigInt power = num::Divide(BigInt::Power_of_ten(static_cast<std::uint64_t>(scale_digits)), BigInt(k)).quotient;
-        BigInt sum = power;
-        for (std::int64_t i = 3; !power.Is_zero(); i += 2) {
-            num::Check_cancel(cancel);
-            power = num::Divide(power, k_squared).quotient;
-            sum += num::Divide(power, BigInt(i)).quotient;
-        }
-        return sum;
+        // Term n is below 10^-scale_digits once k^(2n + 1) is above 10^scale_digits
+        const auto count = static_cast<std::int64_t>(static_cast<double>(scale_digits) / (2.0 * std::log10(static_cast<double>(k)))) + 3;
+        const num::Series_sum sum = num::Sum_by_splitting(count, [k](std::int64_t n) {
+            if (n == 0) {
+                return num::Series_term{BigInt(1), BigInt(1), BigInt(1)};
+            }
+            return num::Series_term{BigInt(2 * n - 1), BigInt(2 * n + 1) * BigInt(k * k), BigInt(1)};
+        }, cancel);
+        return num::Divide(sum.numerator * BigInt::Power_of_ten(static_cast<std::uint64_t>(scale_digits)),
+                           sum.denominator * BigInt(k)).quotient;
     }
 }
 
 
 namespace fn {
-
-    num::BigInt Integer_root(const num::BigInt& value, std::uint64_t n) {
-        if (value.Is_negative()) {
-            throw std::runtime_error("Integer_root needs a number >= 0 (a bug)");
-        }
-        if (n == 1 || value.Is_zero() || value == BigInt(1)) {
-            return value;
-        }
-        const double log10_value = value.Log10_abs();
-        if (log10_value < static_cast<double>(n) * std::log10(2.0) - 0.001) {
-            return BigInt(1); // Clearly value < 2^n. Close cases go on below, where the check is exact.
-        }
-        const auto result_digits = static_cast<std::uint64_t>(std::floor(log10_value / static_cast<double>(n))) + 1;
-        if (result_digits <= 12) {
-            // A double is good enough for a guess; then correct it by single steps
-            BigInt root(static_cast<std::int64_t>(std::pow(10.0, log10_value / static_cast<double>(n))));
-            while (root > BigInt(0) && num::Power(root, n) > value) {
-                root -= BigInt(1);
-            }
-            while (num::Power(root + BigInt(1), n) <= value) {
-                root += BigInt(1);
-            }
-            return root;
-        }
-        // The first half of the digits from the root of the first digits of value. (top + 1) * 10^k is bigger
-        // than the root, and from above Newton's method gets smaller in every step until it reaches the root.
-        const std::uint64_t k = result_digits / 2;
-        const BigInt top = Integer_root(value.Cut_low_digits(n * k).kept, n);
-        BigInt root = (top + BigInt(1)).Multiply_pow10(k);
-        const BigInt n_big(static_cast<std::int64_t>(n));
-        const BigInt n_minus_one(static_cast<std::int64_t>(n - 1));
-        while (true) {
-            const BigInt quotient = num::Divide(value, num::Power(root, n - 1)).quotient;
-            const BigInt next = num::Divide(n_minus_one * root + quotient, n_big).quotient;
-            if (next >= root) {
-                return root;
-            }
-            root = next;
-        }
-    }
 
     num::Decimal Root_of_decimal(const num::Decimal& value, std::uint64_t n, std::int64_t digits, const std::atomic<bool>* cancel) {
         if (value.mantissa.Sign() <= 0 || n == 0 || n > MAX_ROOT_DEGREE) {

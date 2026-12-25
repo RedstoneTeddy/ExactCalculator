@@ -98,6 +98,11 @@ namespace lang {
         this->graphs.push_back(std::move(graph));
     }
 
+    int Console::Restore_graph(dGraph::Graph graph) {
+        this->Add_loaded_graph(std::move(graph));
+        return this->graphs.back().id;
+    }
+
     void Console::Remove_graph(int id) {
         std::erase_if(this->graphs, [&](const dGraph::Graph& graph) { return graph.id == id; });
     }
@@ -194,7 +199,8 @@ namespace lang {
             return false;
         }
         const std::string line = Trim(input);
-        if (line.empty()) {
+        if (line.empty()) { // Like a terminal: an empty line, not kept for the up and down keys
+            this->Add_line(dConsole::Line_kind::INPUT, "");
             return true;
         }
         if (this->inputs.empty() || this->inputs.back() != line) {

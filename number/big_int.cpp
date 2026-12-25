@@ -1,5 +1,7 @@
 #include "big_int.hpp"
 
+#include "limb_math.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -77,32 +79,6 @@ namespace {
         return result;
     }
 
-    // School method. A product of two limbs is below 10^18, so the sum with the carry still fits into 64 bits.
-    Limbs Multiply_magnitudes(const Limbs& a, const Limbs& b) {
-        if (a.empty() || b.empty()) {
-            return {};
-        }
-        Limbs result(a.size() + b.size(), 0);
-        for (std::size_t i = 0; i < a.size(); i++) {
-            if (a[i] == 0) {
-                continue;
-            }
-            std::uint64_t carry = 0;
-            for (std::size_t j = 0; j < b.size(); j++) {
-                const std::uint64_t current = result[i + j] + static_cast<std::uint64_t>(a[i]) * b[j] + carry;
-                result[i + j] = static_cast<std::uint32_t>(current % BASE);
-                carry = current / BASE;
-            }
-            for (std::size_t k = i + b.size(); carry != 0; k++) {
-                const std::uint64_t current = result[k] + carry;
-                result[k] = static_cast<std::uint32_t>(current % BASE);
-                carry = current / BASE;
-            }
-        }
-        Trim(result);
-        return result;
-    }
-
     Limbs Multiply_small(const Limbs& a, std::uint32_t factor) {
         Limbs result;
         result.reserve(a.size() + 1);
@@ -117,80 +93,6 @@ namespace {
         }
         Trim(result);
         return result;
-    }
-
-    // Divides in place and returns the remainder
-    std::uint32_t Divide_small(Limbs& a, std::uint32_t divisor) {
-        std::uint64_t remainder = 0;
-        for (std::size_t i = a.size(); i-- > 0;) {
-            const std::uint64_t current = remainder * BASE + a[i];
-            a[i] = static_cast<std::uint32_t>(current / divisor);
-            remainder = current % divisor;
-        }
-        Trim(a);
-        return static_cast<std::uint32_t>(remainder);
-    }
-
-    // Long division of magnitudes, Knuth's algorithm D (The Art of Computer Programming, 4.3.1).
-    // Needs v.size() >= 2 and |u| >= |v|.
-    void Divide_magnitudes(const Limbs& u, const Limbs& v, Limbs& quotient, Limbs& remainder) {
-        const std::size_t n = v.size();
-        const std::size_t m = u.size() - n;
-
-        // Scale both, so the highest limb of the divisor is at least BASE / 2. Then the guess of every quotient
-        // limb is at most 2 too big.
-        const auto scale = static_cast<std::uint32_t>(BASE / (static_cast<std::uint64_t>(v.back()) + 1));
-        Limbs un = Multiply_small(u, scale);
-        un.resize(u.size() + 1, 0);
-        const Limbs vn = Multiply_small(v, scale);
-
-        quotient.assign(m + 1, 0);
-        for (std::size_t j = m + 1; j-- > 0;) {
-            // Guess the quotient limb from the two highest limbs, then correct it with the third
-            const std::uint64_t top = static_cast<std::uint64_t>(un[j + n]) * BASE + un[j + n - 1];
-            std::uint64_t guess = top / vn[n - 1];
-            std::uint64_t rest = top % vn[n - 1];
-            while (guess >= BASE || guess * vn[n - 2] > rest * BASE + un[j + n - 2]) {
-                guess--;
-                rest += vn[n - 1];
-                if (rest >= BASE) {
-                    break;
-                }
-            }
-
-            // un -= guess * vn, shifted by j limbs
-            std::int64_t borrow = 0;
-            std::uint64_t carry = 0;
-            for (std::size_t i = 0; i < n; i++) {
-                const std::uint64_t product = guess * vn[i] + carry;
-                carry = product / BASE;
-                std::int64_t difference = static_cast<std::int64_t>(un[i + j]) - static_cast<std::int64_t>(product % BASE) - borrow;
-                borrow = difference < 0 ? 1 : 0;
-                difference += borrow * static_cast<std::int64_t>(BASE);
-                un[i + j] = static_cast<std::uint32_t>(difference);
-            }
-            std::int64_t highest = static_cast<std::int64_t>(un[j + n]) - static_cast<std::int64_t>(carry) - borrow;
-
-            if (highest < 0) { // Rare: the guess was still 1 too big, so add the divisor back once
-                guess--;
-                std::uint64_t add_carry = 0;
-                for (std::size_t i = 0; i < n; i++) {
-                    std::uint64_t sum = static_cast<std::uint64_t>(un[i + j]) + vn[i] + add_carry;
-                    add_carry = sum >= BASE ? 1 : 0;
-                    sum -= add_carry * BASE;
-                    un[i + j] = static_cast<std::uint32_t>(sum);
-                }
-                highest += static_cast<std::int64_t>(add_carry);
-            }
-            un[j + n] = static_cast<std::uint32_t>(highest);
-            quotient[j] = static_cast<std::uint32_t>(guess);
-        }
-        Trim(quotient);
-
-        un.resize(n);
-        Trim(un);
-        Divide_small(un, scale); // Undo the scaling; it divides without a remainder
-        remainder = std::move(un);
     }
 
     // The highest (up to) 3 limbs as text with an exponent, for strtod. 3 limbs are 19 to 27 digits, more than
@@ -433,7 +335,7 @@ namespace num {
     }
 
     BigInt operator*(const BigInt& a, const BigInt& b) {
-        return BigInt::From_limbs(a.negative != b.negative, Multiply_magnitudes(a.limbs, b.limbs));
+        return BigInt::From_limbs(a.negative != b.negative, num::Multiply_limbs(a.limbs, b.limbs));
     }
 
     BigInt& BigInt::operator+=(const BigInt& other) {
@@ -474,15 +376,7 @@ namespace num {
 
         Limbs quotient;
         Limbs remainder;
-        if (v.size() == 1) {
-            quotient = u;
-            const std::uint32_t small_remainder = Divide_small(quotient, v[0]);
-            if (small_remainder != 0) {
-                remainder.push_back(small_remainder);
-            }
-        } else {
-            Divide_magnitudes(u, v, quotient, remainder);
-        }
+        num::Divide_limbs(u, v, quotient, remainder);
         return Division_result{
             BigInt::From_limbs(dividend.Is_negative() != divisor.Is_negative(), std::move(quotient)),
             BigInt::From_limbs(dividend.Is_negative(), std::move(remainder))

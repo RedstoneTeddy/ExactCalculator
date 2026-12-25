@@ -85,7 +85,8 @@ namespace {
         Check_text("Sum", Result("Sum(k=0, 3, i^k)"), "= 0");
         Check_text("Sum of a list", Result("Sum([1, i, 2i])"), "= 1 + 3i");
         Check_text("Variable", Result("z = 3 - 4i"), "= 3 - 4i");
-        Check_text("Function", Result("Abs(Sqrt(i))"), APPROX + "1.000000000\xE2\x80\xA6");
+        Check_text("Function", Result("Abs(Sqrt(i))"), "= 1"); // Sqrt(i) is Sqrt(2)/2 + Sqrt(2)/2*i, exactly
+        Check_text("Rounded function", Result("Abs(Sqrt(1 + 2i))").substr(0, APPROX.size()), APPROX);
     }
 
     void Test_functions() {
@@ -95,7 +96,7 @@ namespace {
         Check_text("Conj", Result("Conj(3 - 4i)"), "= 3 + 4i");
         Check_text("Abs", Result("Abs(3 - 4i)"), "= 5");
         Check_text("Sign", Result("Sign(3 + 4i)"), "= 0.6 + 0.8i");
-        Check_text("Arg of real", Result("Arg(-1)"), APPROX + "3.141592654\xE2\x80\xA6");
+        Check_text("Arg of real", Result("Arg(-1)"), "= 3.141592654\xE2\x80\xA6 (Pi)");
         Check_same("Arg(i)", "Pi / 2");
         Check_same("Arg(-1 - i)", "-3 * Pi / 4");
         Check_text("Sqrt is exact", Result("Sqrt(3 + 4i)"), "= 2 + i");
@@ -207,7 +208,7 @@ namespace {
     void Test_why() {
         const std::string digits = "120 (N + G) digits";
         Check_text("Exact", Losses("(1 + i)^2 + Sqrt(3 + 4i)"), "");
-        Check_text("Function", Losses("1 + Sqrt(i)"), "4+7: Sqrt of this number is not a fraction, so it was rounded to " + digits);
+        Check_text("Function", Losses("1 + Sqrt(1 + 2i)"), "4+12: Sqrt of this number is not a fraction, so it was rounded to " + digits);
         Check_text("Power", Losses("1 + (1 + i)^(1/3)"), "4+13: This power is not a fraction, so it was rounded to " + digits);
         Check_text("Power with the setting", Losses("(-8)^(1/3)", Complex_mode()),
                    "0+10: This power is not a fraction, so it was rounded to " + digits);

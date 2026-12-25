@@ -19,7 +19,7 @@ using dConsole::Line_kind;
 // "Library-private" functions
 namespace {
     constexpr auto TIMEOUT = std::chrono::seconds(20); // Only reached when something is broken
-    const std::string WHY_SQRT = "This square root is not a fraction, so it was rounded to 120 (N + G) digits";
+    const std::string WHY_LN = "Ln of a number other than 1 is not a fraction, so it was rounded to 120 (N + G) digits";
 
     // Runs the lines one after the other in one session; the result of the last one, like "= 17"
     std::string Result_after(Session& session, const std::vector<std::string>& lines) {
@@ -196,32 +196,32 @@ namespace {
 
     void Test_why() {
         Session session(SEED);
-        session.Calculate("r(x) := Sqrt(x) + 1", DEFAULT);
+        session.Calculate("r(x) := Ln(x) + 1", DEFAULT);
         session.Calculate("3 * r(2)", DEFAULT);
         Check_text("Inside", session.Explain_last_result(),
-                   "3 * r(2)\n    ^^^^ Rounded inside r:\nr(x) := Sqrt(x) + 1\n        ^^^^^^^ " + WHY_SQRT);
+                   "3 * r(2)\n    ^^^^ Rounded inside r:\nr(x) := Ln(x) + 1\n        ^^^^^ " + WHY_LN);
         // Defining a function does not change ans or /why
         session.Calculate("z(x) := x", DEFAULT);
         Check_text("Still the same", session.Explain_last_result(),
-                   "3 * r(2)\n    ^^^^ Rounded inside r:\nr(x) := Sqrt(x) + 1\n        ^^^^^^^ " + WHY_SQRT);
-        session.Calculate("r(4)", DEFAULT);
+                   "3 * r(2)\n    ^^^^ Rounded inside r:\nr(x) := Ln(x) + 1\n        ^^^^^ " + WHY_LN);
+        session.Calculate("r(1)", DEFAULT);
         Check_text("Exact call", session.Explain_last_result(), "The last result is exact");
         // A rounded argument is marked where it is, not inside
-        session.Calculate("r(Pi)", DEFAULT);
+        session.Calculate("r(E)", DEFAULT);
         Check_text("Rounded argument", session.Explain_last_result(),
-                   "r(Pi)\n  ^^ Pi is not a fraction, so it was rounded to 120 (N + G) digits");
+                   "r(E)\n  ^ E is not a fraction, so it was rounded to 120 (N + G) digits");
         // Deeper inside: the call in the line, the place in the innermost function
         session.Calculate("q(x) := 2 * r(x)", DEFAULT);
         session.Calculate("q(2) + q(3)", DEFAULT);
         Check_text("Nested and twice", session.Explain_last_result(),
-                   "q(2) + q(3)\n^^^^ Rounded inside r:\nr(x) := Sqrt(x) + 1\n        ^^^^^^^ " + WHY_SQRT
-                   + "\nq(2) + q(3)\n       ^^^^ Rounded inside r:\nr(x) := Sqrt(x) + 1\n        ^^^^^^^ " + WHY_SQRT);
+                   "q(2) + q(3)\n^^^^ Rounded inside r:\nr(x) := Ln(x) + 1\n        ^^^^^ " + WHY_LN
+                   + "\nq(2) + q(3)\n       ^^^^ Rounded inside r:\nr(x) := Ln(x) + 1\n        ^^^^^ " + WHY_LN);
         // Many calls in a loop: marked once
         session.Calculate("Sum(k=2, 50, r(k))", DEFAULT);
         Check_equal("Once in a loop", session.Explain_last_result().find("Rounded inside r:"),
                     session.Explain_last_result().rfind("Rounded inside r:"));
         // A rounded variable inside a function
-        session.Calculate("v = Sqrt(3)", DEFAULT);
+        session.Calculate("v = Ln(3)", DEFAULT);
         session.Calculate("uses_v(x) := x + v", DEFAULT);
         session.Calculate("uses_v(1)", DEFAULT);
         Check_text("Variable inside", session.Explain_last_result(),

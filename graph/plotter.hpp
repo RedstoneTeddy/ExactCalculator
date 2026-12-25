@@ -78,8 +78,9 @@ namespace graph {
         const Sample* Find(std::size_t function, int level, std::int64_t index) const;
         // A curve (x(t), y(t)), with no error
         bool Is_curve(std::size_t function) const;
-        // The points of a curve that are calculated, ordered by t: {x, y}, or empty where it has no value. Null for
-        // a function of x.
+        // The points of a curve that are calculated, ordered by t: {x, y}, one pair for each item of a list
+        // (Curve_sample), or empty where it has no value. A curve that does not read t has only the point at index 0.
+        // Null for a function of x.
         const std::map<std::int64_t, Sample>* Find_curve(std::size_t function) const;
 
         // The numbers of function "function" at an exact x, calculated now in this thread (for the exact place of a
@@ -88,6 +89,8 @@ namespace graph {
         // The same for its derivative (for the exact place of a minimum or maximum)
         std::optional<std::vector<num::Number>> Evaluate_derivative_at(std::size_t function, const num::Number& x) const;
         const dNumber::Precision& Get_precision() const { return this->precision; }
+        // The text the function was given as ("" when there is no such function)
+        const std::string& Get_text(std::size_t function) const;
         // Changes whenever the points start over (other functions, values or precision)
         std::uint64_t Get_version() const { return this->version; }
 
@@ -102,6 +105,7 @@ namespace graph {
         std::vector<Function_input> inputs;
         std::vector<std::shared_ptr<const dLanguage::Node>> trees;   // f(x), or y(t) of a curve. Null for "" or an error.
         std::vector<std::shared_ptr<const dLanguage::Node>> curve_x; // x(t) of a curve, null for a function of x
+        std::vector<bool> curve_fixed; // A curve that does not read t: calculated only at t index 0
         std::vector<std::shared_ptr<const dLanguage::Node>> t_from;  // The ends of t of a curve
         std::vector<std::shared_ptr<const dLanguage::Node>> t_to;
         std::vector<std::optional<std::pair<num::Number, num::Number>>> t_ranges; // Their values, when they have one

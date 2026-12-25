@@ -152,9 +152,15 @@ namespace {
         Check_text("x * ans", Run(console, "x * ans"), "result: = 16");
         Check_text("Spaces around", Run(console, "   7   "), "result: = 7");
         Check_text("Empty", Run(console, "   "), "");
+        // Like a terminal: an empty Enter is an empty input line, and nothing else
+        Check("Empty line", console.Get_lines().back().kind == Line_kind::INPUT && console.Get_lines().back().text.empty());
+        Run(console, "");
+        Check("Two empty lines", console.Get_lines().size() >= 2 && console.Get_lines()[console.Get_lines().size() - 2].text.empty());
+        Check_text("ans after empty lines", Run(console, "ans"), "result: = 7");
         Check_text("Error with mark", Run(console, "5 + * 3"), "error:     ^ Expected a number here");
         Check_text("Error in the calculation", Run(console, "1 + 1/0"), "error:     ^^^ Division by zero");
         Check_text("ans after errors", Run(console, "ans"), "result: = 7");
+        Check_text("Copy an empty line", lang::Lines_to_text(console.Get_lines(), 10, 10), "");
 
         Calculation_settings small;
         small.significant_digits = 10;
@@ -165,7 +171,7 @@ namespace {
         // The input line, then the result
         const auto& lines = console.Get_lines();
         Check("Input line", lines[lines.size() - 5].kind == Line_kind::INPUT && lines[lines.size() - 5].text == "2^100");
-        Check_equal("Inputs", console.Get_inputs().size(), 10u); // Without the empty one
+        Check_equal("Inputs", console.Get_inputs().size(), 11u); // Without the empty ones
         Check_text("Last input", console.Get_inputs().back(), "/why");
     }
 
@@ -291,7 +297,7 @@ namespace {
         Check_text("Off by default", console.Get_lines().back().note, "");
         Check_text("Old command is gone", Run(console, "/time on", defaults), "error: Unknown command /time, see /help");
         console.Get_settings().show_time = true;
-        Check_text("Result text without the time", Run(console, "2^0.5", defaults), "rounded: " + APPROX + "1.414213562" + num::ELLIPSIS);
+        Check_text("Result text without the time", Run(console, "E^2", defaults), "rounded: " + APPROX + "7.389056099" + num::ELLIPSIS);
         const std::string note = console.Get_lines().back().note;
         Check("Note " + note, note.starts_with("(") && (note.ends_with(" ms)") || note.ends_with(" s)")));
         Run(console, "1/0", defaults);

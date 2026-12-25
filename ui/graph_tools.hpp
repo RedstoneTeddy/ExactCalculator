@@ -11,6 +11,7 @@
 
 #include "../data_classes/data_graph.hpp"
 #include "../engine/window.hpp"
+#include "../graph/function_history.hpp"
 #include "../graph/graph_view.hpp"
 #include "../language/console.hpp"
 #include "colors.hpp"
@@ -33,6 +34,32 @@ namespace ui {
         // Points are being calculated, a picture waits to be saved, or a key moves the view: the next frame comes at once
         virtual bool Is_busy() const = 0;
         virtual bool Used_wheel() const = 0;  // The mouse wheel zoomed the graph in this frame
+
+        // The tab had the keyboard when it was drawn last
+        bool Is_focused() const { return this->focused; }
+        // It closes at its next Draw, like with its x (File menu, "Close tab")
+        void Request_close() { this->close_requested = true; }
+        // A line the tab wants to run in its console ("Calculate exactly in the console"), once
+        std::optional<std::string> Take_console_command() {
+            std::optional<std::string> command = std::move(this->console_command);
+            this->console_command.reset();
+            return command;
+        }
+
+    protected:
+        bool focused = false;
+        bool close_requested = false;
+        graph::Function_history history;
+        std::optional<std::string> console_command;
+
+        // Right after ImGui::Begin of the tab: notes whether it has the keyboard. True when it should close now
+        // (Ctrl+W while it has the keyboard, or Request_close).
+        bool Check_close();
+        // Every frame after the list was drawn: Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) while the tab has the keyboard
+        // and no field is written in, and the next step of the history
+        void Update_history(dGraph::Graph& graph);
+        // "Undo" and "Redo" next to "+ Add function"
+        void Draw_undo_buttons(dGraph::Graph& graph);
     };
 
     // The keys held over the graph window that is drawn now (docs/PLAN.md, section 8.2). Nothing while the window does

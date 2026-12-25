@@ -257,56 +257,68 @@ namespace {
 
     void Add_curve(const graph::Plotter_3d& plotter, std::size_t function, const Context& context, std::vector<Scene_item>& scene) {
         const std::map<std::int64_t, graph::Sample>* points = plotter.Find_curve(function);
-        if (points == nullptr || points->size() < 2) {
+        if (points == nullptr || points->empty()) {
             return;
         }
-        // A curve that stays at one place (every value the same) has no length: one dot
-        std::optional<Vec3> only;
-        bool one_place = true;
+        std::size_t items = 0;
         for (const auto& [index, sample] : *points) {
-            if (sample.size() != 3) {
-                continue;
+            items = std::max(items, graph::Curve_item_count(sample, 3));
+        }
+        // Each item of a list is a curve of its own
+        for (std::size_t item = 0; item < items; item++) {
+            const auto point_of = [&](const graph::Sample& sample) {
+                return Vec3{sample[3 * item], sample[3 * item + 1], sample[3 * item + 2]};
+            };
+            // A curve that stays at one place (every value the same, or a curve that does not read t) has no length:
+            // one dot
+            std::optional<Vec3> only;
+            bool one_place = true;
+            for (const auto& [index, sample] : *points) {
+                if (!graph::Has_curve_item(sample, 3, item)) {
+                    continue;
+                }
+                const Vec3 point = point_of(sample);
+                if (!only) {
+                    only = point;
+                } else if (point.x != only->x || point.y != only->y || point.z != only->z) {
+                    one_place = false;
+                    break;
+                }
             }
-            const Vec3 point{sample[0], sample[1], sample[2]};
             if (!only) {
-                only = point;
-            } else if (point.x != only->x || point.y != only->y || point.z != only->z) {
-                one_place = false;
-                break;
-            }
-        }
-        if (only && one_place) {
-            if (Inside_box(context.box, *only)) {
-                const graph::Projected place = Project_world(context, *only);
-                Scene_item item;
-                item.kind = graph::Scene_kind::DOT;
-                item.function = function;
-                item.points = {place};
-                item.world = {*only};
-                item.depth = place.depth;
-                scene.push_back(std::move(item));
-            }
-            return;
-        }
-        for (auto before = points->begin(), after = std::next(before); after != points->end(); before = after, ++after) {
-            if (before->second.size() != 3 || after->second.size() != 3) {
-                continue; // The curve has no value here
-            }
-            const Vec3 a{before->second[0], before->second[1], before->second[2]};
-            const Vec3 b{after->second[0], after->second[1], after->second[2]};
-            const auto clipped = graph::Clip_line_to_box(a, b, context.box);
-            if (!clipped) {
                 continue;
             }
-            const graph::Projected from = Project_world(context, clipped->first);
-            const graph::Projected to = Project_world(context, clipped->second);
-            Scene_item item;
-            item.kind = graph::Scene_kind::LINE;
-            item.function = function;
-            item.points = {from, to};
-            item.world = {clipped->first, clipped->second};
-            item.depth = (from.depth + to.depth) / 2.0;
-            scene.push_back(std::move(item));
+            if (one_place) {
+                if (Inside_box(context.box, *only)) {
+                    const graph::Projected place = Project_world(context, *only);
+                    Scene_item dot;
+                    dot.kind = graph::Scene_kind::DOT;
+                    dot.function = function;
+                    dot.points = {place};
+                    dot.world = {*only};
+                    dot.depth = place.depth;
+                    scene.push_back(std::move(dot));
+                }
+                continue;
+            }
+            for (auto before = points->begin(), after = std::next(before); after != points->end(); before = after, ++after) {
+                if (!graph::Has_curve_item(before->second, 3, item) || !graph::Has_curve_item(after->second, 3, item)) {
+                    continue; // The curve has no value here
+                }
+                const auto clipped = graph::Clip_line_to_box(point_of(before->second), point_of(after->second), context.box);
+                if (!clipped) {
+                    continue;
+                }
+                const graph::Projected from = Project_world(context, clipped->first);
+                const graph::Projected to = Project_world(context, clipped->second);
+                Scene_item line;
+                line.kind = graph::Scene_kind::LINE;
+                line.function = function;
+                line.points = {from, to};
+                line.world = {clipped->first, clipped->second};
+                line.depth = (from.depth + to.depth) / 2.0;
+                scene.push_back(std::move(line));
+            }
         }
     }
 
@@ -356,7 +368,8 @@ namespace {
 
 namespace graph {
 
-    Box_3d Get_scene_box(const Plotter_3d& plotter, std::size_t function_count, const Grid_3d& grid, const dGraph::View_3d& view) {
+    Box_3d Get_scene_box(const Plotter_3d& plotter, std::size_t function_count, const Grid_3d& grid, const dGraph::View_3d& view,
+                         bool z_like_x) {
         const std::optional<double> field_from = plotter.Get_z_from();
         const std::optional<double> field_to = plotter.Get_z_to();
         if (field_from && field_to) {
@@ -392,13 +405,16 @@ namespace graph {
                 }
             } else if (const std::map<std::int64_t, Sample>* points = plotter.Find_curve(function)) {
                 for (const auto& [index, sample] : *points) {
-                    if (sample.size() == 3 && in_area(sample[0], sample[1])) {
-                        values.push_back(sample[2]);
+                    for (std::size_t item = 0; item < graph::Curve_item_count(sample, 3); item++) {
+                        if (graph::Has_curve_item(sample, 3, item) && in_area(sample[3 * item], sample[3 * item + 1])) {
+                            values.push_back(sample[3 * item + 2]);
+                        }
                     }
                 }
             }
         }
-        const auto [auto_from, auto_to] = Auto_z_range(std::move(values));
+        const bool like_x = z_like_x && values.empty();
+        const auto [auto_from, auto_to] = like_x ? std::pair(area.x_min, area.x_max) : Auto_z_range(std::move(values));
         const double spread = auto_to - auto_from;
         double from = field_from.value_or(auto_from);
         double to = field_to.value_or(auto_to);
@@ -414,7 +430,8 @@ namespace graph {
     }
 
     std::vector<Scene_item> Build_scene(const Plotter_3d& plotter, std::size_t function_count, const Grid_3d& grid,
-                                        const dGraph::View_3d& view, const Screen_area& area, const Box_3d& box, int min_step) {
+                                        const dGraph::View_3d& view, const Screen_area& area, const Box_3d& box, int min_step,
+                                        const Implicit_plotter* implicit) {
         const Vec3 viewer = Viewer_direction(view);
         const Context context{box, Projector(view, area, box), Normalized(Vec3{viewer.x, viewer.y, viewer.z + 1.0})};
         std::vector<Scene_item> scene;
@@ -428,6 +445,12 @@ namespace graph {
                 Add_param_surface(plotter, function, context, std::clamp(min_step, 1, COARSEST_STEP_3D), scene);
             } else if (plotter.Is_curve(function)) {
                 Add_curve(plotter, function, context, scene);
+            } else if (implicit != nullptr) {
+                if (const std::vector<graph::Triangle_3d>* triangles = implicit->Find_triangles(function)) {
+                    for (const graph::Triangle_3d& triangle : *triangles) {
+                        Add_triangle(context, function, 0, triangle, {false, false, false}, scene);
+                    }
+                }
             }
         }
         return scene; // In no order: the graphics card keeps what is nearest for each pixel (scene_mesh.hpp)

@@ -78,6 +78,8 @@ namespace lang {
         dGraph::Graph* Find_graph(int id); // Null if there is none (any more)
         int Add_graph(std::vector<dGraph::Function> functions, bool three_d = false); // Returns its id
         void Remove_graph(int id);
+        // A graph that was closed, back with everything (functions, view, sliders), with a new id. Returns the id.
+        int Restore_graph(dGraph::Graph graph);
 
         // /save and /load. The file is empty until the tab was saved or loaded once.
         const std::filesystem::path& Get_file() const { return this->file; }

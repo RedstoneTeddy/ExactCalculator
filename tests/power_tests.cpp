@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../functions/real_math.hpp"
+#include "../number/series.hpp"
 #include "calculation_tools.hpp"
 
 // Tests for ^, Sqrt, Root, Exp, Ln and Log (functions/power_functions and functions/real_math)
@@ -28,21 +29,21 @@ namespace {
             for (std::uint64_t n = 2; n <= 70; n++) {
                 const BigInt power = num::Power(BigInt(base), n);
                 const std::string what = std::format("Root {} of {}^{}", n, base, n);
-                Check_text(what, fn::Integer_root(power, n).To_text(), std::to_string(base));
-                Check_text(what + " - 1", fn::Integer_root(power - BigInt(1), n).To_text(), std::to_string(base - 1));
-                Check_text(what + " + 1", fn::Integer_root(power + BigInt(1), n).To_text(), std::to_string(base));
+                Check_text(what, num::Integer_root(power, n).To_text(), std::to_string(base));
+                Check_text(what + " - 1", num::Integer_root(power - BigInt(1), n).To_text(), std::to_string(base - 1));
+                Check_text(what + " + 1", num::Integer_root(power + BigInt(1), n).To_text(), std::to_string(base));
             }
         }
         const BigInt big = BigInt::From_text("10000000000000000000000000000000000000007");
         for (std::uint64_t n : {2, 3, 7, 30}) {
             const BigInt power = num::Power(big, n);
-            Check_text(std::format("Root {} of a big power", n), fn::Integer_root(power, n).To_text(), big.To_text());
-            Check_text(std::format("Root {} just below", n), fn::Integer_root(power - BigInt(1), n).To_text(), (big - BigInt(1)).To_text());
+            Check_text(std::format("Root {} of a big power", n), num::Integer_root(power, n).To_text(), big.To_text());
+            Check_text(std::format("Root {} just below", n), num::Integer_root(power - BigInt(1), n).To_text(), (big - BigInt(1)).To_text());
         }
-        Check_text("Zero", fn::Integer_root(BigInt(0), 5).To_text(), "0");
-        Check_text("One", fn::Integer_root(BigInt(1), 5).To_text(), "1");
-        Check_text("n = 1", fn::Integer_root(BigInt(12345), 1).To_text(), "12345");
-        Check_text("Huge n", fn::Integer_root(BigInt(1000), 1'000'000'000'000).To_text(), "1");
+        Check_text("Zero", num::Integer_root(BigInt(0), 5).To_text(), "0");
+        Check_text("One", num::Integer_root(BigInt(1), 5).To_text(), "1");
+        Check_text("n = 1", num::Integer_root(BigInt(12345), 1).To_text(), "12345");
+        Check_text("Huge n", num::Integer_root(BigInt(1000), 1'000'000'000'000).To_text(), "1");
     }
 
     void Test_known_digits() {
@@ -78,7 +79,12 @@ namespace {
             {"Log(9, 1/27)", "-3/2"}, {"Log(7, 1)", "0"}, {"Log(16, 32)", "5/4"}, {"Log(2, 2^300)", "300"},
             {"Log(2/3, 9/4)", "-2"}, {"Ln(1)", "0"}, {"Exp(0)", "1"},
             // A rounded input gives a rounded result, even when the root fits
-            {"Sqrt(4 + 0 * Sqrt(2))", "~2e0 (decimal)"},
+            {"Sqrt(4 + 0 * E)", "~2e0 (decimal)"},
+            // Exact forms: the roots of fractions are kept as roots
+            {"Sqrt(4 + 0 * Sqrt(2))", "2"}, {"Sqrt(2)", "Sqrt(2) (form)"}, {"Sqrt(8)", "2*Sqrt(2) (form)"},
+            {"Sqrt(2)^2", "2"}, {"2^0.5", "Sqrt(2) (form)"}, {"Sqrt(1/2)", "Sqrt(2)/2 (form)"}, {"Root(3, 16)", "2*Cbrt(2) (form)"},
+            {"Cbrt(-2)", "-Cbrt(2) (form)"}, {"Root(4, 4)", "Sqrt(2) (form)"}, {"Sqrt(Sqrt(2))", "Root(4, 2) (form)"},
+            {"8^(1/6)", "Sqrt(2) (form)"}, {"2^(-3/2)", "Sqrt(2)/4 (form)"}, {"Sqrt(12)/Sqrt(3)", "2"},
         };
         for (const auto& [input, expected] : cases) {
             Check_text(input, Exact(input), expected);
@@ -86,17 +92,20 @@ namespace {
     }
 
     void Test_rounded_and_why() {
-        Check("Sqrt(2) is rounded", Result("Sqrt(2)").starts_with(APPROX));
+        Check("Sqrt(2) is exact", Result("Sqrt(2)").starts_with("= 1.414213562"));
+        Check("Sqrt(Pi) is rounded", Result("Sqrt(Pi)").starts_with(APPROX));
         Check("Exp(1) is rounded", Result("Exp(1)").starts_with(APPROX));
         const std::string digits = "120 (N + G) digits";
-        Check_text("Sqrt", Losses("Sqrt(2)"), "0+7: This square root is not a fraction, so it was rounded to " + digits);
-        Check_text("Power", Losses("1 + 2^0.5"), "4+5: This power is not a fraction, so it was rounded to " + digits);
-        Check_text("Root", Losses("Root(3, 2)"), "0+10: This root is not a fraction, so it was rounded to " + digits);
+        Check_text("Exact root", Losses("Sqrt(2)"), "");
+        Check_text("Sqrt", Losses("Sqrt(Pi)"), "0+8: This square root is not a fraction, so it was rounded to " + digits);
+        Check_text("Power", Losses("1 + Pi^0.5"), "4+6: This power is not a fraction, so it was rounded to " + digits);
+        Check_text("Root", Losses("Root(3, E)"), "8+1: E is not a fraction, so it was rounded to " + digits);
+        Check_text("Root of Pi", Losses("Root(3, Pi)"), "0+11: This root is not a fraction, so it was rounded to " + digits);
         Check_text("Exp", Losses("Exp(1)"), "0+6: Exp of a number other than 0 is not a fraction, so it was rounded to " + digits);
         Check_text("Ln", Losses("Ln(2)"), "0+5: Ln of a number other than 1 is not a fraction, so it was rounded to " + digits);
         Check_text("Log", Losses("Log(10, 2)"), "0+10: This logarithm is not a fraction, so it was rounded to " + digits);
         // Only where it was lost: the square of a rounded root is not marked again
-        Check_text("Only the root", Losses("Sqrt(2)^2"), "0+7: This square root is not a fraction, so it was rounded to " + digits);
+        Check_text("Only the root", Losses("Sqrt(Pi)^2"), "0+8: This square root is not a fraction, so it was rounded to " + digits);
         // An exact root that is too long is rounded for the usual reason
         Check_text("Too long", Losses("Sqrt(4)^(1000/2)"),
                    "0+16: The exact result has more than 120 (N + G) digits, so it was rounded");

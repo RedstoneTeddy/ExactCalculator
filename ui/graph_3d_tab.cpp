@@ -7,6 +7,7 @@
 #include "../graph/curves.hpp"
 #include "../graph/scene_mesh.hpp"
 #include "../graph/view_3d.hpp"
+#include "../language/commands.hpp"
 #include "colors.hpp"
 #include "highlighted_text.hpp"
 
@@ -61,7 +62,8 @@ namespace ui {
                 && a.z_max == b.z_max;
         };
         return this->view == other.view && same_area(this->area, other.area) && same_box(this->box, other.box) && this->grid == other.grid
-            && this->version == other.version && this->function_count == other.function_count && this->busy == other.busy
+            && this->version == other.version && this->implicit_version == other.implicit_version
+            && this->function_count == other.function_count && this->busy == other.busy
             && this->min_step == other.min_step;
     }
 
@@ -69,26 +71,66 @@ namespace ui {
         : console_number(console_number), graph_id(graph_id) {}
 
     bool Graph_3d_tab::Is_busy() const {
-        return this->plotter.Is_busy() || this->picture_export.Is_busy() || this->keys_held || this->slider_panel.Is_playing();
+        return this->Is_calculating() || this->picture_export.Is_busy() || this->keys_held || this->slider_panel.Is_playing();
+    }
+
+    void Graph_3d_tab::Set_inputs(const dGraph::Graph& graph, lang::Console& console) {
+        // Hidden functions are left out (an empty text), so they cost no time. An equation goes to the implicit
+        // plotter, "z = f(x, y)" to the plotter as f(x, y).
+        const std::size_t count = graph.functions.size();
+        std::vector<graph::Function_input> inputs(count);
+        std::vector<std::string> differences(count);
+        std::vector<std::string> relation_errors(count);
+        for (std::size_t i = 0; i < count; i++) {
+            const dGraph::Function& function = graph.functions[i];
+            const std::optional<lang::Relation> relation = lang::Split_relation(function.text);
+            if (relation) {
+                relation_errors[i] = lang::Relation_error(function.text, *relation, true);
+            }
+            if (!function.visible || !relation_errors[i].empty()) {
+                continue;
+            }
+            const graph::Function_input input{function.text, function.t_from, function.t_to, function.u_from,
+                                              function.u_to, function.v_from, function.v_to};
+            if (relation && relation->Is_function_of_xy()) {
+                inputs[i] = input;
+                inputs[i].text = relation->right;
+            } else if (relation) {
+                differences[i] = relation->Difference();
+            } else {
+                inputs[i] = input;
+            }
+        }
+        const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
+        this->plotter.Set_input(inputs, graph.z_from, graph.z_to, variables, graph::Graph_precision(GRAPH_DIGITS));
+        this->plotter.Update();
+        this->implicit.Set_input(differences, variables, graph::Graph_precision(GRAPH_DIGITS));
+        this->implicit.Update();
+
+        this->errors = relation_errors;
+        for (std::size_t i = 0; i < count; i++) {
+            for (const std::vector<std::string>* others : {&this->implicit.Get_errors(), &this->plotter.Get_errors()}) {
+                if (this->errors[i].empty() && i < others->size()) {
+                    this->errors[i] = (*others)[i];
+                }
+            }
+        }
+        this->slider_names = this->plotter.Get_slider_names();
+        this->slider_names.insert(this->slider_names.end(), this->implicit.Get_slider_names().begin(), this->implicit.Get_slider_names().end());
+        std::ranges::sort(this->slider_names);
+        const auto [first, last] = std::ranges::unique(this->slider_names);
+        this->slider_names.erase(first, last);
     }
 
     bool Graph_3d_tab::Draw(lang::Console& console, const std::string& console_title, ImGuiID dock_id) {
+        this->focused = false; // Until Check_close finds the window drawn and focused
         this->used_wheel = false;
         this->keys_held = false;
         dGraph::Graph* graph = console.Find_graph(this->graph_id);
         if (graph == nullptr) {
             return false;
         }
-        // Hidden functions are left out (an empty text), so they cost no time
-        std::vector<graph::Function_input> inputs;
-        for (const dGraph::Function& function : graph->functions) {
-            inputs.push_back(function.visible ? graph::Function_input{function.text, function.t_from, function.t_to, function.u_from,
-                                                                     function.u_to, function.v_from, function.v_to}
-                                              : graph::Function_input{});
-        }
-        this->plotter.Set_input(inputs, graph->z_from, graph->z_to, console.Get_session().Get_variables_snapshot(),
-                                graph::Graph_precision(GRAPH_DIGITS));
-        this->plotter.Update();
+        this->Set_inputs(*graph, console);
 
         ImGui::SetNextWindowDockID(dock_id, ImGuiCond_FirstUseEver);
         if (this->focus_window) {
@@ -101,14 +143,15 @@ namespace ui {
                                       + std::to_string(this->console_number) + "_" + std::to_string(this->graph_id);
         bool canvas_drawn = false;
         if (ImGui::Begin(window_name.c_str(), &open)) {
-            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_W)) {
-                open = false; // Ctrl+W closes the focused tab
+            if (this->Check_close()) {
+                open = false; // Ctrl+W, or "Close tab" in the File menu
             }
             const float panel_width = ImGui::GetFontSize() * 20.0f;
             ImGui::BeginChild("functions", ImVec2(panel_width, 0), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
             // A copy of the variables: a slider gives the console new ones
             const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
             this->Draw_functions(*graph, *variables, console);
+            this->Update_history(*graph);
             ImGui::EndChild();
             ImGui::SameLine();
             this->Draw_canvas(*graph);
@@ -122,9 +165,11 @@ namespace ui {
     }
 
     void Graph_3d_tab::Draw_functions(dGraph::Graph& graph, const lang::Variables& variables, lang::Console& console) {
-        ImGui::TextWrapped("Surfaces z = f(x, y), curves (x(t), y(t), z(t)), or surfaces (x(u, v), y(u, v), z(u, v))");
-        Draw_function_list(graph, variables, this->plotter.Get_errors(), true, this->focus_function);
-        this->slider_panel.Draw(graph, console, this->plotter.Get_slider_names(), !this->plotter.Is_busy());
+        ImGui::TextWrapped("Surfaces z = f(x, y), curves (x(t), y(t), z(t)), surfaces (x(u, v), y(u, v), z(u, v)), or "
+                           "equations like x^2 + y^2 + z^2 = 1");
+        Draw_function_list(graph, variables, this->errors, true, this->focus_function);
+        this->Draw_undo_buttons(graph);
+        this->slider_panel.Draw(graph, console, this->slider_names, !this->Is_calculating());
 
         // The x and y range, from the view
         ImGui::Spacing();
@@ -182,7 +227,9 @@ namespace ui {
                            "written in. Variables and functions of the console can be used; x and y are the variables of "
                            "the graph. A curve is written like a point with three parts, (Cos(t), Sin(t), t/5), with the range of t "
                            "below it. A point that uses u or v is a surface, with the ranges of u and v below it: "
-                           "(Cos(u)*Sin(v), Sin(u)*Sin(v), Cos(v)) is a ball. An empty z field is chosen from the values.");
+                           "(Cos(u)*Sin(v), Sin(u)*Sin(v), Cos(v)) is a ball. An equation with x, y and z is the surface where "
+                           "both sides are equal: x^2 + y^2 + z^2 = 1 is a ball too. An empty z field is chosen from the values "
+                           "(with only equations: like the x range).");
         ImGui::PopStyleColor();
         this->picture_export.Draw_dialog();
     }
@@ -219,7 +266,16 @@ namespace ui {
 
         const std::size_t function_count = graph.functions.size();
         const graph::Grid_3d grid = graph::Get_grid_3d(graph.view_3d);
-        const graph::Box_3d box = graph::Get_scene_box(this->plotter, function_count, grid, graph.view_3d);
+        // With only equations there are no values to choose z from: then z goes like x
+        bool only_equations = false;
+        for (std::size_t function = 0; function < function_count; function++) {
+            if (this->plotter.Is_surface(function) || this->plotter.Is_curve(function) || this->plotter.Is_parametric(function)) {
+                only_equations = false;
+                break;
+            }
+            only_equations = only_equations || this->implicit.Has_surface(function);
+        }
+        const graph::Box_3d box = graph::Get_scene_box(this->plotter, function_count, grid, graph.view_3d, only_equations);
         if (keys.lift != 0) {
             // Shift + Up / Down: the z range of this picture moves, written into the fields (empty ones too), so it stays
             const auto [z_from, z_to] = graph::Lift_z_range(box.z_min, box.z_max, keys.lift, io.DeltaTime);
@@ -227,18 +283,20 @@ namespace ui {
             graph.z_to = graph::Range_end_text(z_to, box.z_max - box.z_min);
         }
         this->plotter.Request(grid, &box);
+        this->implicit.Request(box);
         const int min_step = moving ? graph::Step_while_moving(this->full_pieces) : 1;
-        const Scene_key key{graph.view_3d, area, box, grid, this->plotter.Get_version(), function_count, this->plotter.Is_busy(), min_step};
+        const Scene_key key{graph.view_3d, area, box, grid, this->plotter.Get_version(), this->implicit.Get_version(), function_count,
+                            this->Is_calculating(), min_step};
         bool scene_changed = false;
         if (!this->scene_key || !(*this->scene_key == key) || key.busy) {
             scene_changed = true;
-            this->scene = graph::Build_scene(this->plotter, function_count, grid, graph.view_3d, area, box, min_step);
+            this->scene = graph::Build_scene(this->plotter, function_count, grid, graph.view_3d, area, box, min_step, &this->implicit);
             this->scene_key = key;
             if (min_step == 1) {
                 this->full_pieces = this->scene.size();
             }
         }
-        const bool clean = this->picture_export.Is_picture_frame(!this->plotter.Is_busy(), min, max);
+        const bool clean = this->picture_export.Is_picture_frame(!this->Is_calculating(), min, max);
 
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
         draw_list->PushClipRect(min, max, true);
@@ -289,8 +347,11 @@ namespace ui {
             if (hovered && !dragged) {
                 this->Draw_trace(graph, box, area, draw_list);
             }
-            if (this->plotter.Is_busy()) {
-                const std::string text = std::format("Calculating ... {:.0f} %", this->plotter.Get_progress() * 100.0);
+            if (this->Is_calculating()) {
+                const double progress = this->plotter.Is_busy() && this->implicit.Is_busy()
+                                      ? std::min(this->plotter.Get_progress(), this->implicit.Get_progress())
+                                      : (this->plotter.Is_busy() ? this->plotter.Get_progress() : this->implicit.Get_progress());
+                const std::string text = std::format("Calculating ... {:.0f} %", progress * 100.0);
                 Draw_box_text(draw_list, ImVec2(min.x + pad, max.y - pad - ImGui::GetFontSize()), text);
             }
         }

@@ -44,13 +44,19 @@ namespace {
         Check_text("Sign negative", Exact("Sign(-5/2)"), "-1");
         Check_text("Sign zero", Exact("Sign(0)"), "0");
         Check_text("Sign positive", Exact("Sign(1e-300)"), "1");
-        Check_text("Sign of a rounded number", Exact("Sign(Sqrt(2))"), "~1");
+        Check_text("Sign of a rounded number", Exact("Sign(E)"), "~1");
+        Check_text("Sign of an exact form", Exact("Sign(Sqrt(2) - 1)"), "1");
+        Check_text("Sign close to 0", Exact("Sign(Sqrt(2) - 1414213562373095048801688724209698078569671875376948074/10^54)"), "-1");
         Check_text("Sign of a list", Result("Sign([-3, 0, 2])"), "= [-1, 0, 1]");
         Check_text("Trunc down", Exact("Trunc(27/10)"), "2");
         Check_text("Trunc up", Exact("Trunc(-27/10)"), "-2");
         Check_text("Trunc small", Exact("Trunc(-0.05)"), "0");
         Check_text("Trunc whole", Exact("Trunc(-4)"), "-4");
-        Check_text("Trunc rounded", Exact("Trunc(-Sqrt(2))"), "~-1");
+        Check_text("Trunc rounded", Exact("Trunc(-E)"), "~-2");
+        Check_text("Trunc of an exact form", Exact("Trunc(-Sqrt(2))"), "-1");
+        Check_text("Floor of an exact form", Exact("Floor(Pi * 10^50)"), "314159265358979323846264338327950288419716939937510");
+        Check_text("Round of an exact form", Exact("Round((1 + Sqrt(5))/2)"), "2");
+        Check_text("Frac of an exact form", Exact("Frac(Pi)"), "Pi - 3 (form)");
         Check_text("Frac", Exact("Frac(7/4)"), "3/4");
         Check_text("Frac negative", Exact("Frac(-9/4)"), "-1/4");
         Check_text("Frac whole", Exact("Frac(5)"), "0");
@@ -70,15 +76,17 @@ namespace {
         Check_text("Hypot of fractions", Exact("Hypot(5/13, 12/13)"), "1");
         Check_same("Hypot(1, 1)", "Sqrt(2)");
         Check_same("Hypot(1e-60, 1e-60)", "Sqrt(2) * 1e-60");
-        Check_text("Losses of Hypot", Losses("Hypot(1, 1)"), "0+11: This square root is not a fraction, so it was rounded to 120 (N + G) digits");
+        Check_text("Hypot(1, 1)", Exact("Hypot(1, 1)"), "Sqrt(2) (form)");
+        Check_text("Losses of Hypot", Losses("Hypot(1, E)"), "9+1: E is not a fraction, so it was rounded to 120 (N + G) digits");
 
         Check_text("Deg(0)", Exact("Deg(0)"), "0");
         Check_text("Rad(0)", Exact("Rad(0)"), "0");
-        Check_text("Deg(Pi)", Result("Deg(Pi)"), APPROX + "180");
+        Check_text("Deg(Pi)", Result("Deg(Pi)"), "= 180");
         Check_same("Rad(180)", "Pi");
         Check_same("Deg(1)", "180 / Pi");
         Check_same("Rad(Deg(7/3))", "7/3");
-        Check_text("Sin of degrees", Result("Sin(Rad(30))"), APPROX + "0.5");
+        Check_text("Sin of degrees", Result("Sin(Rad(30))"), "= 0.5");
+        Check_text("Sin of rounded degrees", Result("Sin(Rad(30 + 0 * E))"), APPROX + "0.5");
 
         Check_text("Atan2 on the positive x axis", Exact("Atan2(0, 5)"), "0");
         Check_text("Atan2(0, 0)", Exact("Atan2(0, 0)"), "0");
@@ -147,8 +155,10 @@ namespace {
         Check_text("Den whole", Exact("Den(5)"), "1");
         Check_text("Den small", Exact("Den(1e-5)"), "100000");
         Check_text("Num of a list", Result("Num([1/2, 4/6])"), "= [1, 2]");
-        Check_text("Num of a rounded decimal", Marked_error("Num(Sqrt(2))"),
-                   "Num(Sqrt(2))\n    ^^^^^^^ Num needs a fraction, but this number is a rounded decimal. Fraction(x) finds a fraction close to it.");
+        Check_text("Num of a rounded decimal", Marked_error("Num(Ln(2))"),
+                   "Num(Ln(2))\n    ^^^^^ Num needs a fraction, but this number is a rounded decimal. Fraction(x) finds a fraction close to it.");
+        Check_text("Num of an exact form", Marked_error("Num(Sqrt(2))"),
+                   "Num(Sqrt(2))\n    ^^^^^^^ Num needs a fraction, but Sqrt(2) is not one. Fraction(x) finds a fraction close to it.");
 
         Check_text("Fraction of Pi", Exact("Fraction(Pi, 1000)"), "355/113");
         Check_text("Fraction of Pi, default", Exact("Fraction(Pi)"), "3126535/995207");
@@ -175,7 +185,8 @@ namespace {
         for (const auto& [n, expected] : cases) {
             Check_text("Isprime(" + n + ")", Exact("Isprime(" + n + ")"), expected);
         }
-        Check_text("Isprime of a rounded number", Exact("Isprime(Round(Sqrt(5)))"), "~1");
+        Check_text("Isprime of a rounded number", Exact("Isprime(Round(E))"), "~1");
+        Check_text("Isprime of an exact form", Exact("Isprime(Round(Sqrt(5)))"), "1");
         Check_text("Isprime of a fraction", Marked_error("Isprime(1/2)"), "Isprime(1/2)\n        ^^^ Isprime needs a whole number here");
         Check("Why not exact", Losses("Isprime(2^89 - 1)").contains("the prime test is no proof"));
 
@@ -260,7 +271,8 @@ namespace {
         Check_text("Unique with fractions", Result("Unique([1/2, 0.5, 2/4])"), "= [0.5]");
         Check_text("Count", Exact("Count([1, 2, 1, 1], 1)"), "3");
         Check_text("Count lists", Exact("Count([[1], [1], 1], [1])"), "2");
-        Check_text("Count rounded", Exact("Count([Sqrt(2)], Sqrt(2))"), "~1");
+        Check_text("Count rounded", Exact("Count([E], E)"), "~1");
+        Check_text("Count exact forms", Exact("Count([Sqrt(2), 2/Sqrt(2)], Sqrt(2))"), "2");
         Check_text("Find", Exact("Find([5, 7, 5], 5)"), "0");
         Check_text("Find second", Exact("Find([5, 7, 5], 7)"), "1");
         Check_text("Find nothing", Exact("Find([5, 7], 9)"), "-1");
@@ -352,7 +364,7 @@ namespace {
         Check_same("Sec(10^20)", "1/Cos(10^20)");                   // Far from 0 too
         Check_text("Sec(0) is exact", Exact("Sec(0)"), "1");
         Check_text("Sec(1) is rounded", Exact("Sec(1)").substr(0, 1), "~");
-        Check_text("Cot(Pi/2) is a rounded 0", Exact("Cot(Pi/2)"), "~0e0 (decimal)");
+        Check_text("Cot(Pi/2) is an exact 0", Exact("Cot(Pi/2)"), "0");
         Check_text("Csc(0)", Marked_error("Csc(0)"), "Csc(0)\n    ^ Csc is not defined at 0: Sin(0) is 0");
         Check_text("Cot(0)", Marked_error("Cot(0)"), "Cot(0)\n    ^ Cot is not defined at 0: Sin(0) is 0");
         Check_text("Sec(Pi/2)", Marked_error("Sec(Pi/2)"), "Sec(Pi/2)\n    ^^^^ Sec is not defined here: Cos of this number is 0");

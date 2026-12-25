@@ -48,11 +48,13 @@ namespace ui {
         Variables_window variables_window;
         Help_state help;
 
-        // The "Save session" and "Load session" dialogs of the File menu. They send /save and /load to the console.
-        enum class File_dialog { NONE, SAVE, LOAD };
+        // The "Save session", "Load session" and "Export" dialogs of the File menu. They send /save, /load and
+        // /export to the console.
+        enum class File_dialog { NONE, SAVE, LOAD, EXPORT };
         File_dialog open_dialog = File_dialog::NONE; // Opened in this frame
         std::array<char, 512> dialog_name = {};      // The typed name
         std::vector<std::string> saved_sessions;     // For the load dialog, read when it opens
+        bool export_latex = false;                   // The export dialog: LaTeX, else Markdown
 
         // Closing with unsaved work asks first: "Save", "Don't save" or "Cancel". Closing the window asks for
         // each such tab, one after the other (only when the tabs are not opened again at the next start).
@@ -62,12 +64,35 @@ namespace ui {
         std::optional<int> close_after_save; // The save dialog was opened by "Save": close this tab when it worked
         int dialog_tab = 0;                  // The tab the save and load dialogs work on
 
+        // Closed tabs, the last one last: "Reopen closed tab" (Ctrl+Shift+T) opens them again
+        struct Closed_tab {
+            std::optional<lang::Session_state> console; // A console tab: all of it
+            std::filesystem::path file;
+            bool unsaved = false;
+            std::optional<dGraph::Graph> graph;         // A graph tab: its graph
+            int console_number = 0;                     // The console, or the console of the graph
+        };
+        std::vector<Closed_tab> closed_tabs;
+        // The tab that had the keyboard last: a console, or a graph of it ("Close tab" in the File menu)
+        struct Focused_tab {
+            int console_number = 0;
+            std::optional<int> graph_id;
+        };
+        std::optional<Focused_tab> focused_tab;
+
         Console_tab& New_console();
         Console_tab* Find_tab(int number);
         void Restore_tabs();         // The tabs of the last start, if the setting says so
         void Save_open_tabs();       // For the next start, or nothing (when the setting is off)
         void Ask_before_closing(int number);
         void Close_tab(int number);  // At once, without asking
+        void Remember_closed(Closed_tab closed);
+        void Remember_closed_console(Console_tab& tab);
+        void Reopen_closed_tab();
+        // The tab that had the keyboard last, or null
+        Console_tab* Find_focused_console();
+        Graph_window* Find_focused_graph();
+        void Close_focused_tab();    // Like its x: a console with unsaved work asks first
         void Continue_quitting();    // Asks about the next tab with unsaved work, or closes the window
         void Draw_close_question();
         void Load_file(const std::string& path); // Into the current tab if it is empty, otherwise into a new one

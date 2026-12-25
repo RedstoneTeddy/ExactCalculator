@@ -182,7 +182,7 @@ namespace {
             if (z.Is_zero()) {
                 return true;
             }
-            if (!z.Is_exact() && Log10_size(z) < noise_level) {
+            if (!z.Is_exact_value() && Log10_size(z) < noise_level) {
                 result.noise = true;
                 return true;
             }
@@ -226,14 +226,14 @@ namespace {
                     matrix.At(other, k) = num::Subtract(matrix.At(other, k), num::Multiply(factor, matrix.At(row, k), precision), precision);
                 }
                 // What is left in the pivot column is 0, only as exact as the factor
-                matrix.At(other, column) = factor.Is_exact() ? Complex() : Complex(Number().Not_exact());
+                matrix.At(other, column) = factor.Is_exact_value() ? Complex() : Complex(Number().Not_exact());
             }
             result.pivot_columns.push_back(column);
             row++;
         }
         // Rounding errors where there should be 0
         for (Complex& cell : matrix.cells) {
-            if (!cell.Is_zero() && !cell.Is_exact() && Log10_size(cell) < noise_level) {
+            if (!cell.Is_zero() && !cell.Is_exact_value() && Log10_size(cell) < noise_level) {
                 cell = Complex(Number().Not_exact());
                 result.noise = true;
             }
@@ -252,7 +252,7 @@ namespace {
         const Precision inner = Elimination_precision(context.precision, matrix.rows);
         const Elimination found = Eliminate(matrix, matrix.columns, false, inner, context.cancel);
         if (found.pivot_columns.size() < matrix.rows) {
-            const bool exact = !found.noise && std::ranges::all_of(matrix.cells, [](const Complex& z) { return z.Is_exact(); });
+            const bool exact = !found.noise && std::ranges::all_of(matrix.cells, [](const Complex& z) { return z.Is_exact_value(); });
             return Value(exact ? Number() : Number().Not_exact());
         }
         const Complex determinant = found.swapped ? num::Negate(found.pivot_product) : found.pivot_product;
@@ -326,7 +326,7 @@ namespace {
     Value Rank(std::span<const Value> arguments, fn::Call_context& context) {
         Elimination found;
         const Matrix reduced = Reduced(arguments[0], "Rank", context, found);
-        const bool exact = !found.noise && std::ranges::all_of(reduced.cells, [](const Complex& z) { return z.Is_exact(); });
+        const bool exact = !found.noise && std::ranges::all_of(reduced.cells, [](const Complex& z) { return z.Is_exact_value(); });
         const Number rank = Number::From_int(static_cast<std::int64_t>(found.pivot_columns.size()));
         return Value(exact ? rank : rank.Not_exact());
     }

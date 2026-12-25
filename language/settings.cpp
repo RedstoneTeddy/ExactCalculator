@@ -126,6 +126,7 @@ namespace lang {
         object["font_size"] = settings.font_size;
         object["ui_scale"] = settings.ui_scale;
         object["light_theme"] = settings.light_theme;
+        object["textbook_math"] = settings.textbook_math;
         object["restore_tabs"] = settings.restore_tabs;
         object["recent_sessions"] = settings.recent_sessions;
         return object.dump(4) + "\n";
@@ -145,6 +146,7 @@ namespace lang {
         Read_integer(object, "font_size", FONT_SIZE_RANGE, settings.font_size, problems);
         Read_integer(object, "ui_scale", UI_SCALE_RANGE, settings.ui_scale, problems);
         Read_bool(object, "light_theme", settings.light_theme, problems);
+        Read_bool(object, "textbook_math", settings.textbook_math, problems);
         Read_bool(object, "restore_tabs", settings.restore_tabs, problems);
         if (const auto recent = object.find("recent_sessions"); recent != object.end()) {
             if (!recent->is_array()) {

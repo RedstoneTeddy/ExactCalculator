@@ -71,7 +71,8 @@ namespace graph {
         // The finest step (1, 2, 4, ... COARSEST_STEP_3D) at which every point of the grid that is a multiple of it is
         // done, or nothing. The tab draws the surface with this step.
         std::optional<int> Get_done_step(std::size_t function, const Grid_3d& grid) const;
-        // The points of a curve that are calculated, ordered by t: {x, y, z}, or empty where it has no value
+        // The points of a curve that are calculated, ordered by t: {x, y, z}, one after the other for each item of a
+        // list (Curve_sample), or empty where it has no value. A curve that does not read t has only index 0.
         const std::map<std::int64_t, Sample>* Find_curve(std::size_t function) const;
         // {x, y, z} of a parametric surface at u index i, v index j (0 to PARAM_CELLS), empty where it has no value.
         // Null while it is not calculated.
@@ -103,6 +104,7 @@ namespace graph {
         std::vector<std::shared_ptr<const dLanguage::Node>> t_from;
         std::vector<std::shared_ptr<const dLanguage::Node>> t_to;
         std::vector<std::optional<std::pair<num::Number, num::Number>>> t_ranges;
+        std::vector<bool> curve_fixed; // A curve that does not read t: calculated only at t index 0
         std::vector<bool> parametric;
         std::vector<std::array<std::shared_ptr<const dLanguage::Node>, 4>> uv_ends; // u from, u to, v from, v to
         std::vector<std::optional<std::array<std::pair<num::Number, num::Number>, 2>>> uv_ranges;
@@ -123,7 +125,7 @@ namespace graph {
         std::uint64_t version = 0;
 
         std::vector<std::map<Levels, Level_samples>> samples;        // function -> levels -> (i, j) -> z values
-        std::vector<std::map<std::int64_t, Sample>> curve_samples;   // curve -> index of t -> {x, y, z}
+        std::vector<std::map<std::int64_t, Sample>> curve_samples;   // curve -> index of t -> {x, y, z} per item
         std::vector<Level_samples> param_samples;                    // parametric surface -> (i, j) -> {x, y, z}
         std::vector<Levels> level_order;                               // Old to new use, so the oldest can be dropped
         // After a variable changed (a slider): the points of before, shown where the new ones are not there yet.

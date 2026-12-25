@@ -24,7 +24,8 @@ namespace {
         Check_text("Complex", Result("[[i, 0], [0, 1]] @ [[i, 0], [0, 1]]"), "= [[-1, 0], [0, 1]]");
         Check_text("Same strength as *", Result("2 * [[1, 0], [0, 1]] @ [1, 2] + 1"), "= [3, 5]");
         Check_text("Variables", Result("A = [[1, 1], [1, 0]]"), "= [[1, 1], [1, 0]]");
-        Check_text("Rounded", Result("[[Sqrt(2), 0], [0, 1]] @ [Sqrt(2), 1]"), APPROX + "[2.000000000\xE2\x80\xA6, 1]");
+        Check_text("Exact forms", Result("[[Sqrt(2), 0], [0, 1]] @ [Sqrt(2), 1]"), "= [2, 1]");
+        Check_text("Rounded", Result("[[E, 0], [0, 1]] @ [1/E, 1]"), APPROX + "[1.000000000\xE2\x80\xA6, 1]");
         Check_text("Numbers", Marked_error("2 @ [1, 2]"), "2 @ [1, 2]\n^ @ multiplies matrices and vectors, for numbers use *");
         Check_text("Sizes", Marked_error("[[1, 2], [3, 4]] @ [[1, 2, 3]]"),
                    "[[1, 2], [3, 4]] @ [[1, 2, 3]]\n                   ^^^^^^^^^^^ The matrices do not fit: 2 x 2 and 1 x 3 (the columns "
@@ -48,14 +49,20 @@ namespace {
         Check_text("Inv times A", Result("Inv([[2, 1, 1], [1, 3, 2], [1, 0, 0]]) @ [[2, 1, 1], [1, 3, 2], [1, 0, 0]]"),
                    "= [[1, 0, 0], [0, 1, 0], [0, 0, 1]]");
         Check_text("Inv complex", Result("Inv([[i, 0], [0, 2]])"), "= [[-i, 0], [0, 0.5]]");
-        Check_text("Rounded det", Result("Det([[Sqrt(2), 1], [1, Sqrt(2)]])"), APPROX + "1.000000000\xE2\x80\xA6");
+        Check_text("Exact det", Result("Det([[Sqrt(2), 1], [1, Sqrt(2)]])"), "= 1");
+        Check_text("Rounded det", Result("Det([[E, 1], [1, 1/E]])"), APPROX + "0");
         Check_text("No inverse", Marked_error("Inv([[1, 2], [2, 4]])"),
                    "Inv([[1, 2], [2, 4]])\n    ^^^^^^^^^^^^^^^^ This matrix has no inverse: its determinant is 0");
         Check_text("Not square", Marked_error("Det([[1, 2, 3], [4, 5, 6]])"),
                    "Det([[1, 2, 3], [4, 5, 6]])\n    ^^^^^^^^^^^^^^^^^^^^^^ Det needs a square matrix, this one is 2 x 3");
         Check_text("A number", Marked_error("Det(5)"), "Det(5)\n    ^ Det needs a matrix, like [[1, 2], [3, 4]], not a number");
         // A rounded matrix that should have no inverse: the rounding errors are noise
-        Check_text("Rounded singular", Result("Det([[Sqrt(2), Sqrt(8)], [1, 2]])"), APPROX + "0");
+        Check_text("Rounded singular", Result("Det([[E, 2*E], [1, 2]])"), APPROX + "0");
+        // Roots stay exact through the elimination
+        Check_text("Singular with roots", Result("Det([[Sqrt(2), Sqrt(8)], [1, 2]])"), "= 0");
+        Check_text("Det with roots", Result("Det([[Sqrt(2), 1], [1, Sqrt(3)]])"), "= 1.449489743\xE2\x80\xA6 (Sqrt(6) - 1)");
+        Check_text("Inv with roots", Result("Inv([[Sqrt(2), 1], [1, Sqrt(2)]])"),
+                   "= [[1.414213562\xE2\x80\xA6 (Sqrt(2)), -1], [-1, 1.414213562\xE2\x80\xA6 (Sqrt(2))]]");
     }
 
     void Test_other_functions() {

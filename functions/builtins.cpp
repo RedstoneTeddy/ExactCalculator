@@ -156,8 +156,10 @@ namespace {
         {"Quantile", STATISTICS, 2, 2, Builtin_kind::VALUES, nullptr, "Quantile(list, p)",
          "The value below which the part p (0 to 1) lies: Quantile([1, 2, 3, 4], 0.5) = 2.5"},
 
-        {"Solve", CALCULUS, 3, 3, Builtin_kind::SOLVE, nullptr, "Solve(x=a, b, f)",
-         "An x from a to b where f is 0: Solve(x=1, 2, x^2 - 2) = Sqrt(2)"},
+        {"Solve", CALCULUS, 1, fn::ANY_COUNT, Builtin_kind::SOLVE, nullptr, "Solve(x=a, b, f), Solve(equations)",
+         "An x from a to b where f is 0: Solve(x=1, 2, x^2 - 2) = Sqrt(2). Or equations: Solve(x + y = 3, x - y = 1) = [2, 1]"},
+        {"Roots", CALCULUS, 1, 2, Builtin_kind::ROOTS, nullptr, "Roots(f), Roots(x, f)",
+         "Every x where the polynomial f is 0, also complex ones: Roots(x^2 - 1) = [-1, 1], Roots(x^2 = -4) = [-2i, 2i]"},
         {"Derivative", CALCULUS, 2, 2, Builtin_kind::DERIVATIVE, nullptr, "Derivative(x=a, f)",
          "The slope of f at x = a: Derivative(x=3, x^2) = 6"},
         {"Integral", CALCULUS, 3, 3, Builtin_kind::INTEGRAL, nullptr, "Integral(x=a, b, f)",
@@ -210,7 +212,13 @@ namespace fn {
         if (builtin.kind == Builtin_kind::SUM || builtin.kind == Builtin_kind::PRODUCT) {
             return start + "a list, or 3 arguments: " + std::string(builtin.name) + "(k=a, b, f)";
         }
-        if (builtin.kind == Builtin_kind::SOLVE || builtin.kind == Builtin_kind::DERIVATIVE || builtin.kind == Builtin_kind::INTEGRAL) {
+        if (builtin.kind == Builtin_kind::SOLVE) {
+            return start + "3 arguments, Solve(x=a, b, f), or equations: Solve(x + y = 3, x - y = 1)";
+        }
+        if (builtin.kind == Builtin_kind::ROOTS) {
+            return start + "a polynomial, and the variable first if it has other names: Roots(f), Roots(x, f)";
+        }
+        if (builtin.kind == Builtin_kind::DERIVATIVE || builtin.kind == Builtin_kind::INTEGRAL) {
             return start + Arguments_text(builtin.minimum_arguments) + ": " + std::string(builtin.usage);
         }
         if (builtin.kind == Builtin_kind::LIMIT) {

@@ -27,7 +27,8 @@ namespace graph {
     // (Sqrt(x) left of 0) and where it jumps across the whole area against the way it went (Tan(x), 1/x at 0).
     // y is clamped far outside the area, so huge values still draw a steep line.
     // For a curve (x(t), y(t)) its points along t, whatever the range is. A curve that stays at one place, like
-    // (1, 2), gives a line of one point: it is drawn as a dot.
+    // (1, 2), gives a line of one point: it is drawn as a dot. Lists give one curve (or dot) per item:
+    // ([1, 2, 3], [2, 4, 5]) is three dots.
     std::vector<Polyline> Get_curves(const Plotter& plotter, std::size_t function, const Sample_range& range,
                                      const dGraph::View& view, const Screen_area& area);
 

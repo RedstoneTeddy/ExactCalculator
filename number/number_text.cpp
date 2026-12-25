@@ -86,14 +86,25 @@ namespace {
         return (negative ? " - " : " + ") + number;
     }
 
+    // "Sqrt(2)*i", "(Sqrt(5) - 1)/4*i": i times an exact form (one that is not a fraction)
+    std::string Imaginary_form_text(const num::Exact_form& size) {
+        const std::string text = num::To_input_text(size);
+        return (size.Get_terms().size() == 1 ? text : "(" + text + ")") + "*i";
+    }
+
+    // "i", "3i", "i/2", "3i/4" for a fraction >= 0: reads as (3i)/4, where "3/4i" would read as 3/(4i)
+    std::string Imaginary_fraction_text(const num::Fraction& size) {
+        std::string text = size.numerator == num::BigInt(1) ? "i" : size.numerator.To_text() + "i";
+        if (!num::Is_integer(size)) {
+            text += "/" + size.denominator.To_text();
+        }
+        return text;
+    }
+
     // "1/3 - 2i/3": exact fractions, so it can be typed in again
     std::string Fraction_complex_text(const num::Complex& value) {
         const num::Number& real = value.Get_real();
-        const num::Fraction imaginary = num::Abs(value.Get_imaginary()).Get_fraction();
-        std::string size = imaginary.numerator == num::BigInt(1) ? "i" : imaginary.numerator.To_text() + "i";
-        if (!num::Is_integer(imaginary)) {
-            size += "/" + imaginary.denominator.To_text();
-        }
+        const std::string size = Imaginary_fraction_text(num::Abs(value.Get_imaginary()).Get_fraction());
         const std::string real_text = real.Is_zero() ? "" : num::To_text(real.Get_fraction());
         const bool negative = value.Get_imaginary().Sign() < 0;
         if (real_text.empty()) {
@@ -134,6 +145,8 @@ namespace num {
             if (fraction.numerator.Digit_count() <= limit && fraction.denominator.Digit_count() <= limit) {
                 text += " (" + To_text(fraction) + ")";
             }
+        } else if (output.show_fraction && number.Has_exact_form()) {
+            text += " (" + To_input_text(number.Get_exact_form()) + ")"; // "1.414213562… (Sqrt(2))"
         }
         return output.group_digits ? Group_digits(text) : text;
     }
@@ -200,6 +213,9 @@ namespace num {
         if (number.Is_exact() && number.Is_fraction()) {
             return To_text(number.Get_fraction());
         }
+        if (number.Has_exact_form()) {
+            return To_input_text(number.Get_exact_form());
+        }
         // An exact decimal has every digit it shows; a rounded one N
         const std::int64_t count = number.Is_exact()
             ? std::max<std::int64_t>(1, static_cast<std::int64_t>(number.Get_decimal().mantissa.Digit_count()))
@@ -236,6 +252,8 @@ namespace num {
         };
         if (output.show_fraction && text.find(ELLIPSIS) != std::string::npos && short_fraction(real) && short_fraction(imaginary)) {
             text += " (" + Fraction_complex_text(value) + ")";
+        } else if (output.show_fraction && value.Is_exact_value() && (real.Has_exact_form() || imaginary.Has_exact_form())) {
+            text += " (" + To_input_text(value, precision) + ")";
         }
         return text;
     }
@@ -247,6 +265,14 @@ namespace num {
             return Fraction_complex_text(value);
         }
         const std::string real_text = real.Is_zero() ? "" : To_input_text(real, precision);
+        if (imaginary.Has_exact_form() || (imaginary.Is_exact() && imaginary.Is_fraction())) {
+            const std::string size = imaginary.Has_exact_form() ? Imaginary_form_text(Abs(imaginary).Get_exact_form())
+                                                                : Imaginary_fraction_text(Abs(imaginary).Get_fraction());
+            if (real_text.empty()) {
+                return (imaginary.Sign() < 0 ? "-" : "") + size;
+            }
+            return real_text + (imaginary.Sign() < 0 ? " - " : " + ") + size;
+        }
         return real_text + Imaginary_text(To_input_text(Abs(imaginary), precision), imaginary.Sign() < 0, !real_text.empty());
     }
 }

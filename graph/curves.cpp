@@ -5,6 +5,7 @@
 #include <map>
 
 #include "../utilities/file_handler.hpp"
+#include "evaluation.hpp"
 
 // "Library-private" functions
 namespace {
@@ -20,38 +21,47 @@ namespace {
     }
 
     // The lines of a curve (x(t), y(t)): broken where it has no value, and where two points next to each other in t
-    // (no point can come between them any more) are far apart on the screen: a jump, like (t, 1/t) at t = 0
+    // (no point can come between them any more) are far apart on the screen: a jump, like (t, 1/t) at t = 0.
+    // Each item of a list is a line of its own. A line that stays at one place, like (1, 2), is a dot.
     std::vector<graph::Polyline> Curve_lines(const std::map<std::int64_t, graph::Sample>& points, const dGraph::View& view,
                                              const graph::Screen_area& area) {
         std::vector<graph::Polyline> lines;
-        graph::Polyline line;
-        const auto finish = [&] {
-            const auto same = [&](const graph::Point& point) { return point.x == line[0].x && point.y == line[0].y; };
-            if (line.size() >= 2 && std::ranges::all_of(line, same)) {
-                lines.push_back({line[0]}); // It stays at one place, like (1, 2): a dot
-            } else if (line.size() >= 2) {
-                lines.push_back(std::move(line));
-            }
-            line.clear();
-        };
+        std::size_t items = 0;
+        for (const auto& [index, sample] : points) {
+            items = std::max(items, graph::Curve_item_count(sample, 2));
+        }
+        const bool only_one_t = points.size() == 1; // A curve that does not read t
         const double size = std::max(area.width, area.height);
         const double far = FAR_OUTSIDE * size;
-        std::int64_t last_index = 0;
-        for (const auto& [index, sample] : points) {
-            if (sample.size() != 2) {
-                finish();
-                continue;
+        for (std::size_t item = 0; item < items; item++) {
+            graph::Polyline line;
+            const auto finish = [&] {
+                const auto same = [&](const graph::Point& point) { return point.x == line[0].x && point.y == line[0].y; };
+                if ((line.size() == 1 && only_one_t) || (line.size() >= 2 && std::ranges::all_of(line, same))) {
+                    lines.push_back({line[0]}); // It stays at one place: a dot
+                } else if (line.size() >= 2) {
+                    lines.push_back(std::move(line));
+                }
+                line.clear();
+            };
+            std::int64_t last_index = 0;
+            for (const auto& [index, sample] : points) {
+                if (!graph::Has_curve_item(sample, 2, item)) {
+                    finish();
+                    continue;
+                }
+                const graph::Point point{
+                    std::clamp(graph::To_screen_x(view, area, sample[2 * item]), area.left - far, area.left + area.width + far),
+                    std::clamp(graph::To_screen_y(view, area, sample[2 * item + 1]), area.top - far, area.top + area.height + far)};
+                if (!line.empty() && index - last_index == 1
+                    && std::hypot(point.x - line.back().x, point.y - line.back().y) > size / 2.0) {
+                    finish();
+                }
+                line.push_back(point);
+                last_index = index;
             }
-            const graph::Point point{std::clamp(graph::To_screen_x(view, area, sample[0]), area.left - far, area.left + area.width + far),
-                                     std::clamp(graph::To_screen_y(view, area, sample[1]), area.top - far, area.top + area.height + far)};
-            if (!line.empty() && index - last_index == 1
-                && std::hypot(point.x - line.back().x, point.y - line.back().y) > size / 2.0) {
-                finish();
-            }
-            line.push_back(point);
-            last_index = index;
+            finish();
         }
-        finish();
         return lines;
     }
 }

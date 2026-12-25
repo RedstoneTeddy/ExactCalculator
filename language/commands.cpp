@@ -13,6 +13,7 @@
 #include "../functions/constants.hpp"
 #include "../functions/function_help.hpp"
 #include "../utilities/file_handler.hpp"
+#include "console_export.hpp"
 #include "language_error.hpp"
 #include "parser.hpp"
 #include "session_file.hpp"
@@ -21,6 +22,20 @@
 
 // "Library-private" functions
 namespace {
+    // Whether the text has the name "name" (a text the tokenizer refuses: no, its error is shown elsewhere)
+    bool Reads_name_token(std::string_view text, std::string_view name) {
+        try {
+            for (const dLanguage::Token& token : lang::Tokenize(text)) {
+                if (token.kind == dLanguage::Token_kind::NAME && token.text == name) {
+                    return true;
+                }
+            }
+        } catch (const std::exception&) {
+            // The parser shows the error
+        }
+        return false;
+    }
+
     std::string_view Trimmed(std::string_view text) {
         const std::size_t first = text.find_first_not_of(" \t");
         if (first == std::string_view::npos) {
@@ -237,6 +252,35 @@ namespace {
         Add_info(result, "Saved to " + util::Path_to_text(path) + (replaced ? " (the old file was replaced)" : ""));
     }
 
+    void Run_export(const Arguments& arguments, Command_context& context, Command_result& result) {
+        if (arguments.empty()) {
+            Add_error(result, "Write a name, like /export notes.md (Markdown) or /export notes.tex (LaTeX)");
+            return;
+        }
+        const std::filesystem::path path = lang::Get_export_path(context.sessions_folder, Join_words(arguments));
+        const std::optional<lang::Export_format> format = lang::Export_format_of(path);
+        if (!format) {
+            Add_error(result, "/export writes Markdown (.md) or LaTeX (.tex), not " + util::Path_to_text(path.extension()));
+            return;
+        }
+        const std::string title = context.tab_name == nullptr ? std::string() : *context.tab_name;
+        const std::string text = *format == lang::Export_format::LATEX ? lang::Lines_to_latex(context.lines, title)
+                                                                        : lang::Lines_to_markdown(context.lines, title);
+        std::error_code ignored;
+        const bool replaced = std::filesystem::exists(path, ignored);
+        try {
+            if (path.has_parent_path()) {
+                std::filesystem::create_directories(path.parent_path());
+            }
+            util::Write_file(path, text);
+        } catch (const std::exception& e) {
+            Add_error(result, std::string("Could not export: ") + e.what());
+            return;
+        }
+        Add_info(result, "Exported " + Count_text(context.lines.size(), "line", "lines") + " to " + util::Path_to_text(path)
+                         + (replaced ? " (the old file was replaced)" : ""));
+    }
+
     void Run_load(const Arguments& arguments, Command_context& context, Command_result& result) {
         if (context.file == nullptr) {
             Add_error(result, "This console can not load");
@@ -297,6 +341,25 @@ namespace {
         result.undo = true; // The console has what /undo brings back
     }
 
+    // "x^2, x^3": a point without "()" that reads x (or y in 3D) was meant as several functions. A curve has t, and
+    // with "()" it is clearly a curve.
+    bool Looks_like_several_functions(std::string_view text, bool three_d) {
+        const std::optional<std::vector<lang::Point_part>> parts = lang::Split_point(text);
+        if (!parts || (*parts)[0].start != text.find_first_not_of(" \t")) {
+            return false;
+        }
+        try {
+            for (const dLanguage::Token& token : lang::Tokenize(text)) {
+                if (token.kind == dLanguage::Token_kind::NAME && (token.text == "x" || (three_d && token.text == "y"))) {
+                    return true;
+                }
+            }
+        } catch (const std::exception&) {
+            // The parser shows the error
+        }
+        return false;
+    }
+
     // /graph and /graph3d: the functions are checked here, so a typo shows up in the console at once. Without
     // functions an empty graph opens, to write them in its sidebar.
     void Open_graph(const Arguments& arguments, Command_result& result, bool three_d) {
@@ -309,13 +372,21 @@ namespace {
         }
         bool all_fine = true;
         for (const std::string& text : texts) {
-            // 2D: a relation like x^2 + y^2 = 4 or y < x^2 (section 8.5), each side checked on its own
-            if (const std::optional<lang::Relation> relation = three_d ? std::nullopt : lang::Split_relation(text)) {
-                if (const std::string error = lang::Relation_error(text, *relation); !error.empty()) {
+            // A relation like x^2 + y^2 = 4 or y < x^2 (section 8.5), or x^2 + y^2 + z^2 = 1 in 3D (section 8.9), each
+            // side checked on its own
+            if (const std::optional<lang::Relation> relation = lang::Split_relation(text)) {
+                if (const std::string error = lang::Relation_error(text, *relation, three_d); !error.empty()) {
                     Add_error(result, "In " + text + ":");
                     Add_error(result, error);
                     all_fine = false;
                 }
+                continue;
+            }
+            if (Looks_like_several_functions(text, three_d)) {
+                Add_error(result, "In " + text + ": a \",\" makes points or a curve, like (t, t^2) or [1, 2, 3], [2, 4, 5]");
+                Add_error(result, three_d ? "For several functions use \";\": /graph3d x^2 + y^2; x*y"
+                                          : "For several functions use \";\": /graph x^2; x^3");
+                all_fine = false;
                 continue;
             }
             try {
@@ -389,7 +460,7 @@ namespace {
         void (*run)(const Arguments&, Command_context&, Command_result&);
     };
 
-    const std::array<Command, 15> COMMANDS = {{
+    const std::array<Command, 16> COMMANDS = {{
         {"help", "", "", "Show this help", Run_help},
         {"syntax", "", "", "What you can type: numbers, operators, variables", Run_syntax},
         {"func", "", "[name]", "All functions by category, or the details of one: /func Round", Run_functions},
@@ -402,6 +473,7 @@ namespace {
         {"settings", "", "", "Show the settings of this tab (change them with Ctrl+,)", Run_settings},
         {"save", "", "[name]", "Save this tab: variables, functions, settings, lines", Run_save},
         {"load", "", "[name]", "Load a saved session into this tab; without a name: list them", Run_load},
+        {"export", "", "name.md", "Write the lines of this tab as Markdown (.md) or LaTeX (.tex), with the results as formulas", Run_export},
         {"graph", "", "f(x); g(x)", "Draw functions of x, curves (x(t), y(t)) or relations like x^2 + y^2 = 4 and y < x^2 in a graph tab: /graph x^2; (Cos(t), Sin(t))", Run_graph},
         {"graph3d", "graph3", "f(x, y); ...", "Draw surfaces z = f(x, y), curves (x(t), y(t), z(t)) or surfaces (x(u, v), y(u, v), z(u, v)) in a 3D graph tab: /graph3d x^2 - y^2", Run_graph_3d},
         {"exit", "quit", "", "Close the program", Run_exit},
@@ -547,36 +619,55 @@ namespace lang {
 
     std::optional<std::vector<Point_part>> Split_point(std::string_view text) {
         const std::size_t first = text.find_first_not_of(" \t");
-        const std::size_t last = text.find_last_not_of(" \t");
-        if (first == std::string_view::npos || text[first] != '(' || text[last] != ')') {
+        if (first == std::string_view::npos) {
             return std::nullopt;
         }
-        // The "(" at the start must close at the end, with at least one "," directly inside
-        int depth = 0;
-        std::vector<std::size_t> commas;
-        for (std::size_t i = first; i <= last; i++) {
-            const char c = text[i];
-            if (c == '(' || c == '[') {
-                depth++;
-            } else if (c == ')' || c == ']') {
-                depth--;
-                if (depth == 0 && i != last) {
-                    return std::nullopt; // Like "(a, b) + (c, d)"
+        const std::size_t last = text.find_last_not_of(" \t");
+        // The commas outside of any bracket: "[1, 2], [3, 4]" is a point without its "()"
+        const auto commas_at = [&](std::size_t from, std::size_t to, int inside) -> std::optional<std::vector<std::size_t>> {
+            int depth = 0;
+            std::vector<std::size_t> commas;
+            for (std::size_t i = from; i <= to; i++) {
+                const char c = text[i];
+                if (c == '(' || c == '[') {
+                    depth++;
+                } else if (c == ')' || c == ']') {
+                    depth--;
+                    if (depth < 0 || (inside == 1 && depth == 0 && i != to)) {
+                        return std::nullopt; // Like "(a, b) + (c, d)", or a ")" too many
+                    }
+                } else if (c == ',' && depth == inside) {
+                    commas.push_back(i);
                 }
-            } else if (c == ',' && depth == 1) {
-                commas.push_back(i);
             }
+            if (commas.empty() || depth != 0) {
+                return std::nullopt;
+            }
+            return commas;
+        };
+        std::size_t part_start = first;
+        std::size_t part_end = last + 1;
+        // "(x, y)": the "(" at the start must close at the end, with at least one "," directly inside
+        std::optional<std::vector<std::size_t>> commas;
+        if (text[first] == '(' && text[last] == ')') {
+            commas = commas_at(first, last, 1);
+            part_start = first + 1;
+            part_end = last;
         }
-        if (commas.empty() || depth != 0) {
+        if (!commas) {
+            commas = commas_at(first, last, 0);
+            part_start = first;
+            part_end = last + 1;
+        }
+        if (!commas) {
             return std::nullopt;
         }
         std::vector<Point_part> parts;
-        std::size_t part_start = first + 1;
-        for (const std::size_t comma : commas) {
+        for (const std::size_t comma : *commas) {
             parts.push_back(Point_part{text.substr(part_start, comma - part_start), part_start});
             part_start = comma + 1;
         }
-        parts.push_back(Point_part{text.substr(part_start, last - part_start), part_start});
+        parts.push_back(Point_part{text.substr(part_start, part_end - part_start), part_start});
         return parts;
     }
 
@@ -595,19 +686,11 @@ namespace lang {
     }
 
     bool Relation::Is_function_of_x() const {
-        if (this->kind != Relation_kind::EQUAL || Trimmed(this->left) != "y") {
-            return false;
-        }
-        try {
-            for (const dLanguage::Token& token : lang::Tokenize(this->right)) {
-                if (token.kind == dLanguage::Token_kind::NAME && token.text == "y") {
-                    return false; // y = y^2 + x is a curve of x and y
-                }
-            }
-        } catch (const std::exception&) {
-            // An error: shown as the error of a function of x
-        }
-        return true;
+        return this->kind == Relation_kind::EQUAL && Trimmed(this->left) == "y" && !Reads_name_token(this->right, "y"); // y = y^2 + x is a curve
+    }
+
+    bool Relation::Is_function_of_xy() const {
+        return this->kind == Relation_kind::EQUAL && Trimmed(this->left) == "z" && !Reads_name_token(this->right, "z");
     }
 
     std::string Relation::Difference() const {
@@ -668,7 +751,7 @@ namespace lang {
         return relation;
     }
 
-    std::string Relation_error(std::string_view text, const Relation& relation) {
+    std::string Relation_error(std::string_view text, const Relation& relation, bool three_d) {
         for (const auto& [side, start] : {std::pair(&relation.left, relation.left_start), std::pair(&relation.right, relation.right_start)}) {
             try {
                 lang::Parse(*side);
@@ -676,6 +759,9 @@ namespace lang {
                 const dLanguage::Span span = e.Get_span();
                 return lang::Mark_in_input(text, dLanguage::Span{span.position + start, span.length}, e.what());
             }
+        }
+        if (three_d && relation.kind != Relation_kind::EQUAL) {
+            return "A 3D graph draws only equations, like x^2 + y^2 + z^2 = 1 (a surface), not <, <=, > or >=";
         }
         return "";
     }

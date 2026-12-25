@@ -551,6 +551,48 @@ namespace {
     }
 }
 
+namespace {
+    // Polynomials made of random fraction roots, some of them twice, with a random factor of complex roots: Roots
+    // gives exactly those roots back, the real ones sorted
+    void Test_random_roots() {
+        std::mt19937_64 random(23);
+        std::uniform_int_distribution<int> count(1, 6);
+        std::uniform_int_distribution<int> top(-9, 9);
+        std::uniform_int_distribution<int> bottom(1, 4);
+        std::uniform_int_distribution<int> coin(0, 3);
+        for (int round = 0; round < 25; round++) {
+            std::vector<Rational> roots;
+            std::string polynomial;
+            const int n = count(random);
+            for (int k = 0; k < n; k++) {
+                const Rational root = *Rational::Make(top(random), bottom(random));
+                const int times = coin(random) == 0 ? 2 : 1;
+                for (int t = 0; t < times; t++) {
+                    roots.push_back(root);
+                    // (q x - p) has the root p/q
+                    polynomial += (polynomial.empty() ? "" : " * ") + std::string("(") + To_string(root.denominator) + "*x - ("
+                                + To_string(root.numerator) + "))";
+                }
+            }
+            const bool complex = coin(random) == 0;
+            if (complex) {
+                polynomial += " * (x^2 + 1)"; // The roots -i and i, after the real ones
+            }
+            std::ranges::sort(roots, [](const Rational& a, const Rational& b) {
+                return a.numerator * b.denominator < b.numerator * a.denominator;
+            });
+            const std::string input = "Roots(" + polynomial + ")";
+            for (std::size_t k = 0; k < roots.size(); k++) {
+                Check_text(input + " [" + std::to_string(k) + "]", Calculated(input + "[" + std::to_string(k) + "]"), roots[k].Text());
+            }
+            Check_text(input + " count", Calculated("Len(" + input + ")"), std::to_string(roots.size() + (complex ? 2 : 0)));
+            if (complex) {
+                Check_text(input + " -i", Calculated("Im(" + input + "[" + std::to_string(roots.size()) + "])"), "-1");
+            }
+        }
+    }
+}
+
 std::vector<Test> Get_random_tests() {
     return {
         Make_test("Random: fractions with + - * / % ^", Test_random_fractions),
@@ -559,5 +601,6 @@ std::vector<Test> Get_random_tests() {
         Make_test("Random: typed decimals stay exact", Test_random_decimals),
         Make_test("Random: Det, Inv and Linsolve of whole-number matrices", Test_random_matrices),
         Make_test("Random: Integral and Derivative of polynomials", Test_random_calculus),
+        Make_test("Random: Roots of polynomials with fraction roots", Test_random_roots),
     };
 }

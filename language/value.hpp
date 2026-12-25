@@ -45,7 +45,7 @@ namespace lang {
         const std::vector<Value>& Get_items() const;
         // A real or complex number as a complex number (a real one with the exact imaginary part 0)
         num::Complex Get_complex() const;
-        bool Is_exact() const;           // A list is exact when all its items are
+        bool Is_exact() const;           // Exact value (also an exact form like Sqrt(2)); a list when all its items are
         std::size_t Get_depth() const;   // 0 for a number, 1 for [1, 2], 2 for [[1], 2]
 
     private:

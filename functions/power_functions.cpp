@@ -5,6 +5,7 @@
 #include <optional>
 #include <utility>
 
+#include "../number/series.hpp"
 #include "decimal_tools.hpp"
 #include "real_math.hpp"
 
@@ -38,7 +39,7 @@ namespace {
     }
 
     std::optional<BigInt> Exact_integer_root(const BigInt& value, std::uint64_t n) {
-        BigInt root = fn::Integer_root(value, n);
+        BigInt root = num::Integer_root(value, n);
         if (num::Power(root, n) == value) {
             return root;
         }
@@ -74,6 +75,21 @@ namespace {
             return std::nullopt;
         }
         return Number::From_decimal(Decimal{*root, (decimal.exponent - remainder) / q_signed}, true);
+    }
+
+    // value^(p/q) as an exact form (num::Exact_form), for an exact value > 0: Sqrt(8) = 2*Sqrt(2), 2^(1/2) = Sqrt(2),
+    // Sqrt(Pi^2) = Pi. Nothing when the value is rounded or the result does not fit into a form.
+    std::optional<num::Exact_form> Exact_form_power(const Number& value, const Fraction& ratio, std::int64_t max_digits) {
+        const std::optional<num::Exact_form> form = num::Exact_form_of(value);
+        if (!form || !ratio.denominator.Fits_int64() || !ratio.numerator.Fits_int64()
+            || ratio.denominator > BigInt(static_cast<std::int64_t>(num::MAX_ROOT_INDEX))) {
+            return std::nullopt;
+        }
+        const std::optional<num::Exact_form> root = num::Root(*form, static_cast<std::uint32_t>(ratio.denominator.To_int64()));
+        if (!root) {
+            return std::nullopt;
+        }
+        return num::Power(*root, ratio.numerator.To_int64(), max_digits);
     }
 
     struct Power_result {
@@ -148,9 +164,15 @@ namespace {
 
         if (ratio && ratio->denominator.Fits_int64()) {
             const auto q = static_cast<std::uint64_t>(ratio->denominator.To_int64());
-            if (const std::optional<Number> root = Exact_root(magnitude, q, precision)) {
+            const std::optional<Number> root = magnitude.Has_exact_form() ? std::nullopt : Exact_root(magnitude, q, precision);
+            if (root) {
                 const Number power = num::Power(*root, Number::From_fraction(Fraction{ratio->numerator}, precision), precision);
                 return {with_sign(fn::With_exact(power, power.Is_exact() && exact, precision))};
+            }
+            if (exponent.Is_exact()) {
+                if (const std::optional<num::Exact_form> form = Exact_form_power(magnitude, *ratio, working)) {
+                    return {with_sign(Number::From_exact_form(*form, precision))};
+                }
             }
             if (q <= fn::MAX_ROOT_DEGREE && ratio->numerator.Fits_int64()
                 && Magnitude(ratio->numerator.To_int64()) <= static_cast<std::uint64_t>(fn::MAX_ROOT_POWER)) {

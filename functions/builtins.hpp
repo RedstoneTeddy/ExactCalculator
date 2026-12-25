@@ -25,6 +25,7 @@ namespace fn {
         DERIVATIVE, // exists inside f
         INTEGRAL,
         LIMIT,
+        ROOTS,      // Roots(f), Roots(x, f): all x where the polynomial f is 0 (the evaluator does it)
         COUNT
     };
 

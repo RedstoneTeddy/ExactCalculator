@@ -10,19 +10,21 @@ namespace {
         // ---- Powers, roots and logarithms ----
         {"Sqrt", {{{"x", "a number >= 0"}}},
          "The square root of x: the number that gives x when multiplied by itself.\n"
-         "Exact when x is the square of a fraction: Sqrt(9/4) = 3/2, Sqrt(2^200) = 2^100. Otherwise it is rounded to "
-         "N + G digits: Sqrt(2) = 1.414213562...\n"
+         "Exact when x is the square of a fraction: Sqrt(9/4) = 3/2, Sqrt(2^200) = 2^100. Other roots stay exact as "
+         "roots: Sqrt(8) = 2*Sqrt(2), Sqrt(2)^2 = 2, Sqrt(Pi^2) = Pi. Only a root of a rounded number, or of a number "
+         "above 9.2 * 10^18 that can not be split into primes, is rounded to N + G digits.\n"
          "Sqrt(-4) is an error: a negative number has no real square root. With complex results on (settings) it is "
          "2i. A complex x gives the root with a real part >= 0: Sqrt(3 + 4i) = 2 + i. Sqrt(x) is the same as x^(1/2)."},
         {"Cbrt", {{{"x", "any number"}}},
          "The cube root of x: the number that gives x when taken three times. Cbrt(27/8) = 3/2, and a negative x has "
          "a negative cube root: Cbrt(-8) = -2.\n"
-         "Exact when the root is a fraction, otherwise rounded to N + G digits. The same as Root(3, x)."},
+         "Exact, also when the root is no fraction: Cbrt(16) = 2*Cbrt(2). The same as Root(3, x)."},
         {"Root", {{{"n", "which root: 3 for the cube root"}, {"x", "the number"}}},
          "The n-th root of x, the same as x^(1/n): Root(3, 8) = 2, Root(4, 81/16) = 3/2.\n"
          "A negative x needs an odd n: Root(3, -27) = -3, but Root(2, -4) is an error. n can be any number except 0, "
          "also a fraction: Root(1/2, 3) = 3^2 = 9.\n"
-         "Exact when the root is a fraction, otherwise rounded to N + G digits."},
+         "Exact, also when the root is no fraction (for n up to 1000): Root(4, 4/9) = Sqrt(6)/3, Root(6, 8) = "
+         "Sqrt(2)."},
         {"Exp", {{{"x", "the power of e"}}},
          "e to the power of x, where e = 2.718281828... is Euler's number: Exp(1) = E, Exp(Ln(5)) = 5.\n"
          "Only Exp(0) = 1 is exact, every other result is rounded. Results up to about 10^(10^18) work: Exp(1000000) "
@@ -45,46 +47,55 @@ namespace {
 
         // ---- Trigonometry ----
         {"Sin", {{{"x", "an angle in radians"}}},
-         "The sine of the angle x, in radians (a full circle is 2*Pi): Sin(Pi/2) = 1, Sin(Pi/6) = 0.5.\n"
-         "Only Sin(0) = 0 is exact. For degrees, multiply by Pi/180: Sin(30 * Pi/180) = 0.5.\n"
-         "Pi itself is rounded, so Sin(Pi) gives a rounded 0 (\u2248 0): a result that is only the rounding error of x "
-         "becomes 0. x may have up to 100000 digits before the point."},
+         "The sine of the angle x, in radians (a full circle is 2*Pi): Sin(Pi/2) = 1, Sin(Pi/6) = 1/2.\n"
+         "Exact for 0 and for multiples of Pi/12 and Pi/10 that need no root inside a root: Sin(Pi/4) = Sqrt(2)/2, "
+         "Sin(Pi/12) = (Sqrt(6) - Sqrt(2))/4, Sin(Pi) = 0. Sin(Pi/5) and Sin(1) are rounded. For degrees, use "
+         "Rad: Sin(Rad(30)) = 1/2.\n"
+         "With a rounded x, a result that is only the rounding error of x becomes 0. x may have up to 100000 digits "
+         "before the point."},
         {"Cos", {{{"x", "an angle in radians"}}},
-         "The cosine of the angle x, in radians: Cos(0) = 1, Cos(Pi) = -1, Cos(Pi/3) = 0.5.\n"
-         "Only Cos(0) = 1 is exact. For degrees, multiply by Pi/180. Cos(Pi/2) gives a rounded 0, like Sin(Pi)."},
+         "The cosine of the angle x, in radians: Cos(0) = 1, Cos(Pi) = -1, Cos(Pi/3) = 1/2.\n"
+         "Exact at the same angles as Sin: Cos(Pi/6) = Sqrt(3)/2, Cos(Pi/5) = (1 + Sqrt(5))/4, Cos(Pi/2) = 0. For "
+         "degrees, use Rad."},
         {"Tan", {{{"x", "an angle in radians"}}},
          "The tangent of the angle x, Sin(x) / Cos(x): Tan(Pi/4) = 1.\n"
-         "Only Tan(0) = 0 is exact. Where Cos(x) is 0, like at Pi/2, Tan has no value and gives an error."},
+         "Exact at the same angles as Sin: Tan(Pi/3) = Sqrt(3), Tan(Pi/12) = 2 - Sqrt(3). Where Cos(x) is 0, like at "
+         "Pi/2, Tan has no value and gives an error."},
         {"Sec", {{{"x", "an angle in radians"}}},
          "The secant of the angle x, 1 / Cos(x): Sec(0) = 1, Sec(Pi/3) = 2.\n"
-         "Only Sec(0) = 1 is exact. Where Cos(x) is 0, like at Pi/2, Sec has no value and gives an error."},
+         "Exact at the same angles as Sin: Sec(Pi/4) = Sqrt(2). Where Cos(x) is 0, like at Pi/2, Sec has no value and "
+         "gives an error."},
         {"Csc", {{{"x", "an angle in radians"}}},
          "The cosecant of the angle x, 1 / Sin(x): Csc(Pi/2) = 1, Csc(Pi/6) = 2.\n"
-         "It is never exact. Where Sin(x) is 0, like at 0 and Pi, Csc has no value and gives an error."},
+         "Exact at the same angles as Sin: Csc(Pi/3) = 2*Sqrt(3)/3. Where Sin(x) is 0, like at 0 and Pi, Csc has no "
+         "value and gives an error."},
         {"Cot", {{{"x", "an angle in radians"}}},
-         "The cotangent of the angle x, Cos(x) / Sin(x) = 1 / Tan(x): Cot(Pi/4) = 1, and Cot(Pi/2) = 0 (rounded).\n"
-         "It is never exact. Where Sin(x) is 0, like at 0 and Pi, Cot has no value and gives an error."},
+         "The cotangent of the angle x, Cos(x) / Sin(x) = 1 / Tan(x): Cot(Pi/4) = 1, Cot(Pi/2) = 0.\n"
+         "Exact at the same angles as Sin: Cot(Pi/6) = Sqrt(3). Where Sin(x) is 0, like at 0 and Pi, Cot has no value "
+         "and gives an error."},
         {"Asin", {{{"x", "a number from -1 to 1"}}},
          "The angle from -Pi/2 to Pi/2 (in radians) whose sine is x: Asin(1) = Pi/2, Asin(1/2) = Pi/6.\n"
-         "Only Asin(0) = 0 is exact. Numbers outside -1 to 1 give an error."},
+         "Exact for the values of Sin at its exact angles: Asin(Sqrt(2)/2) = Pi/4. Numbers outside -1 to 1 give an "
+         "error."},
         {"Acos", {{{"x", "a number from -1 to 1"}}},
          "The angle from 0 to Pi (in radians) whose cosine is x: Acos(-1) = Pi, Acos(1/2) = Pi/3.\n"
-         "Only Acos(1) = 0 is exact. Numbers outside -1 to 1 give an error. Close to 1 all digits stay right."},
+         "Exact for the values of Cos at its exact angles: Acos(-Sqrt(3)/2) = 5*Pi/6. Numbers outside -1 to 1 give "
+         "an error. Close to 1 all digits stay right."},
         {"Atan", {{{"x", "any number"}}},
          "The angle from -Pi/2 to Pi/2 (in radians) whose tangent is x: Atan(1) = Pi/4. Works for every x; a big x "
          "gives almost Pi/2.\n"
-         "Only Atan(0) = 0 is exact."},
+         "Exact for the values of Tan at its exact angles: Atan(Sqrt(3)) = Pi/3, Atan(2 - Sqrt(3)) = Pi/12."},
 
         {"Atan2", {{{"y", "the height of the point"}, {"x", "the width of the point"}}},
          "The angle of the point (x, y) from the positive x axis, from -Pi to Pi (in radians). Unlike Atan(y/x) it "
          "knows the quarter: Atan2(1, 1) = Pi/4, Atan2(1, -1) = 3/4 Pi, Atan2(-1, -1) = -3/4 Pi.\n"
-         "y comes first, like in most languages. Atan2(0, 0) = 0, and Atan2(0, x) = 0 is exact for x > 0."},
+         "y comes first, like in most languages. Atan2(0, 0) = 0. Exact at the exact angles of Atan."},
         {"Deg", {{{"x", "an angle in radians"}}},
          "Converts radians to degrees, x * 180 / Pi: Deg(Pi) = 180, Deg(Pi/6) = 30.\n"
-         "Only Deg(0) = 0 is exact, because Pi is rounded."},
+         "Exact for a fraction times Pi (Deg(Pi/12) = 15) and for a fraction (Deg(1) = 180/Pi)."},
         {"Rad", {{{"x", "an angle in degrees"}}},
          "Converts degrees to radians, x * Pi / 180: Rad(180) = Pi. So Sin(Rad(30)) = 1/2 works with degrees.\n"
-         "Only Rad(0) = 0 is exact, because Pi is rounded."},
+         "Exact for a fraction (Rad(45) = Pi/4) and for a fraction times Pi."},
         {"Sinh", {{{"x", "any number"}}},
          "The hyperbolic sine (e^x - e^-x) / 2. Sinh(0) = 0 is exact, all other results are rounded.\n"
          "Close to 0 all digits stay right: Sinh(10^-30) = 1.000...e-30."},
@@ -147,18 +158,18 @@ namespace {
          "Exact when x is."},
         {"Num", {{{"x", "a fraction"}}},
          "The numerator of x as a reduced fraction: Num(6/4) = 3, Num(0.75) = 3, Num(5) = 5.\n"
-         "A rounded decimal like Sqrt(2) has no exact fraction, so that is an error; Fraction(x) finds a fraction "
-         "close to it."},
+         "A number like Sqrt(2) or a rounded decimal has no exact fraction, so that is an error; Fraction(x) finds a "
+         "fraction close to it."},
         {"Den", {{{"x", "a fraction"}}},
          "The denominator of x as a reduced fraction: Den(6/4) = 2, Den(0.75) = 4, Den(5) = 1.\n"
-         "A rounded decimal like Sqrt(2) has no exact fraction, so that is an error; Fraction(x) finds a fraction "
-         "close to it."},
+         "A number like Sqrt(2) or a rounded decimal has no exact fraction, so that is an error; Fraction(x) finds a "
+         "fraction close to it."},
         {"Fraction", {{{"x", "the number"}}, {{"x", "the number"}, {"m", "the biggest allowed denominator"}}},
          "The fraction closest to x whose denominator is at most m (1000000 if m is left out). Fraction(Pi, 1000) = "
          "355/113, Fraction(0.3333333333) = 1/3, Fraction(Sqrt(2), 100) = 140/99.\n"
          "It uses the continued fraction of x, so no fraction with a smaller denominator is closer.\n"
          "The result is exact when x is exact, and also for a rounded x when every value within its N digits has the "
-         "same answer. So Fraction(Sqrt(2)^2) = 2 is exact."},
+         "same answer. So Fraction(Ln(8)/Ln(2)) = 3 is exact."},
         {"Min", {{{"a", "a number"}, {"b", "a number"}, {"...", "more numbers"}}, {{"list", "a list of numbers"}}},
          "The smallest of the numbers: Min(4, -1, 7) = -1. Needs at least 2 numbers, or one list: Min([4, -1, 7]) = -1.\n"
          "The comparison is exact, also between a fraction and a rounded number."},
@@ -362,13 +373,25 @@ namespace {
          "= 2.5."},
 
         // ---- Solving, derivatives and integrals ----
-        {"Solve", {{{"x=a", "the variable and one end of the search"}, {"b", "the other end"}, {"f", "the formula that should be 0"}}},
+        {"Solve", {{{"x=a", "the variable and one end of the search"}, {"b", "the other end"}, {"f", "the formula that should be 0"}},
+                   {{"equations", "one or more equations like x + y = 3, separated by commas"}}},
          "An x from a to b where f is 0: Solve(x=1, 2, x^2 - 2) = Sqrt(2) = 1.414213562... To solve an equation "
          "g = h, solve g - h: Solve(x=0, 1, Cos(x) - x) = 0.739085133...\n"
          "f must have different signs at a and b; then there is a zero between them (if f has no jump). With "
          "several zeros it finds one of them, so make the range small.\n"
          "All N digits are right. The result is exact when the zero is a fraction that makes f exactly 0: "
-         "Solve(x=0, 1, 3*x - 1) = 1/3. Any name works for x (except i)."},
+         "Solve(x=0, 1, 3*x - 1) = 1/3. Any name works for x (except i).\n"
+         "With equations it finds the names without a value: Solve(x + y = 3, x - y = 1) = [2, 1] (the order of the "
+         "alphabet: x, then y). One unknown gives a number: Solve(3*x = 2) = 2/3. Linear equations are solved "
+         "exactly, and Solve says when they have no solution or many. Other equations are solved with Newton's "
+         "method from a few start values; that finds one solution: Solve(x^2 + y^2 = 4, y = x) = [1.414..., 1.414...]."},
+        {"Roots", {{{"f", "a polynomial, or an equation like x^3 = 8"}}, {{"x", "the variable"}, {"f", "a polynomial in x"}}},
+         "Every x where the polynomial f is 0, also the complex ones: Roots(x^2 - 1) = [-1, 1], "
+         "Roots(x^2 + 4) = [-2i, 2i], Roots(x^3 = 8) = [2, -1 - 1.732...i, -1 + 1.732...i].\n"
+         "A root that counts twice is there twice: Roots(x^3 - x^2) = [0, 0, 1]. The real roots come first, from "
+         "small to big. Roots that are fractions are exact, the others are rounded to N digits.\n"
+         "f can have other names with values: Roots(x^2 - a). When f has more than one name without a value, write "
+         "the variable first: Roots(t, t^2 - 2*t)."},
         {"Derivative", {{{"x=a", "the variable and the point"}, {"f", "the formula"}}},
          "The derivative of f at x = a, the slope of its graph there: Derivative(x=3, x^2) = 6, "
          "Derivative(x=0, Sin(x)) = 1.\n"

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -36,6 +37,39 @@ namespace {
         const Rounded_decimal decimal_b = To_decimal(b, digits);
         const Rounded_decimal result = decimal_operation(decimal_a.value, decimal_b.value, digits);
         return Number::From_decimal(result.value, exact && !decimal_a.lost && !decimal_b.lost && !result.lost);
+    }
+
+    // a op b with exact forms, when one of them has a form and both are exact values (number.hpp). Nothing when that
+    // is not so, or when the result does not fit into a form: then the caller rounds, like for any decimal.
+    // The digits come from the digits of a and b; only when a sum cancels digits at the front (Sqrt(2) + 1 - Sqrt(2)
+    // would not, but 1000001*Sqrt(2) - 1414215*Sqrt(1) nearly does), they are calculated again from the form.
+    template <typename FormOperation, typename DecimalOperation>
+    std::optional<Number> Combine_forms(const Number& a, const Number& b, const dNumber::Precision& precision,
+                                        FormOperation form_operation, DecimalOperation decimal_operation, bool can_cancel) {
+        if (!a.Has_exact_form() && !b.Has_exact_form()) {
+            return std::nullopt;
+        }
+        const std::optional<num::Exact_form> form_a = num::Exact_form_of(a);
+        const std::optional<num::Exact_form> form_b = num::Exact_form_of(b);
+        if (!form_a || !form_b) {
+            return std::nullopt;
+        }
+        const std::optional<num::Exact_form> result = form_operation(*form_a, *form_b);
+        const std::int64_t digits = precision.Working_digits();
+        if (!result || result->Longest_coefficient() > digits) {
+            return std::nullopt;
+        }
+        if (const std::optional<Fraction> fraction = result->To_fraction()) {
+            return Number::From_fraction(*fraction, precision);
+        }
+        const Decimal decimal_a = To_decimal(a, digits).value;
+        const Decimal decimal_b = To_decimal(b, digits).value;
+        const Decimal value = decimal_operation(decimal_a, decimal_b, digits).value;
+        const auto top = [](const Decimal& d) { return d.mantissa.Is_zero() ? std::numeric_limits<std::int64_t>::min() : num::Top_digit_position(d); };
+        if (can_cancel && (value.mantissa.Is_zero() || top(value) < std::max(top(decimal_a), top(decimal_b)) - 2)) {
+            return Number::From_exact_form(*result, precision);
+        }
+        return Number::From_exact_form(*result, value);
     }
 
     // The exact value of a number as a fraction. Decimals far from 1 would need huge numbers, so this has a limit.
@@ -246,6 +280,29 @@ namespace num {
         return result;
     }
 
+    Number Number::From_exact_form(const Exact_form& form, const dNumber::Precision& precision) {
+        if (const std::optional<Fraction> fraction = form.To_fraction()) {
+            return From_fraction(*fraction, precision);
+        }
+        const std::int64_t digits = precision.Working_digits();
+        const Decimal value = Evaluate(form, digits);
+        if (form.Longest_coefficient() > digits) {
+            return From_decimal(value, false);
+        }
+        return From_exact_form(form, value);
+    }
+
+    Number Number::From_exact_form(const Exact_form& form, const Decimal& digits) {
+        if (const std::optional<Fraction> fraction = form.To_fraction()) {
+            Number result;
+            result.value = *fraction;
+            return result;
+        }
+        Number result = From_decimal(digits, false);
+        result.form = std::make_shared<const Exact_form>(form);
+        return result;
+    }
+
     Number Number::From_decimal(const Decimal& value, bool exact) {
         // Normalize (without rounding), in case the decimal was not made by Make_decimal: Decimal{10, -1} is 1e0
         const auto digits = std::max<std::int64_t>(1, static_cast<std::int64_t>(value.mantissa.Digit_count()));
@@ -290,6 +347,9 @@ namespace num {
     }
 
     bool Number::Is_integer() const {
+        if (this->form) {
+            return false; // A form is never a whole number: whole numbers are fractions
+        }
         if (this->Is_fraction()) {
             return num::Is_integer(this->Get_fraction());
         }
@@ -310,12 +370,16 @@ namespace num {
         } else {
             result.value = num::Negate(this->Get_decimal());
         }
+        if (this->form) {
+            result.form = std::make_shared<const Exact_form>(num::Negate(*this->form));
+        }
         return result;
     }
 
     Number Number::Not_exact() const {
         Number result = *this;
         result.exact = false;
+        result.form = nullptr;
         return result;
     }
 
@@ -327,19 +391,44 @@ namespace num {
         return value.Sign() < 0 ? Negate(value) : value;
     }
 
+    std::optional<Exact_form> Exact_form_of(const Number& value) {
+        if (value.Has_exact_form()) {
+            return value.Get_exact_form();
+        }
+        if (value.Is_exact() && value.Is_fraction()) {
+            return Exact_form::From_fraction(value.Get_fraction());
+        }
+        return std::nullopt;
+    }
+
     Number Add(const Number& a, const Number& b, const dNumber::Precision& precision) {
+        if (std::optional<Number> result = Combine_forms(a, b, precision,
+                [](const Exact_form& x, const Exact_form& y) { return Add(x, y); },
+                [](const Decimal& x, const Decimal& y, std::int64_t digits) { return Add(x, y, digits); }, true)) {
+            return *result;
+        }
         return Combine(a, b, precision,
             [](const Fraction& x, const Fraction& y) { return Add(x, y); },
             [](const Decimal& x, const Decimal& y, std::int64_t digits) { return Add(x, y, digits); });
     }
 
     Number Subtract(const Number& a, const Number& b, const dNumber::Precision& precision) {
+        if (std::optional<Number> result = Combine_forms(a, b, precision,
+                [](const Exact_form& x, const Exact_form& y) { return Subtract(x, y); },
+                [](const Decimal& x, const Decimal& y, std::int64_t digits) { return Subtract(x, y, digits); }, true)) {
+            return *result;
+        }
         return Combine(a, b, precision,
             [](const Fraction& x, const Fraction& y) { return Subtract(x, y); },
             [](const Decimal& x, const Decimal& y, std::int64_t digits) { return Subtract(x, y, digits); });
     }
 
     Number Multiply(const Number& a, const Number& b, const dNumber::Precision& precision) {
+        if (std::optional<Number> result = Combine_forms(a, b, precision,
+                [](const Exact_form& x, const Exact_form& y) { return Multiply(x, y); },
+                [](const Decimal& x, const Decimal& y, std::int64_t digits) { return Multiply(x, y, digits); }, false)) {
+            return *result;
+        }
         return Combine(a, b, precision,
             [](const Fraction& x, const Fraction& y) { return Multiply(x, y); },
             [](const Decimal& x, const Decimal& y, std::int64_t digits) { return Multiply(x, y, digits); });
@@ -348,6 +437,11 @@ namespace num {
     Number Divide(const Number& a, const Number& b, const dNumber::Precision& precision) {
         if (b.Is_zero()) {
             throw std::runtime_error("Division by zero");
+        }
+        if (std::optional<Number> result = Combine_forms(a, b, precision,
+                [](const Exact_form& x, const Exact_form& y) { return Divide(x, y); },
+                [](const Decimal& x, const Decimal& y, std::int64_t digits) { return Divide(x, y, digits); }, false)) {
+            return *result;
         }
         return Combine(a, b, precision,
             [](const Fraction& x, const Fraction& y) { return Divide(x, y); },
@@ -409,6 +503,15 @@ namespace num {
         }
         const std::int64_t count = To_exact_fraction(exponent, precision).numerator.To_int64();
 
+        if (base.Has_exact_form() && exponent.Is_exact()) {
+            const std::int64_t working = precision.Working_digits();
+            if (const std::optional<Exact_form> form = Power(base.Get_exact_form(), count, working)) {
+                if (const std::optional<Fraction> fraction = form->To_fraction()) {
+                    return Number::From_fraction(*fraction, precision);
+                }
+                return Number::From_exact_form(*form, precision); // Digits from the form: no error from the rounded base
+            }
+        }
         if (base.Is_fraction()) {
             const std::optional<Fraction> result = Exact_power(base.Get_fraction(), count, precision.Working_digits());
             if (result) {
@@ -420,6 +523,15 @@ namespace num {
     }
 
     int Compare(const Number& a, const Number& b) {
+        if (a.Has_exact_form() || b.Has_exact_form()) {
+            // Exactly: the sign of the difference. Its digits are right also when a and b are very close.
+            const std::optional<Exact_form> form_a = Exact_form_of(a);
+            const std::optional<Exact_form> form_b = Exact_form_of(b);
+            const std::optional<Exact_form> difference = form_a && form_b ? Subtract(*form_a, *form_b) : std::nullopt;
+            if (difference) {
+                return difference->Is_zero() ? 0 : Evaluate(*difference, 5).mantissa.Sign();
+            }
+        }
         if (a.Is_fraction() && b.Is_fraction()) {
             return Compare(a.Get_fraction(), b.Get_fraction());
         }

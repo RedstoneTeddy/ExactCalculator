@@ -23,8 +23,22 @@ namespace graph {
     void Add_sample_values(const lang::Value& value, Sample& sample);
     // Every number of "value" as it is (for the exact place of a marker)
     void Add_exact_numbers(const lang::Value& value, std::vector<num::Number>& numbers);
-    // One coordinate of a curve: a list or a complex number has no place on a curve
+    // One coordinate of a parametric surface: a list or a complex number has no place on it
     std::optional<double> Single_coordinate(const lang::Value& value);
+
+    // The points of a curve at one t, from the values of its parts: {x, y} (or {x, y, z}) for each item, one after
+    // the other. A part that is a list gives one point per item: ([1, 2, 3], [2, 4, 5]) is three points; a number
+    // goes with every item. NaN in an item without a real value. Empty when no item has a value, or when the lists
+    // have different lengths.
+    Sample Curve_sample(const std::vector<lang::Value>& parts);
+    // How many points a curve sample has, and whether point "item" has a value. "dimensions" is 2 or 3.
+    std::size_t Curve_item_count(const Sample& sample, std::size_t dimensions);
+    bool Has_curve_item(const Sample& sample, std::size_t dimensions, std::size_t item);
+
+    // Whether the trees read "name", also inside user functions they call. A curve that does not read t is the same
+    // at every t: it is calculated only once.
+    bool Reads_name(const std::vector<std::shared_ptr<const dLanguage::Node>>& trees, const lang::Variables& variables,
+                    const std::string& name);
 
     // t = from + (to - from) * index / end, exact when the ends are
     num::Number Curve_t(const std::pair<num::Number, num::Number>& range, std::int64_t index, std::int64_t end,

@@ -60,6 +60,17 @@ namespace {
         return std::nullopt;
     }
 
+    // Solve and Roots (in any case) take equations as arguments: Solve(x + y = 3, x - y = 1)
+    bool Takes_equations(std::string_view name) {
+        const auto same = [&](std::string_view other) {
+            return std::ranges::equal(name, other, [](char a, char b) {
+                const auto lower = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+                return lower(a) == lower(b);
+            });
+        };
+        return same("solve") || same("roots");
+    }
+
     bool Starts_a_value(Token_kind kind) {
         return kind == Token_kind::NUMBER || kind == Token_kind::NAME || kind == Token_kind::LEFT_PAREN
             || kind == Token_kind::LEFT_BRACKET;
@@ -211,16 +222,27 @@ namespace {
             return Make_node(Node_kind::DEFINE, Operation::NONE, head->text, std::move(children), span, define.span);
         }
 
-        Node_pointer Parse_expression() {
+        // "equation": an argument of Solve or Roots, where "x^2 = 2" is an equation (see Parse_assignment)
+        Node_pointer Parse_expression(bool equation = false) {
             const Nesting_guard guard(*this, this->Current().span);
-            return this->Parse_assignment();
+            return this->Parse_assignment(equation);
         }
 
         // x = value. Right to left, so "x = y = 3" gives both the value 3.
-        Node_pointer Parse_assignment() {
+        // In an equation the left side may be more than a name: "x + y = 3" is the comparison x + y == 3, which Solve
+        // and Roots read as an equation. "x = 3" stays an assignment node; they read that as an equation too.
+        Node_pointer Parse_assignment(bool equation) {
             Node_pointer left = this->Parse_binary_level(0);
             if (this->Current().kind != Token_kind::ASSIGN) {
                 return left;
+            }
+            if (equation && left->kind != Node_kind::NAME) {
+                const Span operator_span = this->Advance().span;
+                Node_pointer right = this->Parse_binary_level(0);
+                if (this->Current().kind == Token_kind::ASSIGN) {
+                    throw Language_error("An equation has only one =", this->Current().span);
+                }
+                return Make_binary(Operation::EQUAL, std::move(left), std::move(right), operator_span);
             }
             const Token assign = this->Advance();
             // x[1][0] = 5: the indices, outermost first, and the variable under them
@@ -384,13 +406,13 @@ namespace {
         // name(arguments). The name token was already read.
         Node_pointer Parse_call(const Token& name) {
             const Token opening = this->Advance();
-            std::vector<Node_pointer> arguments = this->Parse_items(opening, Token_kind::RIGHT_PAREN);
+            std::vector<Node_pointer> arguments = this->Parse_items(opening, Token_kind::RIGHT_PAREN, Takes_equations(name.text));
             const Span span = dLanguage::Join(name.span, this->Advance().span);
             return Make_node(Node_kind::CALL, Operation::NONE, name.text, std::move(arguments), span, name.span);
         }
 
         // "a, b, c" up to the closing bracket, which is not read. Empty is allowed: f(), [].
-        std::vector<Node_pointer> Parse_items(const Token& opening, Token_kind closing_kind) {
+        std::vector<Node_pointer> Parse_items(const Token& opening, Token_kind closing_kind, bool equations = false) {
             const Nesting_guard guard(*this, opening.span);
             std::vector<Node_pointer> items;
             if (this->Current().kind == closing_kind) {
@@ -400,7 +422,7 @@ namespace {
                 if (this->Current().kind == Token_kind::COMMA || this->Current().kind == closing_kind) {
                     throw Language_error("Expected a number here", this->Current().span);
                 }
-                items.push_back(this->Parse_expression());
+                items.push_back(this->Parse_expression(equations));
                 if (this->Current().kind == closing_kind) {
                     return items;
                 }

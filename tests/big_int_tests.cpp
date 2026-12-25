@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../number/big_int.hpp"
+#include "../number/limb_math.hpp"
 
 // Tests for number/big_int: the digit math that fractions and decimals are built on
 
@@ -302,6 +303,72 @@ namespace {
 
 
 namespace {
+    // Fast multiplication and division (number/limb_math.hpp) against the school method and long division
+    num::Limbs Random_limbs(std::mt19937_64& random, std::size_t count, bool all_nines) {
+        num::Limbs limbs(count);
+        for (std::uint32_t& limb : limbs) {
+            limb = all_nines ? 999'999'999u : static_cast<std::uint32_t>(random() % 1'000'000'000u);
+        }
+        while (!limbs.empty() && limbs.back() == 0) {
+            limbs.back() = 1;
+        }
+        return limbs;
+    }
+
+    void Test_random_fast_multiply(std::mt19937_64& random) {
+        const std::vector<std::size_t> sizes{1, 2, 17, 18, 19, 50, 127, 128, 129, 300, 777, 1499, 1500, 1501};
+        for (int round = 0; round < 40; round++) {
+            const std::size_t size_a = sizes[random() % sizes.size()];
+            const std::size_t size_b = round % 4 == 0 ? sizes[random() % sizes.size()] / 3 + 1 : sizes[random() % sizes.size()];
+            const bool nines = round % 5 == 0;
+            const num::Limbs a = Random_limbs(random, size_a, nines);
+            const num::Limbs b = Random_limbs(random, size_b, nines);
+            const num::Limbs school = num::Multiply_school(a, b);
+            const std::string name = std::to_string(size_a) + " x " + std::to_string(size_b) + (nines ? " (all 999999999)" : "");
+            Check(name + ": Karatsuba", num::Multiply_karatsuba(a, b) == school);
+            Check(name + ": NTT", num::Multiply_ntt(a, b) == school);
+            Check(name + ": the best one", num::Multiply_limbs(a, b) == school);
+        }
+        Check("Zero", num::Multiply_ntt({}, {5}).empty() && num::Multiply_karatsuba({}, Random_limbs(random, 40, false)).empty());
+    }
+
+    void Test_random_fast_divide(std::mt19937_64& random) {
+        const std::vector<std::size_t> sizes{2, 3, 20, 119, 120, 121, 150, 400, 1200, 2000};
+        for (int round = 0; round < 40; round++) {
+            const std::size_t size_v = sizes[random() % sizes.size()];
+            const std::size_t size_q = sizes[random() % sizes.size()];
+            const bool nines = round % 5 == 0;
+            const num::Limbs v = Random_limbs(random, size_v, nines);
+            // u = q v + r with a known q and r < v
+            const num::Limbs q = Random_limbs(random, size_q, nines);
+            num::Limbs r = Random_limbs(random, size_v, false);
+            num::Limbs ignored;
+            num::Limbs smaller;
+            num::Divide_limbs(r, v, ignored, smaller); // r mod v
+            r = smaller;
+            BigInt u = BigInt::From_limbs(false, num::Multiply_limbs(q, v)) + BigInt::From_limbs(false, r);
+            if (round % 7 == 0) {
+                r.clear(); // An exact division
+                u = BigInt::From_limbs(false, num::Multiply_limbs(q, v));
+            }
+            const std::string name = std::to_string(u.Get_limbs().size()) + " / " + std::to_string(size_v) + (nines ? " (all 999999999)" : "");
+            num::Limbs quotient;
+            num::Limbs remainder;
+            num::Divide_newton(u.Get_limbs(), v, quotient, remainder);
+            Check(name + ": Newton", quotient == q && remainder == r);
+            num::Divide_long(u.Get_limbs(), v, quotient, remainder);
+            Check(name + ": long division", quotient == q && remainder == r);
+            num::Divide_limbs(u.Get_limbs(), v, quotient, remainder);
+            Check(name + ": the best one", quotient == q && remainder == r);
+        }
+        num::Limbs quotient;
+        num::Limbs remainder;
+        num::Divide_newton({5, 1}, Random_limbs(random, 100, false), quotient, remainder);
+        Check("Smaller than the divisor", quotient.empty() && remainder == num::Limbs{5, 1});
+    }
+}
+
+namespace {
     // The digit helpers against plain division by powers of ten and against the text
     void Test_random_digit_helpers(std::mt19937_64& random) {
         for (int i = 0; i < 1000; i++) {
@@ -377,5 +444,7 @@ std::vector<Test> Get_big_int_tests() {
         Make_random_test("BigInt: random digit helpers against division", Test_random_digit_helpers),
         Make_random_test("BigInt: random order and gcd", Test_random_order_and_gcd),
         Make_random_test("BigInt: random powers against multiplying", Test_random_power),
+        Make_random_test("BigInt: Karatsuba and NTT against the school method", Test_random_fast_multiply),
+        Make_random_test("BigInt: Newton division against long division", Test_random_fast_divide),
     };
 }

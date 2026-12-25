@@ -98,7 +98,7 @@ namespace {
     Complex Finish_as(const Complex& z, Call_context& context, std::string_view what) {
         const Number real = fn::Round_to_precision(z.Get_real(), context.precision);
         const Number imaginary = fn::Round_to_precision(z.Get_imaginary(), context.precision);
-        if (!real.Is_exact() || !imaginary.Is_exact()) {
+        if (!real.Is_exact_value() || !imaginary.Is_exact_value()) {
             context.loss_reason = fn::Not_a_fraction_reason(what, context.precision);
         }
         return Complex(real, imaginary);

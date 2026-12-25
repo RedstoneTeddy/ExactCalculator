@@ -55,6 +55,10 @@ namespace fn {
         if (value.Is_fraction()) {
             return num::Fraction_to_decimal(value.Get_fraction(), digits).value;
         }
+        // An exact form gives as many digits as wanted, not only the ones the number keeps
+        if (value.Has_exact_form() && digits > static_cast<std::int64_t>(value.Get_decimal().mantissa.Digit_count())) {
+            return num::Evaluate(value.Get_exact_form(), digits);
+        }
         return Round_d(value.Get_decimal(), digits);
     }
 

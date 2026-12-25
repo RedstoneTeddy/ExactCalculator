@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "../functions/constants.hpp"
+#include "../functions/decimal_tools.hpp"
+#include "../functions/real_math.hpp"
 #include "../functions/trig_math.hpp"
 #include "calculation_tools.hpp"
 
@@ -56,6 +58,17 @@ namespace {
             Check(std::format("Pi with {} digits", digits), Same_digits(long_pi, pi) >= digits - 1);
         }
         Check("E is Exp(1)", Same_digits(fn::E(1500, nullptr), To_decimal(Value("Exp(1)", Precision{1480, 20}), 1500)) >= 1499);
+        // The constants come from series summed by binary splitting; here they meet other ways to the same number
+        const std::int64_t many = 1500;
+        const Decimal half{num::BigInt(5), -1};
+        const Decimal third = fn::Divide_d(fn::Whole(1), fn::Whole(3), many + 20);
+        const Decimal quarter_pi = fn::Add_d(fn::Atan_of_decimal(half, many + 10, nullptr), fn::Atan_of_decimal(third, many + 10, nullptr), many + 10);
+        Check("Pi is 4 * (Atan(1/2) + Atan(1/3))", Same_digits(fn::Pi(many, nullptr), fn::Multiply_d(quarter_pi, fn::Whole(4), many)) >= many - 1);
+        const Decimal ln_2 = fn::Ln_of_decimal(fn::Whole(2), many + 10, nullptr); // By Newton's method with Exp
+        Check("Ln2 is Ln(2) by Newton", Same_digits(fn::Ln2(many, nullptr), ln_2) >= many - 1);
+        const Decimal ln_10 = fn::Add_d(fn::Ln_of_decimal(Decimal{num::BigInt(25), -1}, many + 10, nullptr),
+                                        fn::Multiply_d(ln_2, fn::Whole(2), many + 10), many + 10); // ln(2.5) + 2 ln(2)
+        Check("Ln10 is Ln(2.5) + 2 Ln(2)", Same_digits(fn::Ln10(many, nullptr), ln_10) >= many - 1);
     }
 
     void Test_exact_results() {
@@ -63,22 +76,38 @@ namespace {
             {"Sin(0)", "0"}, {"Cos(0)", "1"}, {"Tan(0)", "0"}, {"Asin(0)", "0"}, {"Acos(1)", "0"}, {"Atan(0)", "0"},
             {"Sin(2 - 2)", "0"}, {"C", "299792458"}, {"C^2", "89875517873681764"},
             // A rounded 0 stays rounded
-            {"Cos(0 * Pi)", "~1"},
+            {"Cos(0 * E)", "~1"}, {"Cos(0 * Pi)", "1"},
+            // Exact values at multiples of Pi (exact forms)
+            {"Sin(Pi)", "0"}, {"Cos(Pi)", "-1"}, {"Sin(Pi/6)", "1/2"}, {"Cos(Pi/3)", "1/2"}, {"Tan(Pi/4)", "1"},
+            {"Sin(Pi/4)", "Sqrt(2)/2 (form)"}, {"Cos(5*Pi/6)", "-Sqrt(3)/2 (form)"}, {"Tan(Pi/3)", "Sqrt(3) (form)"},
+            {"Sin(-Pi/3)", "-Sqrt(3)/2 (form)"}, {"Cos(Pi/12)", "(Sqrt(2) + Sqrt(6))/4 (form)"}, {"Tan(Pi/12)", "2 - Sqrt(3) (form)"},
+            {"Cos(Pi/5)", "(1 + Sqrt(5))/4 (form)"}, {"Sin(Pi/10)", "(Sqrt(5) - 1)/4 (form)"}, {"Cos(2*Pi/5)", "(Sqrt(5) - 1)/4 (form)"},
+            {"Sin(1001*Pi/6)", "1/2"}, {"Cos(-7*Pi/4)", "Sqrt(2)/2 (form)"}, {"Sec(Pi/4)", "Sqrt(2) (form)"},
+            {"Csc(Pi/6)", "2"}, {"Cot(Pi/6)", "Sqrt(3) (form)"}, {"Sin(10^30 * Pi)", "0"},
+            {"Asin(1/2)", "Pi/6 (form)"}, {"Asin(-1)", "-Pi/2 (form)"}, {"Acos(-1)", "Pi (form)"}, {"Acos(0)", "Pi/2 (form)"},
+            {"Acos(-Sqrt(3)/2)", "5*Pi/6 (form)"}, {"Asin((Sqrt(5) - 1)/4)", "Pi/10 (form)"}, {"Atan(1)", "Pi/4 (form)"},
+            {"Atan(-Sqrt(3))", "-Pi/3 (form)"}, {"Atan(2 - Sqrt(3))", "Pi/12 (form)"}, {"Atan2(1, -1)", "3*Pi/4 (form)"},
+            {"Atan2(-1, 0)", "-Pi/2 (form)"}, {"Atan2(-Sqrt(3), -1)", "-2*Pi/3 (form)"}, {"Rad(180)", "Pi (form)"},
+            {"Deg(Pi/6)", "30"}, {"Rad(45)", "Pi/4 (form)"}, {"Deg(1)", "180/Pi (form)"},
         };
         for (const auto& [input, expected] : cases) {
             Check_text(input, Exact(input), expected);
         }
         Check_text("G", Exact("G"), "~66743e-15 (decimal)");
         Check_text("U", Exact("U"), "~166053906892e-38 (decimal)");
-        Check("Pi is rounded", Result("Pi").starts_with(APPROX));
+        Check_text("Pi is exact", Result("Pi"), "= 3.141592654\xE2\x80\xA6 (Pi)");
         Check("Sin(1) is rounded", Result("Sin(1)").starts_with(APPROX));
-        Check_text("Cos(Pi)", Result("Cos(Pi)"), APPROX + "-1");
-        Check_text("Sin(Pi/6)", Result("Sin(Pi/6)"), APPROX + "0.5");
-        Check_text("Tan(Pi/4)", Result("Tan(Pi/4)"), APPROX + "1");
+        Check("Sin(Pi/5) is rounded (a root in a root)", Result("Sin(Pi/5)").starts_with(APPROX));
+        Check("Sin(Pi/7) is rounded", Result("Sin(Pi/7)").starts_with(APPROX));
+        Check("Sin(Pi^2) is rounded", Result("Sin(Pi^2)").starts_with(APPROX));
+        Check_text("Cos(Pi)", Result("Cos(Pi)"), "= -1");
+        Check_text("Sin(Pi/6)", Result("Sin(Pi/6)"), "= 0.5");
+        Check_text("Tan(Pi/4)", Result("Tan(Pi/4)"), "= 1");
+        Check_same("Sin(Pi/7)", "Sin(Pi/7 + 2*Pi)", DEFAULT, 118);
     }
 
     void Test_rounded_and_why() {
-        Check_text("Pi", Losses("Pi"), "0+2: Pi" + WHY_DIGITS);
+        Check_text("Pi", Losses("Pi"), "");
         Check_text("E", Losses("2 * E"), "4+1: E" + WHY_DIGITS);
         Check_text("G", Losses("2 * G"), "4+1: G is a measured constant (not exact)");
         Check_text("U", Losses("U"), "0+1: U is a measured constant (not exact)");
@@ -86,25 +115,33 @@ namespace {
         Check_text("Sin", Losses("Sin(1)"), "0+6: Sin of a number other than 0" + WHY_DIGITS);
         Check_text("Cos", Losses("Cos(1)"), "0+6: Cos of a number other than 0" + WHY_DIGITS);
         Check_text("Tan", Losses("Tan(1)"), "0+6: Tan of a number other than 0" + WHY_DIGITS);
-        Check_text("Asin", Losses("Asin(1)"), "0+7: Asin of a number other than 0" + WHY_DIGITS);
-        Check_text("Acos", Losses("Acos(0)"), "0+7: Acos of a number other than 1" + WHY_DIGITS);
-        Check_text("Atan", Losses("Atan(1)"), "0+7: Atan of a number other than 0" + WHY_DIGITS);
-        // Only where it was lost: Sin of the rounded Pi is not marked again
-        Check_text("Only Pi", Losses("Sin(Pi)"), "4+2: Pi" + WHY_DIGITS);
-        Check_text("Every place", Losses("Pi + Pi"), "0+2: Pi" + WHY_DIGITS + " | 5+2: Pi" + WHY_DIGITS);
+        Check_text("Asin", Losses("Asin(1/3)"), "0+9: Asin of a number other than 0" + WHY_DIGITS);
+        Check_text("Acos", Losses("Acos(1/3)"), "0+9: Acos of a number other than 1" + WHY_DIGITS);
+        Check_text("Atan", Losses("Atan(2)"), "0+7: Atan of a number other than 0" + WHY_DIGITS);
+        Check_text("Exact angles", Losses("Asin(1) + Acos(0) + Atan(1) + Sin(Pi/4)"), "");
+        Check_text("Angle without a form", Losses("Sin(Pi/5)"),
+                   "0+9: Sin of this number can not be written with fractions, roots and Pi, so it was rounded to 120 (N + G) digits");
+        // Only where it was lost: Sin of the rounded E is not marked again
+        Check_text("Only E", Losses("Sin(E)"), "4+1: E" + WHY_DIGITS);
+        Check_text("Every place", Losses("E + E"), "0+1: E" + WHY_DIGITS + " | 4+1: E" + WHY_DIGITS);
+        Check_text("No form", Losses("1/(1 + Pi)"), "0+10: The exact result can not be written with fractions, roots and Pi "
+                                                    "(or it would be too long), so it was rounded to 120 (N + G) digits");
     }
 
     void Test_noise_rule() {
-        // Pi is rounded, so Sin(Pi) is only the rounding error of Pi: it becomes a rounded 0
-        for (const std::string input : {"Sin(Pi)", "Sin(2*Pi)", "Sin(-Pi)", "Cos(Pi/2)", "Cos(3*Pi/2)", "Tan(Pi)",
-                                        "Sin(1000*Pi)", "Sin(10^30 * Pi)"}) {
-            const Number value = Value(input);
+        // p is a rounded Pi (E/E is a rounded 1), so Sin(p) is only the rounding error of Pi: it becomes a rounded 0.
+        // (Pi itself is exact: Sin(Pi) = 0, see Test_exact_results.)
+        for (const std::string input : {"Sin(p)", "Sin(2*p)", "Sin(-p)", "Cos(p/2)", "Cos(3*p/2)", "Tan(p)",
+                                        "Sin(1000*p)", "Sin(10^30 * p)"}) {
+            Session session(SEED);
+            session.Calculate("p = Pi * E / E", DEFAULT);
+            const Number value = session.Calculate(input, DEFAULT).value.Get_number();
             Check(input + " is 0", value.Is_zero());
-            Check(input + " is rounded", !value.Is_exact());
-            Check_text(input + " shown", Result(input), APPROX + "0");
+            Check(input + " is rounded", !value.Is_exact_value());
         }
         Check_text("Tan(Pi/2)", Marked_error("Tan(Pi/2)"), "Tan(Pi/2)\n    ^^^^ Tan is not defined here: Cos of this number is 0");
         Check("Tan(-5*Pi/2)", Marked_error("Tan(-5*Pi/2)").contains("Tan is not defined here"));
+        Check("Cot(Pi)", Marked_error("Cot(Pi)").contains("Cot is not defined here: Sin of this number is 0"));
         // Not noise: a small result of a rounded x that is still bigger than |x| * 10^-N
         Check_near("Sin(Pi + 10^-50)", Value("Sin(Pi + 10^-50)").To_double(), -1e-50, 1e-12);
         Check_near("Sin(Sqrt(2) * 10^-60)", Value("Sin(Sqrt(2) * 10^-60)").To_double(), std::numbers::sqrt2 * 1e-60, 1e-12);

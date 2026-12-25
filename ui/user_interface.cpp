@@ -9,6 +9,7 @@
 #include "imgui/imgui_impl_glfw.h"
 #include "imgui/imgui_impl_opengl3.h"
 
+#include "../language/console_export.hpp"
 #include "../language/open_tabs.hpp"
 #include "../language/session_file.hpp"
 #include "../language/settings.hpp"
@@ -23,7 +24,9 @@ namespace {
     const char* const HELP_TITLE = "Help";
     const char* const SAVE_TITLE = "Save session";
     const char* const LOAD_TITLE = "Load session";
+    const char* const EXPORT_TITLE = "Export";
     const char* const CLOSE_TITLE = "Unsaved changes";
+    constexpr std::size_t MAX_CLOSED_TABS = 20; // "Reopen closed tab" goes back this far
 
     std::filesystem::path Get_settings_path() {
         return util::Get_program_folder() / "settings.json";
@@ -235,7 +238,82 @@ namespace ui {
 
     void User_interface::Close_tab(int number) {
         this->Remember_files(); // It may have been saved in this frame
+        if (Console_tab* tab = this->Find_tab(number)) {
+            this->Remember_closed_console(*tab);
+        }
         std::erase_if(this->tabs, [&](const std::unique_ptr<Console_tab>& tab) { return tab->Get_number() == number; });
+    }
+
+    void User_interface::Remember_closed(Closed_tab closed) {
+        this->closed_tabs.push_back(std::move(closed));
+        if (this->closed_tabs.size() > MAX_CLOSED_TABS) {
+            this->closed_tabs.erase(this->closed_tabs.begin());
+        }
+    }
+
+    void User_interface::Remember_closed_console(Console_tab& tab) {
+        const lang::Console& console = tab.Get_console();
+        if (console.Is_empty() && console.Get_file().empty()) {
+            return; // Nothing to bring back
+        }
+        Closed_tab closed;
+        closed.console = console.Get_state();
+        closed.file = console.Get_file();
+        closed.unsaved = console.Has_unsaved_changes();
+        closed.console_number = tab.Get_number();
+        this->Remember_closed(std::move(closed));
+    }
+
+    void User_interface::Reopen_closed_tab() {
+        while (!this->closed_tabs.empty()) {
+            Closed_tab closed = std::move(this->closed_tabs.back());
+            this->closed_tabs.pop_back();
+            if (closed.console) {
+                Console_tab& tab = this->New_console();
+                tab.Get_console().Restore_state(std::move(*closed.console), closed.file, closed.unsaved);
+                tab.Take_file_change(); // Already in the recent sessions
+                tab.Focus();
+                // Graphs closed before it belong to it now
+                for (Closed_tab& other : this->closed_tabs) {
+                    if (other.graph && other.console_number == closed.console_number) {
+                        other.console_number = tab.Get_number();
+                    }
+                }
+                return;
+            }
+            if (Console_tab* tab = this->Find_tab(closed.console_number); tab != nullptr && closed.graph) {
+                tab->Get_console().Restore_graph(std::move(*closed.graph)); // Its tab opens in Draw_graph_tabs
+                return;
+            }
+            // The console of the graph is gone: the tab before it
+        }
+    }
+
+    Console_tab* User_interface::Find_focused_console() {
+        if (!this->focused_tab || this->focused_tab->graph_id) {
+            return nullptr;
+        }
+        return this->Find_tab(this->focused_tab->console_number);
+    }
+
+    Graph_window* User_interface::Find_focused_graph() {
+        if (!this->focused_tab || !this->focused_tab->graph_id) {
+            return nullptr;
+        }
+        for (const std::unique_ptr<Graph_window>& graph_tab : this->graph_tabs) {
+            if (graph_tab->Get_console_number() == this->focused_tab->console_number && graph_tab->Get_graph_id() == *this->focused_tab->graph_id) {
+                return graph_tab.get();
+            }
+        }
+        return nullptr;
+    }
+
+    void User_interface::Close_focused_tab() {
+        if (Graph_window* graph_tab = this->Find_focused_graph()) {
+            graph_tab->Request_close();
+        } else if (Console_tab* tab = this->Find_focused_console()) {
+            tab->Request_close();
+        }
     }
 
     void User_interface::Continue_quitting() {
@@ -342,6 +420,9 @@ namespace ui {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_T, ImGuiInputFlags_RouteGlobal)) {
             this->New_console();
         }
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_T, ImGuiInputFlags_RouteGlobal)) {
+            this->Reopen_closed_tab();
+        }
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Comma, ImGuiInputFlags_RouteGlobal)) {
             this->show_settings = !this->show_settings;
         }
@@ -370,6 +451,13 @@ namespace ui {
             if (ImGui::MenuItem("New console", "Ctrl+T")) {
                 this->New_console();
             }
+            const bool can_close = this->Find_focused_graph() != nullptr || this->Find_focused_console() != nullptr;
+            if (ImGui::MenuItem("Close tab", "Ctrl+W", false, can_close)) {
+                this->Close_focused_tab();
+            }
+            if (ImGui::MenuItem("Reopen closed tab", "Ctrl+Shift+T", false, !this->closed_tabs.empty())) {
+                this->Reopen_closed_tab();
+            }
             ImGui::Separator();
             const Console_tab* tab = this->Get_current_tab();
             const bool can_save = tab != nullptr && !tab->Get_console().Is_busy();
@@ -382,6 +470,10 @@ namespace ui {
             if (ImGui::MenuItem("Load session ...", "Ctrl+O")) {
                 this->Open_file_dialog(File_dialog::LOAD);
             }
+            if (ImGui::MenuItem("Export as Markdown or LaTeX ...", nullptr, false, can_save)) {
+                this->Open_file_dialog(File_dialog::EXPORT);
+            }
+            ImGui::SetItemTooltip("The lines of this console as a document, with the results as formulas (/export)");
             if (ImGui::BeginMenu("Recent sessions", !this->settings.recent_sessions.empty())) {
                 std::optional<std::string> chosen;
                 for (std::size_t i = 0; i < this->settings.recent_sessions.size(); i++) {
@@ -443,15 +535,20 @@ namespace ui {
             return;
         }
         std::erase_if(this->tabs, [&](std::unique_ptr<Console_tab>& tab) {
-            const bool open = tab->Draw(this->settings.defaults, dock_id);
+            const bool open = tab->Draw(this->settings.defaults, dock_id, this->settings.textbook_math);
             if (tab->Is_focused()) {
                 this->current_tab_number = tab->Get_number();
+                this->focused_tab = Focused_tab{tab->Get_number(), std::nullopt};
             }
             if (tab->Get_console().Wants_to_exit()) {
                 this->window.Close();
             }
-            if (open || !tab->Get_console().Has_unsaved_changes()) {
-                return !open;
+            if (open) {
+                return false;
+            }
+            if (!tab->Get_console().Has_unsaved_changes()) {
+                this->Remember_closed_console(*tab);
+                return true;
             }
             this->closing_tab = tab->Get_number(); // Ask first
             this->open_close_question = true;
@@ -482,8 +579,19 @@ namespace ui {
                 return true; // Its console was closed
             }
             lang::Console& console = (*owner)->Get_console();
-            if (!graph_tab->Draw(console, (*owner)->Get_title(), dock_id)) {
-                console.Remove_graph(graph_tab->Get_graph_id()); // Closed by the user, or the graph is gone
+            const bool open = graph_tab->Draw(console, (*owner)->Get_title(), dock_id);
+            if (const std::optional<std::string> command = graph_tab->Take_console_command()) {
+                this->Run_in_tab(**owner, *command);
+            }
+            if (graph_tab->Is_focused()) {
+                this->focused_tab = Focused_tab{graph_tab->Get_console_number(), graph_tab->Get_graph_id()};
+            }
+            if (!open) {
+                // Closed by the user (then it can come back), or the graph is gone
+                if (const dGraph::Graph* graph = console.Find_graph(graph_tab->Get_graph_id())) {
+                    this->Remember_closed(Closed_tab{std::nullopt, {}, false, *graph, graph_tab->Get_console_number()});
+                }
+                console.Remove_graph(graph_tab->Get_graph_id());
                 return true;
             }
             return false;
@@ -580,10 +688,13 @@ namespace ui {
         const Console_tab* tab = this->Find_tab(this->dialog_tab);
         const std::filesystem::path folder = tab != nullptr ? tab->Get_console().Get_sessions_folder() : lang::Get_default_sessions_folder();
         this->saved_sessions = lang::List_session_files(folder);
-        if (dialog == File_dialog::SAVE && tab != nullptr) {
+        if ((dialog == File_dialog::SAVE || dialog == File_dialog::EXPORT) && tab != nullptr) {
             // The file of the tab, or else the name the user gave it
             const lang::Console& console = tab->Get_console();
-            const std::string name = console.Get_file().empty() ? console.Get_name() : util::Path_to_text(console.Get_file().stem());
+            std::string name = console.Get_file().empty() ? console.Get_name() : util::Path_to_text(console.Get_file().stem());
+            if (name.empty() && dialog == File_dialog::EXPORT) {
+                name = tab->Get_title(); // "Console 1"
+            }
             std::strncpy(this->dialog_name.data(), name.c_str(), this->dialog_name.size() - 1);
         }
     }
@@ -593,6 +704,8 @@ namespace ui {
             ImGui::OpenPopup(SAVE_TITLE);
         } else if (this->open_dialog == File_dialog::LOAD) {
             ImGui::OpenPopup(LOAD_TITLE);
+        } else if (this->open_dialog == File_dialog::EXPORT) {
+            ImGui::OpenPopup(EXPORT_TITLE);
         }
         const bool just_opened = this->open_dialog != File_dialog::NONE;
         this->open_dialog = File_dialog::NONE;
@@ -630,6 +743,41 @@ namespace ui {
                     this->close_after_save.reset();
                     this->quitting = false;
                 }
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+
+        if (ImGui::BeginPopupModal(EXPORT_TITLE, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted("Name of the document:");
+            if (just_opened) {
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 25.0f);
+            const bool enter = ImGui::InputText("##name", this->dialog_name.data(), this->dialog_name.size(),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+            if (ImGui::RadioButton("Markdown (.md)", !this->export_latex)) {
+                this->export_latex = false;
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton("LaTeX (.tex)", this->export_latex)) {
+                this->export_latex = true;
+            }
+            ImGui::TextDisabled("Saved in %s (a full path works too)", folder.c_str());
+            ImGui::TextDisabled("Inputs stay text, results become formulas: 2*Sqrt(2) is 2\\sqrt{2}.");
+            std::string name = this->dialog_name.data();
+            if ((ImGui::Button("Export") || enter) && !name.empty()) {
+                const std::filesystem::path path = util::Text_to_path(name);
+                if (!path.has_extension() || !lang::Export_format_of(path)) {
+                    name += this->export_latex ? ".tex" : ".md";
+                }
+                if (Console_tab* tab = this->Find_tab(this->dialog_tab); tab != nullptr) {
+                    this->Run_in_tab(*tab, "/export " + name);
+                }
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();

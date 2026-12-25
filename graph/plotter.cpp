@@ -60,15 +60,16 @@ namespace {
         return sample;
     }
 
-    // {x, y} of a curve at one t, or empty where it has no value
+    // {x, y} of a curve at one t (one pair per item of a list), or empty where it has no value
     Sample Calculate_curve_point(const Node& x_tree, const Node& y_tree, lang::Variables& variables, const dNumber::Precision& precision,
                                  const std::pair<num::Number, num::Number>& range, std::int64_t index, const std::atomic<bool>* cancel) {
         variables.values.insert_or_assign(graph::CURVE_VARIABLE, lang::Value(graph::Curve_t(range, index, graph::CURVE_END, precision)));
         const std::mt19937_64 random(static_cast<std::uint64_t>(index) * 2654435761u);
         try {
-            const std::optional<double> x = graph::Single_coordinate(lang::Evaluate(x_tree, variables, precision, random, cancel).value);
-            const std::optional<double> y = graph::Single_coordinate(lang::Evaluate(y_tree, variables, precision, random, cancel).value);
-            return x && y ? Sample{*x, *y} : Sample{};
+            std::vector<lang::Value> parts;
+            parts.push_back(lang::Evaluate(x_tree, variables, precision, random, cancel).value);
+            parts.push_back(lang::Evaluate(y_tree, variables, precision, random, cancel).value);
+            return graph::Curve_sample(parts);
         } catch (const num::Cancelled_error&) {
             throw;
         } catch (const std::exception&) {
@@ -194,6 +195,11 @@ namespace graph {
         const std::string used = this->variables ? Used_values(all_trees, *this->variables, {VARIABLE}) : "";
         if (!same_functions || used != this->used_values) {
             this->used_values = used;
+            // A curve that does not read t, like (1, 2) or ([1, 2, 3], [2, 4, 5]): the same at every t
+            this->curve_fixed.assign(this->trees.size(), false);
+            for (std::size_t i = 0; i < this->trees.size() && this->variables; i++) {
+                this->curve_fixed[i] = this->curve_x[i] && !Reads_name({this->curve_x[i], this->trees[i]}, *this->variables, CURVE_VARIABLE);
+            }
             this->Start_over(same_functions);
             // The sliders: a function of x does not see the x of the console, a curve neither x nor t
             this->slider_names.clear();
@@ -217,6 +223,11 @@ namespace graph {
             }
         }
         this->has_input = true;
+    }
+
+    const std::string& Plotter::Get_text(std::size_t function) const {
+        static const std::string none;
+        return function < this->inputs.size() ? this->inputs[function].text : none;
     }
 
     bool Plotter::Is_curve(std::size_t function) const {
@@ -352,6 +363,12 @@ namespace graph {
     std::vector<std::int64_t> Plotter::Curve_points_needed(std::size_t function, const dGraph::View* view, const Screen_area* area) const {
         std::vector<std::int64_t> needed;
         const std::map<std::int64_t, Sample>& points = this->curve_samples[function];
+        if (function < this->curve_fixed.size() && this->curve_fixed[function]) {
+            if (!points.contains(0)) {
+                needed.push_back(0); // The only point it needs
+            }
+            return needed;
+        }
         for (std::int64_t i = 0; i <= CURVE_END; i += CURVE_START_STEP) {
             if (!points.contains(i)) {
                 needed.push_back(i);
@@ -366,21 +383,27 @@ namespace graph {
         auto before = points.begin();
         for (auto after = std::next(before); after != points.end() && points.size() + needed.size() < MAX_CURVE_POINTS; before = after, ++after) {
             const std::int64_t gap = after->first - before->first;
-            const bool has_before = before->second.size() == 2;
-            const bool has_after = after->second.size() == 2;
-            if (gap < 2 || (!has_before && !has_after)) {
+            if (gap < 2) {
                 continue;
             }
-            bool split = true; // One has a value, the other not: find where the curve ends
-            const auto screen = [&](const Sample& sample) {
-                return std::pair(To_screen_x(*view, *area, sample[0]), To_screen_y(*view, *area, sample[1]));
+            const auto screen = [&](const Sample& sample, std::size_t item) {
+                return std::pair(To_screen_x(*view, *area, sample[2 * item]), To_screen_y(*view, *area, sample[2 * item + 1]));
             };
-            if (has_before && has_after) {
-                const auto [x1, y1] = screen(before->second);
-                const auto [x2, y2] = screen(after->second);
-                const bool may_be_seen = std::max(x1, x2) >= area->left - margin_x && std::min(x1, x2) <= area->left + area->width + margin_x
-                                      && std::max(y1, y2) >= area->top - margin_y && std::min(y1, y2) <= area->top + area->height + margin_y;
-                split = may_be_seen && std::hypot(x2 - x1, y2 - y1) > CURVE_SEGMENT_PIXELS;
+            // Each item of a list is a curve of its own
+            bool split = false;
+            const std::size_t items = std::max(Curve_item_count(before->second, 2), Curve_item_count(after->second, 2));
+            for (std::size_t item = 0; item < items && !split; item++) {
+                const bool has_before = Has_curve_item(before->second, 2, item);
+                const bool has_after = Has_curve_item(after->second, 2, item);
+                if (has_before != has_after) {
+                    split = true; // One has a value, the other not: find where the curve ends
+                } else if (has_before) {
+                    const auto [x1, y1] = screen(before->second, item);
+                    const auto [x2, y2] = screen(after->second, item);
+                    const bool may_be_seen = std::max(x1, x2) >= area->left - margin_x && std::min(x1, x2) <= area->left + area->width + margin_x
+                                          && std::max(y1, y2) >= area->top - margin_y && std::min(y1, y2) <= area->top + area->height + margin_y;
+                    split = may_be_seen && std::hypot(x2 - x1, y2 - y1) > CURVE_SEGMENT_PIXELS;
+                }
             }
             if (split) {
                 needed.push_back(before->first + gap / 2);
