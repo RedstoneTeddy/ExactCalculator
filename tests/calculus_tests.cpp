@@ -330,6 +330,16 @@ namespace {
         Check_text("Pole hit", Marked_error("Solve(x=1, 2, 1/(x - 3/2))"), "Solve(x=1, 2, 1/(x - 3/2))\n              ^^^^^^^^^^^ Division by zero");
         Check_text("Pole", Marked_error("Solve(x=0, 1, 1/(x - 1/Pi))"),
                    "Solve(x=0, 1, 1/(x - 1/Pi))\n^^^^^^^^^^^^^^^^^^^^^^^^^^^ f changes its sign between a and b, but it does not get close to 0 there (it has a pole or a jump)");
+        // An end without a value: the first change of the sign between a and b where f has values
+        Check_same("Solve(x=-10, 10, Ln(x) - 1)", "E");
+        Check_same("Solve(x=10, -10, Ln(x) - 1)", "E");
+        Check_same("Solve(x=-2, 2, Sqrt(x) - 1/2)", "1/4");
+        Check_text("Values, but no change of the sign", Marked_error("Solve(x=-10, 2, Ln(x) - 1)"),
+                   "Solve(x=-10, 2, Ln(x) - 1)\n                   ^ f has no value at x = -10 (Ln needs a number > 0), and Solve "
+                   "found no place between a and b where f changes its sign");
+        Check_text("No value anywhere", Marked_error("Solve(x=-10, -1, Ln(x) - 1)"),
+                   "Solve(x=-10, -1, Ln(x) - 1)\n                    ^ Ln needs a number > 0");
+        Check_text("Not defined", Marked_error("Solve(x=-1, 1, w*x)"), "Solve(x=-1, 1, w*x)\n               ^ \"w\" is not defined");
         Check_text("Jump", Marked_error("Solve(x=0, 1, Floor(2*x) - 1/2)"),
                    "Solve(x=0, 1, Floor(2*x) - 1/2)\n^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ f changes its sign between a and b, but it does not get close to 0 there (it has a pole or a jump)");
     }

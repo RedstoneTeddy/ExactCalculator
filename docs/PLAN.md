@@ -697,6 +697,12 @@ deletes one, `/reset` deletes all of them.
   Then exactness: when the found x, or the simplest fraction close to it (denominator up to 10^50), makes f exactly
   0, that is the exact result (`Solve(x=0, 1, 3*x - 1) = 1/3`). Errors: the same sign at both ends; a sign change
   where f does not get small (a pole or a jump).
+  An end where f has no real value (`Solve(x=-10, 10, Ln(x) - 1)`): 64 steps from a to b are checked, steps without a
+  value left out, and the first two neighbors with different signs are the new ends, so this finds e. Both ends with
+  values work as before, also the error for the same sign (else `x^2 - 1` from -2 to 2 would pick one of two zeros
+  quietly). Without such neighbors: "f has no value at x = -10 (Ln needs a number > 0), and Solve found no place
+  between a and b where f changes its sign", marked where f fails; with no value at all, f's own error. Both without
+  the hint to "Complex results": complex values do not help Solve.
 - **`Solve` with equations:** `Solve(x + y = 3, x - y = 1) = [2, 1]`. Inside `Solve` and `Roots` a `=` whose left
   side is no plain name is an equation (the parser makes `left = right` an EQUAL node; `x = 3` stays an ASSIGN node
   and means the equation x = 3 there). The unknowns are the names without a value, in the order of the alphabet; one

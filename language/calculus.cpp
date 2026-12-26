@@ -4,6 +4,9 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <exception>
+#include <optional>
+#include <string>
 #include <utility>
 
 #include "../functions/builtins.hpp"
@@ -12,7 +15,9 @@
 #include "../functions/real_math.hpp"
 #include "../functions/trig_math.hpp"
 #include "../number/cancel.hpp"
+#include "../number/number_text.hpp"
 #include "language_error.hpp"
+#include "value.hpp"
 
 // "Library-private" functions
 namespace {
@@ -165,6 +170,9 @@ namespace {
     }
 
     // Functions whose value only jumps: their derivative is 0 (where it exists)
+    // Solve(x=a, b, f) with an end where f has no value: so many steps from a to b are checked for a change of the sign
+    constexpr std::int64_t SOLVE_SCAN_POINTS = 64;
+
     constexpr std::array<std::string_view, 9> STEP_FUNCTIONS = {"Round", "Floor", "Ceil", "Trunc", "Sign", "Len", "Count", "Find", "Random"};
     // Functions that are added up, item by item: the derivative goes inside
     constexpr std::array<std::string_view, 10> LINEAR_FUNCTIONS = {"Sum", "Avg", "Reverse", "Concat", "Cumsum", "Re", "Im",
@@ -1180,18 +1188,89 @@ namespace lang {
                    const std::atomic<bool>* cancel) {
         Number low = num::Compare(a, b) <= 0 ? a : b;
         Number high = num::Compare(a, b) <= 0 ? b : a;
-        Number f_low = f(low);
-        if (f_low.Is_zero()) {
+        // f, or nothing where it has no real value (Ln(x) at x = -10). The first such error is kept.
+        std::optional<Number> error_x;
+        std::exception_ptr error;
+        const auto value_at = [&](const Number& x) -> std::optional<Number> {
+            try {
+                return f(x);
+            } catch (const num::Cancelled_error&) {
+                throw;
+            } catch (const std::runtime_error&) {
+                if (!error) {
+                    error_x = x;
+                    error = std::current_exception();
+                }
+                return std::nullopt;
+            }
+        };
+        std::optional<Number> start_low = value_at(low);
+        std::optional<Number> start_high = value_at(high);
+        if (start_low && start_low->Is_zero()) {
             return {low, true};
         }
-        Number f_high = f(high);
-        if (f_high.Is_zero()) {
+        if (start_high && start_high->Is_zero()) {
             return {high, true};
         }
-        if (f_low.Sign() == f_high.Sign()) {
+        if (start_low && start_high && start_low->Sign() == start_high->Sign()) {
             throw std::runtime_error("f has the same sign at both ends, so there may be no zero between them. Solve needs "
                                      "a and b with f(a) < 0 < f(b), or the other way around");
         }
+        if (!start_low || !start_high) {
+            // An end without a value: the first two neighbors of SOLVE_SCAN_POINTS steps from a to b where f has a
+            // value and changes its sign. The steps without a value are left out.
+            const Number width = num::Subtract(high, low, precision);
+            const Number steps = Number::From_int(SOLVE_SCAN_POINTS);
+            std::optional<std::pair<Number, Number>> before; // x and f(x) of the last step with a value
+            bool found = false;
+            for (std::int64_t k = 0; k <= SOLVE_SCAN_POINTS && !found; k++) {
+                num::Check_cancel(cancel);
+                const Number x = k == 0 ? low : k == SOLVE_SCAN_POINTS ? high
+                               : num::Add(low, num::Divide(num::Multiply(width, Number::From_int(k), precision), steps, precision), precision);
+                const std::optional<Number> value = k == 0 ? start_low : k == SOLVE_SCAN_POINTS ? start_high : value_at(x);
+                if (!value) {
+                    continue;
+                }
+                if (value->Is_zero()) {
+                    return {x, true};
+                }
+                if (before && before->second.Sign() != value->Sign()) {
+                    low = before->first;
+                    start_low = before->second;
+                    high = x;
+                    start_high = *value;
+                    found = true;
+                }
+                before = std::pair(x, *value);
+            }
+            if (!found) {
+                // The error of the first place without a value, without the hint to "Complex results": complex
+                // values do not help Solve
+                std::string reason;
+                std::optional<Language_error> marked;
+                try {
+                    std::rethrow_exception(error);
+                } catch (const Language_error& e) {
+                    reason = e.what();
+                    marked.emplace(e);
+                } catch (const std::runtime_error& e) {
+                    reason = e.what();
+                }
+                if (const std::size_t hint = reason.find(COMPLEX_RESULTS_HINT); hint != std::string::npos) {
+                    reason.erase(hint);
+                }
+                // No value anywhere (like "w" is not defined): its own error is clearest
+                const std::string message = !before ? reason
+                                          : "f has no value at x = " + num::To_input_text(*error_x, precision) + " (" + reason
+                                                + "), and Solve found no place between a and b where f changes its sign";
+                if (marked) {
+                    throw Language_error(message, marked->Get_span(), marked->Get_detail());
+                }
+                throw std::runtime_error(message);
+            }
+        }
+        Number f_low = *start_low;
+        Number f_high = *start_high;
         const Number size = num::Compare(num::Abs(f_low), num::Abs(f_high)) > 0 ? num::Abs(f_low) : num::Abs(f_high);
         const std::int64_t digits = precision.Working_digits() - 10;
         const auto tenth_power = [&](std::int64_t exponent) {

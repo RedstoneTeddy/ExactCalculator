@@ -108,7 +108,8 @@ namespace lang {
         num::Number x;
         bool hit = false; // f(x) was exactly 0
     };
-    // A zero of f between a and b, where f(a) and f(b) have different signs. Calculates with "precision", and stops
+    // A zero of f between a and b, where f(a) and f(b) have different signs. Where f has no value at an end (Ln(x) at
+    // x = -10), the first change of the sign among 64 steps from a to b, leaving out steps without a value. Calculates with "precision", and stops
     // when x is known to its Working_digits() - 10 digits. Throws std::runtime_error when f has the same sign at
     // both ends, or does not get close to 0 (a pole or a jump).
     Zero Find_zero(const num::Number& a, const num::Number& b, const Real_function& f, const dNumber::Precision& precision,
