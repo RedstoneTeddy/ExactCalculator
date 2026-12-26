@@ -77,6 +77,7 @@ namespace ui {
     void Graph_3d_tab::Set_inputs(const dGraph::Graph& graph, lang::Console& console) {
         // Hidden functions are left out (an empty text), so they cost no time. An equation goes to the implicit
         // plotter, "z = f(x, y)" to the plotter as f(x, y).
+        const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
         const std::size_t count = graph.functions.size();
         std::vector<graph::Function_input> inputs(count);
         std::vector<std::string> differences(count);
@@ -85,7 +86,7 @@ namespace ui {
             const dGraph::Function& function = graph.functions[i];
             const std::optional<lang::Relation> relation = lang::Split_relation(function.text);
             if (relation) {
-                relation_errors[i] = lang::Relation_error(function.text, *relation, true);
+                relation_errors[i] = lang::Relation_error(function.text, *relation, true, variables.get());
             }
             if (!function.visible || !relation_errors[i].empty()) {
                 continue;
@@ -101,7 +102,6 @@ namespace ui {
                 inputs[i] = input;
             }
         }
-        const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
         this->plotter.Set_input(inputs, graph.z_from, graph.z_to, variables, graph::Graph_precision(GRAPH_DIGITS));
         this->plotter.Update();
         this->implicit.Set_input(differences, variables, graph::Graph_precision(GRAPH_DIGITS));
@@ -167,7 +167,7 @@ namespace ui {
     void Graph_3d_tab::Draw_functions(dGraph::Graph& graph, const lang::Variables& variables, lang::Console& console) {
         ImGui::TextWrapped("Surfaces z = f(x, y), curves (x(t), y(t), z(t)), surfaces (x(u, v), y(u, v), z(u, v)), or "
                            "equations like x^2 + y^2 + z^2 = 1");
-        Draw_function_list(graph, variables, this->errors, true, this->focus_function);
+        Draw_function_list(graph, variables, this->errors, true, this->focus_function, nullptr, &this->plotter.Get_notes());
         this->Draw_undo_buttons(graph);
         this->slider_panel.Draw(graph, console, this->slider_names, !this->Is_calculating());
 

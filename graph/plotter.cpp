@@ -332,6 +332,21 @@ namespace graph {
                 this->t_ranges[i] = std::pair(*from, *to);
             }
         }
+        // A name that nothing defines, after the ends: an error of them comes first
+        for (std::size_t i = 0; i < this->trees.size() && this->variables; i++) {
+            if (!this->trees[i] || !this->errors[i].empty()) {
+                continue;
+            }
+            const std::string& text = this->inputs[i].text;
+            if (!this->curve_x[i]) {
+                this->errors[i] = lang::Undefined_name_error(text, {lang::Graph_part{this->trees[i].get(), 0}}, *this->variables, {VARIABLE});
+            } else if (const auto parts = lang::Split_point(text); parts && parts->size() == 2) {
+                // The spans of a tree start at its part
+                this->errors[i] = lang::Undefined_name_error(text, {lang::Graph_part{this->curve_x[i].get(), (*parts)[0].start},
+                                                                    lang::Graph_part{this->trees[i].get(), (*parts)[1].start}},
+                                                             *this->variables, {CURVE_VARIABLE});
+            }
+        }
         this->level_order.clear();
         this->requested = 0;
         this->missing = 0;

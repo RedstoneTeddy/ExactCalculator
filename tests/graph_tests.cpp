@@ -889,6 +889,29 @@ namespace {
                    "x = 4 +\n       ^ The input ends too early, expected a number here");
         Check_text("No error", lang::Relation_error("x = y", *lang::Split_relation("x = y")), "");
 
+        // A name that nothing defines: marked in the whole text, without the hint of parametric surfaces
+        lang::Session names(1);
+        names.Calculate("a = 2", dNumber::Precision{});
+        const std::shared_ptr<const lang::Variables> known = names.Get_variables_snapshot();
+        const auto relation_error = [&](const std::string& text, bool three_d) {
+            return lang::Relation_error(text, *lang::Split_relation(text), three_d, known.get());
+        };
+        Check_text("Undefined on the right", relation_error("x^2 + y^2 = r^2", false), "x^2 + y^2 = r^2\n            ^ \"r\" is not defined");
+        Check_text("Undefined on the left", relation_error("w*x < a + y", false), "w*x < a + y\n^ \"w\" is not defined");
+        Check_text("z only in 3D", relation_error("x + z = 1", false), "x + z = 1\n    ^ \"z\" is not defined");
+        Check_text("All defined", relation_error("x^2 + y^2 + z^2 = a*Pi + Sum(k=1, 3, k)", true), "");
+        Check_text("Without variables: not checked", lang::Relation_error("q = x", *lang::Split_relation("q = x")), "");
+
+        // In the plotter: functions of x and curves (x(t), y(t))
+        graph::Plotter undefined;
+        undefined.Set_input({"a*x + w", "(t, b*t)", "(a*t, Sin(t))", "Sum(k=1, 3, k*x)"}, known, graph::Graph_precision(10));
+        Check_text("Function of x", undefined.Get_errors()[0], "a*x + w\n      ^ \"w\" is not defined");
+        Check_text("Curve", undefined.Get_errors()[1], "(t, b*t)\n    ^ \"b\" is not defined");
+        Check("Defined", undefined.Get_errors()[2].empty() && undefined.Get_errors()[3].empty());
+        names.Calculate("w = 1", dNumber::Precision{});
+        undefined.Set_input({"a*x + w", "(t, b*t)", "(a*t, Sin(t))", "Sum(k=1, 3, k*x)"}, names.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check("Defined later", undefined.Get_errors()[0].empty() && !undefined.Get_errors()[1].empty());
+
         // The lattice: cells of 6 to 12 pixels, here 0.25 wide (10 pixels)
         const View view{};
         const Screen_area area{0.0, 0.0, 800.0, 600.0};

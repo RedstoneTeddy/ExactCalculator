@@ -44,7 +44,8 @@ namespace {
     // One function: color, shown or not, the text and a button to remove it, the range of t for a curve, the error.
     // Returns true when it is removed.
     bool Draw_function_row(dGraph::Function& function, std::size_t index, const lang::Variables& variables, const std::string& error,
-                           bool three_d, std::optional<std::size_t>& focus_function, const ui::Area_text* area) {
+                           bool three_d, std::optional<std::size_t>& focus_function, const ui::Area_text* area,
+                           const graph::Function_note* note) {
         ImGui::PushID(static_cast<int>(index));
 
         // The color: a click chooses another one
@@ -158,6 +159,11 @@ namespace {
             ImGui::PushStyleColor(ImGuiCol_Text, ui::Colors().error);
             ImGui::TextUnformatted(error.c_str());
             ImGui::PopStyleColor();
+        } else if (note != nullptr && !note->text.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s (?)", note->text.c_str());
+            ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("%s", note->detail.c_str());
         }
         ImGui::PopID();
         return remove;
@@ -456,12 +462,14 @@ namespace ui {
     }
 
     void Draw_function_list(dGraph::Graph& graph, const lang::Variables& variables, const std::vector<std::string>& errors,
-                            bool three_d, std::optional<std::size_t>& focus_function, const std::vector<Area_text>* areas) {
+                            bool three_d, std::optional<std::size_t>& focus_function, const std::vector<Area_text>* areas,
+                            const std::vector<graph::Function_note>* notes) {
         std::optional<std::size_t> remove;
         for (std::size_t i = 0; i < graph.functions.size(); i++) {
             const std::string& error = i < errors.size() ? errors[i] : "";
             const Area_text* area = areas != nullptr && i < areas->size() ? &(*areas)[i] : nullptr;
-            if (Draw_function_row(graph.functions[i], i, variables, error, three_d, focus_function, area)) {
+            const graph::Function_note* note = notes != nullptr && i < notes->size() ? &(*notes)[i] : nullptr;
+            if (Draw_function_row(graph.functions[i], i, variables, error, three_d, focus_function, area, note)) {
                 remove = i;
             }
         }

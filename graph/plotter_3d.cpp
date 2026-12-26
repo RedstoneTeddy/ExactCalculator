@@ -394,6 +394,7 @@ namespace graph {
         this->curve_samples.assign(this->trees_z.size(), {});
         this->param_samples.assign(this->trees_z.size(), {});
         this->errors = this->parse_errors;
+        this->notes.assign(this->trees_z.size(), Function_note{});
         this->t_ranges.assign(this->trees_z.size(), std::nullopt);
         this->uv_ranges.assign(this->trees_z.size(), std::nullopt);
         for (std::size_t k = 0; k < this->trees_z.size(); k++) {
@@ -420,8 +421,56 @@ namespace graph {
                 this->t_ranges[k] = std::pair(*from, *to);
             }
         }
+        for (std::size_t k = 0; k < this->trees_z.size() && this->variables; k++) {
+            if (this->trees_z[k]) {
+                this->Check_names(k); // After the ends: an error of them comes first
+            }
+        }
         this->level_order.clear();
         this->missing = 0;
+    }
+
+    void Plotter_3d::Check_names(std::size_t function) {
+        if (!this->errors[function].empty()) {
+            return;
+        }
+        const std::string& text = this->inputs[function].text;
+        std::vector<lang::Graph_part> parts;
+        if (!this->trees_x[function]) {
+            parts.push_back(lang::Graph_part{this->trees_z[function].get(), 0});
+        } else if (const auto points = lang::Split_point(text); points && points->size() == 3) {
+            // The spans of a tree start at its part
+            const std::array trees{this->trees_x[function].get(), this->trees_y[function].get(), this->trees_z[function].get()};
+            for (std::size_t p = 0; p < trees.size(); p++) {
+                parts.push_back(lang::Graph_part{trees[p], (*points)[p].start});
+            }
+        }
+        // u and v that the function reads and the console has: hidden in a surface, used by a curve. Said in a note.
+        std::vector<std::string> uv = lang::Read_names(parts, {lang::SURFACE_U, lang::SURFACE_V});
+        const bool reads_uv = !uv.empty();
+        std::erase_if(uv, [&](const std::string& name) { return !this->variables->values.contains(name); });
+        const std::string names = uv.size() == 2 ? uv[0] + " and " + uv[1] : uv.empty() ? "" : uv[0];
+        if (this->parametric[function]) {
+            this->errors[function] = lang::Undefined_name_error(text, parts, *this->variables, {lang::SURFACE_U, lang::SURFACE_V},
+                                                                lang::PARAMETRIC_HINT);
+            if (!uv.empty()) {
+                this->notes[function] = Function_note{
+                    names + (uv.size() == 2 ? " are parameters here, not the variables of the console" : " is a parameter here, not the variable of the console"),
+                    "In a parametric surface, u and v run over their ranges below, so the " + names + " of the console is not used here. "
+                    "To use that value, give it another name in the console."};
+            }
+        } else if (this->trees_x[function]) {
+            this->errors[function] = lang::Undefined_name_error(text, parts, *this->variables, {CURVE_VARIABLE},
+                                                                reads_uv ? lang::CURVE_UV_HINT : "");
+            if (!uv.empty() && this->errors[function].empty()) {
+                this->notes[function] = Function_note{
+                    "A curve in t; " + names + (uv.size() == 2 ? " are variables of the console" : " is the variable of the console"),
+                    "This point reads t, so it is a curve, and " + names + " comes from the console (a slider can change it). "
+                    "For a surface, use u and v as its parameters instead of t."};
+            }
+        } else {
+            this->errors[function] = lang::Undefined_name_error(text, parts, *this->variables, {SURFACE_X, SURFACE_Y});
+        }
     }
 
     void Plotter_3d::Stop_job() {

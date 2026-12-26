@@ -15,6 +15,13 @@
 
 namespace graph {
 
+    // Not an error, but worth knowing about a function: a grey line below it ("text"), more when the mouse is on it
+    // ("detail"). Like the u of the console that a parametric surface does not use. Empty "text": no note.
+    struct Function_note {
+        std::string text;
+        std::string detail;
+    };
+
     // The values of one function at one point: one for a number, more for a list ([Sin(x), Cos(x)] draws two curves).
     // Empty where there is no value (an error, like 1/0 or Sqrt(-1)). NaN for an item without a real value.
     using Sample = std::vector<double>;

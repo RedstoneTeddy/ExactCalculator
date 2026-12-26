@@ -49,6 +49,8 @@ namespace graph {
                        std::shared_ptr<const lang::Variables> variables, const dNumber::Precision& precision);
         // The error of each function (also of its t, u or v range), or ""
         const std::vector<std::string>& Get_errors() const { return this->errors; }
+        // A note of each function without an error, about the u and v of the console (Function_note), or empty
+        const std::vector<Function_note>& Get_notes() const { return this->notes; }
         // The variables of the console the functions use that a slider can change (Number_variables)
         const std::vector<std::string>& Get_slider_names() const { return this->slider_names; }
         // The error of the z range fields, or ""
@@ -110,6 +112,7 @@ namespace graph {
         std::vector<std::optional<std::array<std::pair<num::Number, num::Number>, 2>>> uv_ranges;
         std::vector<std::string> parse_errors;
         std::vector<std::string> errors;
+        std::vector<Function_note> notes;
         std::string z_texts; // z_from + "\n" + z_to, to see a change
         std::shared_ptr<const dLanguage::Node> z_from_tree;
         std::shared_ptr<const dLanguage::Node> z_to_tree;
@@ -145,6 +148,8 @@ namespace graph {
         void Drop_previous();
         std::vector<std::int64_t> Curve_points_needed(std::size_t function, const Box_3d* box) const;
         void Stop_job();
+        // A name that nothing defines in a function without another error: its error (lang::Undefined_name_error)
+        void Check_names(std::size_t function);
         void Take_results();
         void Use_level(Levels level);
     };

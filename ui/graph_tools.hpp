@@ -11,6 +11,7 @@
 
 #include "../data_classes/data_graph.hpp"
 #include "../engine/window.hpp"
+#include "../graph/evaluation.hpp"
 #include "../graph/function_history.hpp"
 #include "../graph/graph_view.hpp"
 #include "../language/console.hpp"
@@ -99,8 +100,10 @@ namespace ui {
     // The list of functions in the sidebar, with "+ Add function". "errors": of each function, from the plotter.
     // "three_d": curves have three parts. "focus_function": a new function gets the keyboard.
     // "areas" (2D): a function of x gets the row "Area from ... to ...", with this text of each function below it.
+    // "notes": of each function, shown grey when it has no error.
     void Draw_function_list(dGraph::Graph& graph, const lang::Variables& variables, const std::vector<std::string>& errors,
-                            bool three_d, std::optional<std::size_t>& focus_function, const std::vector<Area_text>* areas = nullptr);
+                            bool three_d, std::optional<std::size_t>& focus_function, const std::vector<Area_text>* areas = nullptr,
+                            const std::vector<graph::Function_note>* notes = nullptr);
 
     // The fields "x from ... to ..." and "y from ... to ..." of a graph tab. They show the visible area; a field that
     // is written in keeps its text, and gives the new range when it is left after a change. Calculations work, like

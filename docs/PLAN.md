@@ -1201,14 +1201,27 @@ variables live, has the same list of functions on the left (color, show, text, r
   A point with two parts gives the error "A curve in 3D needs three parts: (x(t), y(t), z(t))". A curve that stays at
   one place, like `(1, 2, 3)`, is drawn as a dot (`Scene_kind::DOT`, twice the line width), in 2D too (`(1, 2)`: a
   line of one point), so a single point can be seen.
-- **Parametric surfaces** `(x(u, v), y(u, v), z(u, v))`: a point with three parts that reads u or v (not as the
-  variable of a Sum or Integral, `Graph_trees::Is_parametric_surface`), like the ball
+- **Parametric surfaces** `(x(u, v), y(u, v), z(u, v))`: a point with three parts that reads u or v but not t (not
+  as the variable of a Sum or Integral, `Graph_trees::Is_parametric_surface`). A point that reads t is a curve, also
+  with u or v in it: `(Cos(t), Sin(t), u*t)` is a helix whose u comes from the console, with a slider. So the kind
+  depends only on the text, never on what the console defines. A note says what happens (`graph::Function_note`, grey
+  below the function, more in a tooltip): "u is a parameter here, not the variable of the console" when a surface
+  hides a u or v of the console, "A curve in t; u is the variable of the console" for such a curve. Without u in the
+  console, that curve gets the error `"u" is not defined. A curve uses t; for a surface use u and v instead of t`.
+  Like the ball
   `(Cos(u)*Sin(v), Sin(u)*Sin(v), Cos(v))`. Below the row: "u from 0 to 2*Pi" and "v from 0 to Pi" (saved as
   `u_from`, `u_to`, `v_from`, `v_to` instead of the ends of t). u and v of the console are hidden inside it, like x
   and y of a surface. It does not depend on the view: the plotter calculates `PARAM_CELLS` (64) steps of u and of v,
   65 × 65 points, coarse first like a surface. The tab draws two triangles per cell (with the step that is done), a
   grid line every 8th u and v, holes where a point has no value, and cuts them at the box. Its z values count for the
   automatic z range where x and y are inside the area. Height colors and contours work on it too.
+- **A name that nothing defines** (`lang::Undefined_name_error`), in 2D and 3D: functions, curves, relations and
+  surfaces mark the first such name as their error, `"w" is not defined`. Defined are the graph's own names (x; t of a
+  curve; x and y of a 3D surface and of a 2D relation, also z in 3D; u and v of a parametric surface), the variables
+  and functions of the console, ans, constants, built-in functions and names bound by Sum. A parametric surface adds
+  the hint `. A parametric surface uses u and v, define other names in the console first`. Without it, such a function
+  showed no point and no word why. The plotters check after the ends of t, u and v; the tabs check relations in
+  `Relation_error`, so the mark is in the whole text and not in "(left) - (right)".
 
 **The view** (`dGraph::View_3d`): the middle of the x-y area and its half widths (`range_x` and `range_y`, 5 at
 first, so x and y go from −5 to 5; the fields "x from ... to ..." and "y from ... to ..." show them and can be written

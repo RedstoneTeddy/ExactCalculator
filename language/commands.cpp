@@ -751,10 +751,13 @@ namespace lang {
         return relation;
     }
 
-    std::string Relation_error(std::string_view text, const Relation& relation, bool three_d) {
+    std::string Relation_error(std::string_view text, const Relation& relation, bool three_d, const Variables* variables) {
+        std::vector<std::shared_ptr<const dLanguage::Node>> trees;
+        std::vector<Graph_part> parts;
         for (const auto& [side, start] : {std::pair(&relation.left, relation.left_start), std::pair(&relation.right, relation.right_start)}) {
             try {
-                lang::Parse(*side);
+                trees.push_back(lang::Parse(*side));
+                parts.push_back(Graph_part{trees.back().get(), start});
             } catch (const lang::Language_error& e) {
                 const dLanguage::Span span = e.Get_span();
                 return lang::Mark_in_input(text, dLanguage::Span{span.position + start, span.length}, e.what());
@@ -762,6 +765,39 @@ namespace lang {
         }
         if (three_d && relation.kind != Relation_kind::EQUAL) {
             return "A 3D graph draws only equations, like x^2 + y^2 + z^2 = 1 (a surface), not <, <=, > or >=";
+        }
+        if (variables != nullptr) {
+            return Undefined_name_error(text, parts, *variables, three_d ? std::vector<std::string>{"x", "y", "z"} : std::vector<std::string>{"x", "y"});
+        }
+        return "";
+    }
+
+    std::string Undefined_name_error(std::string_view text, const std::vector<Graph_part>& parts, const Variables& variables,
+                                     const std::vector<std::string>& graph_names, std::string_view hint) {
+        std::set<std::string> names;
+        std::set<std::string> bound(graph_names.begin(), graph_names.end());
+        for (const Graph_part& part : parts) {
+            Collect_names(*part.tree, names, bound);
+        }
+        // Depth first from the left: the first undefined name in the text, not the first in the alphabet
+        const auto find = [&](this const auto& self, const dLanguage::Node& node) -> const dLanguage::Node* {
+            if (node.kind == dLanguage::Node_kind::NAME && !bound.contains(node.text) && !Is_ans(node.text)
+                && !variables.values.contains(node.text) && !variables.functions.contains(node.text)
+                && fn::Find_constant(node.text) == nullptr && fn::Find_builtin(node.text) == nullptr) {
+                return &node;
+            }
+            for (const auto& child : node.children) {
+                if (const dLanguage::Node* found = self(*child)) {
+                    return found;
+                }
+            }
+            return nullptr;
+        };
+        for (const Graph_part& part : parts) {
+            if (const dLanguage::Node* name = find(*part.tree)) {
+                const dLanguage::Span span{name->span.position + part.start, name->span.length};
+                return lang::Mark_in_input(text, span, "\"" + name->text + "\" is not defined" + std::string(hint));
+            }
         }
         return "";
     }
@@ -775,9 +811,23 @@ namespace lang {
         for (const dLanguage::Node* tree : {this->x.get(), this->y.get(), this->z.get()}) {
             Collect_names(*tree, names, bound);
         }
-        return std::ranges::any_of(std::array{SURFACE_U, SURFACE_V}, [&](const std::string& name) {
-            return names.contains(name) && !bound.contains(name);
-        });
+        const auto reads = [&](const std::string& name) { return names.contains(name) && !bound.contains(name); };
+        return !reads(CURVE_T) && (reads(SURFACE_U) || reads(SURFACE_V));
+    }
+
+    std::vector<std::string> Read_names(const std::vector<Graph_part>& parts, const std::vector<std::string>& candidates) {
+        std::set<std::string> names;
+        std::set<std::string> bound;
+        for (const Graph_part& part : parts) {
+            Collect_names(*part.tree, names, bound);
+        }
+        std::vector<std::string> read;
+        for (const std::string& name : candidates) {
+            if (names.contains(name) && !bound.contains(name)) {
+                read.push_back(name);
+            }
+        }
+        return read;
     }
 
     bool Is_parametric_surface_text(std::string_view text) {

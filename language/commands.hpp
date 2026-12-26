@@ -76,7 +76,8 @@ namespace lang {
         std::shared_ptr<const dLanguage::Node> z; // Only in 3D
         bool Is_curve() const { return this->x != nullptr; }
         bool Is_space_curve() const { return this->x != nullptr && this->z != nullptr && !this->Is_parametric_surface(); }
-        // Three parts that read u or v (not as the variable of a Sum or Integral)
+        // Three parts that read u or v (not as the variable of a Sum or Integral), but not t: a point that reads t
+        // is a curve, its u and v are variables of the console
         bool Is_parametric_surface() const;
         bool Has_definition() const;
     };
@@ -85,6 +86,25 @@ namespace lang {
     bool Is_parametric_surface_text(std::string_view text);
     inline const std::string SURFACE_U = "u";
     inline const std::string SURFACE_V = "v";
+    inline const std::string CURVE_T = "t";
+
+    // A part of a function of a graph: its tree, and where its text starts in the whole text (its spans start there)
+    struct Graph_part {
+        const dLanguage::Node* tree = nullptr;
+        std::size_t start = 0;
+    };
+    // The error of the first name (from the left) that a function of a graph reads but nothing defines, marked in
+    // "text": "\"w\" is not defined" and "hint" behind it. Defined are "graph_names" (x, t, u ...), the variables and
+    // functions of the console, ans, constants, built-in functions, and names the function binds itself (the k of
+    // Sum(k=1, 10, k^2)). "" when every name has a value. Without it, such a function shows no point and no word why.
+    std::string Undefined_name_error(std::string_view text, const std::vector<Graph_part>& parts, const Variables& variables,
+                                     const std::vector<std::string>& graph_names, std::string_view hint = "");
+    // Behind the error of a parametric surface, whose w was probably meant to be u or v
+    constexpr std::string_view PARAMETRIC_HINT = ". A parametric surface uses u and v, define other names in the console first";
+    // Behind the error of a curve in 3D that reads u or v: (Cos(t)*Sin(u), ...) was probably meant to be a surface
+    constexpr std::string_view CURVE_UV_HINT = ". A curve uses t; for a surface use u and v instead of t";
+    // Which of "candidates" the parts read (not as the variable of a Sum or Integral), in the order of "candidates"
+    std::vector<std::string> Read_names(const std::vector<Graph_part>& parts, const std::vector<std::string>& candidates);
 
     enum class Relation_kind { EQUAL, LESS, LESS_EQUAL, GREATER, GREATER_EQUAL };
 
@@ -109,7 +129,8 @@ namespace lang {
     std::optional<Relation> Split_relation(std::string_view text);
     // The error of each side, marked in the whole text, or "". In 3D ("three_d") also for <, <=, > and >=: only
     // equations are drawn there.
-    std::string Relation_error(std::string_view text, const Relation& relation, bool three_d = false);
+    // With "variables" also a name that nothing defines (Undefined_name_error): x and y are defined, and z in 3D.
+    std::string Relation_error(std::string_view text, const Relation& relation, bool three_d = false, const Variables* variables = nullptr);
 
     // "/graph", "/graph3d" or "/graph3" (any case): the commands whose arguments are functions to calculate
     bool Is_graph_command(std::string_view name);

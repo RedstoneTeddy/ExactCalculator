@@ -670,6 +670,9 @@ namespace {
         Check("Only u", lang::Is_parametric_surface_text("(u, 0, 1)") && lang::Is_parametric_surface_text("(1, 2, v^2)"));
         Check("A curve", !lang::Is_parametric_surface_text("(t, t, t)") && lang::Parse_graph_function("(t, t, t)", true).Is_space_curve());
         Check("u of a Sum", !lang::Is_parametric_surface_text("(t, Sum(u=1, 3, u), t)"));
+        Check("t makes a curve", !lang::Is_parametric_surface_text("(Cos(t), Sin(t), u*t)")
+                                 && lang::Parse_graph_function("(Cos(t), Sin(t), u*t)", true).Is_space_curve()
+                                 && lang::Is_parametric_surface_text("(u, v, Sum(t=1, 3, t))"));
         Check("Not a surface", !lang::Is_parametric_surface_text("u + v") && !lang::Is_parametric_surface_text("(u, v +, 1)")
                                    && !lang::Parse_graph_function("(u, v)").Is_parametric_surface());
 
@@ -705,6 +708,46 @@ namespace {
         plotter.Request(grid);
         Check("Done in time", plotter.Wait(TIMEOUT));
         Check("New points", *plotter.Find_param(0, 0, 0) == (graph::Sample{0.0, -1.0, 2.0}));
+
+        // A name that nothing defines: marked, with the hint to u and v. Constants, functions, ans and names that
+        // Sum binds are defined.
+        graph::Plotter_3d undefined;
+        const std::vector<graph::Function_input> named = {{"(r*Sin(v)*Cos(w), r*Sin(v)*Sin(w), r*Cos(v))"},
+                                                          {"(a*Sin(v)*Cos(u), Pi*Sin(u), Sum(k=1, 3, k*v) + ans + Sqrt(u))"}};
+        session.Calculate("1", dNumber::Precision{});
+        undefined.Set_input(named, "", "", session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check_text("Undefined name", undefined.Get_errors()[0],
+                   "(r*Sin(v)*Cos(w), r*Sin(v)*Sin(w), r*Cos(v))\n"
+                   " ^ \"r\" is not defined. A parametric surface uses u and v, define other names in the console first");
+        Check_text("All defined", undefined.Get_errors()[1], "");
+        session.Calculate("r = 2", dNumber::Precision{});
+        undefined.Set_input(named, "", "", session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check("Then the w", undefined.Get_errors()[0].ends_with("^ \"w\" is not defined. A parametric surface uses u and v, "
+                                                                "define other names in the console first"));
+        // Surfaces and space curves: the same error, without the hint
+        graph::Plotter_3d others;
+        others.Set_input({{"x*y + q"}, {"(t, t, c*t)"}, {"(r*t, a*Sin(t), Pi)"}}, "", "", session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check_text("Surface", others.Get_errors()[0], "x*y + q\n      ^ \"q\" is not defined");
+        Check_text("Space curve", others.Get_errors()[1], "(t, t, c*t)\n       ^ \"c\" is not defined");
+        Check_text("Defined", others.Get_errors()[2], "");
+
+        // t and u: a curve. Its u comes from the console, or is an error with the hint to u and v.
+        graph::Plotter_3d mixed;
+        lang::Session plain(1);
+        mixed.Set_input({{"(Cos(t)*Sin(u), Sin(t)*Sin(u), Cos(u))"}}, "", "", plain.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check_text("Curve with u", mixed.Get_errors()[0], "(Cos(t)*Sin(u), Sin(t)*Sin(u), Cos(u))\n            ^ \"u\" is not defined. "
+                                                          "A curve uses t; for a surface use u and v instead of t");
+        Check("No note with an error", mixed.Get_notes()[0].text.empty());
+        // u = 100 and v = 7 in the console: the surface hides them, the curve uses them, both say so
+        session.Calculate("v = 7", dNumber::Precision{});
+        graph::Plotter_3d noted;
+        noted.Set_input({{"(Cos(t), Sin(t), u*t)"}, {"(u, v, 1)"}, {"(u, a, 1)"}, {"(t, t, t)"}, {"u*x"}}, "", "",
+                        session.Get_variables_snapshot(), graph::Graph_precision(10));
+        Check("Helix is a curve", noted.Is_curve(0) && noted.Get_errors()[0].empty() && noted.Get_slider_names() == std::vector<std::string>{"a", "u"});
+        Check_text("Curve note", noted.Get_notes()[0].text, "A curve in t; u is the variable of the console");
+        Check_text("Surface note", noted.Get_notes()[1].text, "u and v are parameters here, not the variables of the console");
+        Check_text("Surface note, u only", noted.Get_notes()[2].text, "u is a parameter here, not the variable of the console");
+        Check("No note otherwise", noted.Get_notes()[3].text.empty() && noted.Get_notes()[4].text.empty());
 
         // The scene: two triangles per cell of the lattice, fewer while the view moves
         const dGraph::View_3d view{};

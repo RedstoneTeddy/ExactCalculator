@@ -100,6 +100,7 @@ namespace ui {
     void Graph_tab::Set_inputs(const dGraph::Graph& graph, lang::Console& console) {
         // Hidden functions are left out (an empty text), so they cost no time. A relation goes to the relation
         // plotter, "y = f(x)" to the plotter as f(x).
+        const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
         const std::size_t count = graph.functions.size();
         std::vector<graph::Function_input> inputs(count);
         std::vector<graph::Function_input> relation_inputs(count);
@@ -109,7 +110,7 @@ namespace ui {
             const dGraph::Function& function = graph.functions[i];
             std::optional<lang::Relation> relation = lang::Split_relation(function.text);
             if (relation) {
-                relation_errors[i] = lang::Relation_error(function.text, *relation);
+                relation_errors[i] = lang::Relation_error(function.text, *relation, false, variables.get());
             }
             if (!function.visible) {
                 continue;
@@ -125,7 +126,6 @@ namespace ui {
                 inputs[i] = graph::Function_input{function.text, function.t_from, function.t_to};
             }
         }
-        const std::shared_ptr<const lang::Variables> variables = console.Get_session().Get_variables_snapshot();
         this->plotter.Set_input(inputs, variables, graph::Graph_precision(GRAPH_DIGITS));
         this->plotter.Update();
         this->relation_plotter.Set_input(relation_inputs, "", "", variables, graph::Graph_precision(GRAPH_DIGITS));
@@ -579,7 +579,7 @@ namespace ui {
             const std::string label = Function_label(graph.functions[curve.function].text, list ? std::optional(curve.item) : std::nullopt);
             const std::string at = graph::Number_input_text(this->menu_x, dNumber::Precision{});
             if (ImGui::MenuItem(("Tangent of " + label + " at x = " + at).c_str())) {
-                this->tangent_at = Tangent_at{curve.function, curve.item, graph.functions[curve.function].text, this->menu_x};
+                this->tangent_at.emplace(curve.function, curve.item, graph.functions[curve.function].text, this->menu_x);
                 this->tangent_new = true;
             }
         } else {
